@@ -180,6 +180,13 @@ local function concert()
       if self.spine then self.spine.destroyed = true end
       self.spine = unity('girl1002_2da0' .. self.SuitId)
       self.spine.suit, self.spine.scale = self.SuitId, self.Scale
+      -- Spine skeleton: bones with setup-pose data, as SkeletonAnimation.Skeleton gives them.
+      local bones = {}
+      for _, name in ipairs({ 'ailin_zx', 'ailin_50', 'ailin_55', 'kaluo_zx' }) do bones[name] = { Data = { Y = 0 } } end
+      self.spine.Skeleton = { bones = bones, posed = 0,
+        FindBone = function(sk, name) return sk.bones[name] end,
+        SetBonesToSetupPose = function(sk) sk.posed = sk.posed + 1 end,
+        UpdateWorldTransform = function() end }
       self.playing = nil
     elseif world.missing == 'raise' then error('no model for suit ' .. self.SuitId)
     elseif world.missing == 'destroy' then if self.spine then self.spine.destroyed = true end
@@ -244,6 +251,15 @@ local function describe(s)
     if world.suits[suit] and not (stands and m.spine.suit == suit) then return title .. ' without its model', spine end
     if stands and animation and m.playing ~= animation then return title .. ' not playing ' .. animation, spine end
     if m.Scale ~= scale or (stands and m.spine.scale ~= scale) then return title .. ' with scale ' .. tostring(m.Scale), spine end
+    -- Snow lifts Irene (ailin_*) and only her; the other titles move no bone.
+    if stands then
+      local b = m.spine.Skeleton.bones
+      local lifted = b.ailin_zx.Data.Y == 1333.21 and b.ailin_50.Data.Y == 953.13 and b.ailin_55.Data.Y == 969.71
+      local still = b.ailin_zx.Data.Y == 0 and b.ailin_50.Data.Y == 0 and b.ailin_55.Data.Y == 0
+      if b.kaluo_zx.Data.Y ~= 0 then return title .. ' moved another girl', spine end
+      if title == 'snow' and not (lifted and m.spine.Skeleton.posed > 0) then return 'snow without Irene lifted', spine end
+      if title ~= 'snow' and not still then return title .. ' with bones moved', spine end
+    end
     -- Without a RectTransform to move, the animation stays where the prefab put it.
     local now = s.rect.anchoredPosition
     if world.rect == false then place = HOME end
