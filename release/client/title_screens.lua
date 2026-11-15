@@ -16,12 +16,17 @@ P.cfg = {
   -- scale: Scale of ShowConcertModel. position: anchoredPosition of "Spine". logo: anchoredPosition of
   -- PnlBG/ImgLogo. Each is optional; without it the value of the prefab stays. Set by eye on a 2340 x 1080
   -- phone: at the prefab's scale suit 3 is far too large, and the stock logo place covers a face.
+  -- bones: setup-pose y of skeleton bones, set before the animation plays. In suit 1 Irene (bones ailin_*)
+  -- stands on the path at the setup y (ailin_zx 1233.21, feet ailin_50 853.13 and ailin_55 869.71) and
+  -- looks as if she floats; 100 more puts her feet on the snow behind it. Absolute values, so a second
+  -- load of the same skeleton data does not move her again.
   titles = {
     { name = 'hall', weight = 1, hall = true },
     { name = 'sky', weight = 1, texture = 'BG/bg_login04.png', ratio = 4 / 3, suit = 2,
       animation = 'Mgirl01_stand', particles = true },
     { name = 'snow', weight = 1, texture = 'BG/bg_login03.png', ratio = 4 / 3, suit = 1,
-      animation = 'idle', position = { -50.5, -42.5 }, logo = { 300, 212 } },
+      animation = 'idle', position = { -50.5, -42.5 }, logo = { 300, 212 },
+      bones = { ailin_zx = 1333.21, ailin_50 = 953.13, ailin_55 = 969.71 } },
     { name = 'shards', weight = 1, texture = 'BG/bg_login05.png', ratio = 2, suit = 3,
       animation = 'Mgirl09_stand', scale = 83, position = { 0, 0 }, logo = { 300, 212 } },
   },
@@ -105,6 +110,18 @@ local function place(s, title)
   end
 end
 
+-- Sets the setup-pose y of named bones. The animation keys a bone's place relative to its setup pose,
+-- so the bone keeps its motion from the new place. A bone the skeleton does not have is left out.
+local function lift(object, bones)
+  local skeleton = object.Skeleton or object.skeleton
+  for name, y in pairs(bones) do
+    local bone = skeleton:FindBone(name)
+    if bone then bone.Data.Y = y end
+  end
+  skeleton:SetBonesToSetupPose()
+  skeleton:UpdateWorldTransform()
+end
+
 local function animate(s, title)
   local before = shown(s.model)
   s.model.SuitId = title.suit
@@ -120,6 +137,10 @@ local function animate(s, title)
     after = shown(s.model)
   end
   if not after or after == before then return false end
+  if title.bones then
+    local ok, why = pcall(lift, after, title.bones)
+    if not ok then log(title.name .. ': bones not set: ' .. tostring(why)) end
+  end
   if title.animation then pcall(s.model.Play, s.model, title.animation) end
   return true
 end
