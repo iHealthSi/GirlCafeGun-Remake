@@ -180,9 +180,12 @@ local function concert()
       if self.spine then self.spine.destroyed = true end
       self.spine = unity('girl1002_2da0' .. self.SuitId)
       self.spine.suit, self.spine.scale = self.SuitId, self.Scale
-      -- Spine skeleton: bones with setup-pose data, as SkeletonAnimation.Skeleton gives them.
+      -- Spine skeleton: bones with setup-pose data, as SkeletonAnimation.Skeleton gives them. The client
+      -- imports the file at scale 0.01, so runtime y = file y * 0.01.
       local bones = {}
-      for _, name in ipairs({ 'ailin_zx', 'ailin_50', 'ailin_55', 'kaluo_zx' }) do bones[name] = { Data = { Y = 0 } } end
+      for name, y in pairs({ ailin_zx = 1233.21, ailin_50 = 853.13, ailin_55 = 869.71, kaluo_zx = 580.84 }) do
+        bones[name] = { Data = { Y = y * 0.01 } }
+      end
       self.spine.Skeleton = { bones = bones, posed = 0,
         FindBone = function(sk, name) return sk.bones[name] end,
         SetBonesToSetupPose = function(sk) sk.posed = sk.posed + 1 end,
@@ -254,9 +257,10 @@ local function describe(s)
     -- Snow lifts Irene (ailin_*) and only her; the other titles move no bone.
     if stands then
       local b = m.spine.Skeleton.bones
-      local lifted = b.ailin_zx.Data.Y == 1333.21 and b.ailin_50.Data.Y == 953.13 and b.ailin_55.Data.Y == 969.71
-      local still = b.ailin_zx.Data.Y == 0 and b.ailin_50.Data.Y == 0 and b.ailin_55.Data.Y == 0
-      if b.kaluo_zx.Data.Y ~= 0 then return title .. ' moved another girl', spine end
+      local function at(bone, y) return math.abs(b[bone].Data.Y - y * 0.01) < 1e-9 end
+      local lifted = at('ailin_zx', 1483.21) and at('ailin_50', 1103.13) and at('ailin_55', 1119.71)
+      local still = at('ailin_zx', 1233.21) and at('ailin_50', 853.13) and at('ailin_55', 869.71)
+      if not at('kaluo_zx', 580.84) then return title .. ' moved another girl', spine end
       if title == 'snow' and not (lifted and m.spine.Skeleton.posed > 0) then return 'snow without Irene lifted', spine end
       if title ~= 'snow' and not still then return title .. ' with bones moved', spine end
     end
