@@ -16,17 +16,19 @@ P.cfg = {
   -- scale: Scale of ShowConcertModel. position: anchoredPosition of "Spine". logo: anchoredPosition of
   -- PnlBG/ImgLogo. Each is optional; without it the value of the prefab stays. Set by eye on a 2340 x 1080
   -- phone: at the prefab's scale suit 3 is far too large, and the stock logo place covers a face.
-  -- bones: setup-pose y of skeleton bones, set before the animation plays. In suit 1 Irene (bones ailin_*)
-  -- stands on the path at the setup y (ailin_zx 1233.21, feet ailin_50 853.13 and ailin_55 869.71) and
-  -- looks as if she floats; 100 more puts her feet on the snow behind it. Absolute values, so a second
-  -- load of the same skeleton data does not move her again.
+  -- bones: setup-pose y of skeleton bones in the units of the Spine file, set before the animation plays.
+  -- unit: a bone that stays, and its y in the file. The client imports the file at a scale (0.01 is
+  -- usual), so the runtime y of that bone gives the scale. In suit 1 Irene (bones ailin_*) stands on the
+  -- path at the file's y (ailin_zx 1233.21, feet ailin_50 853.13 and ailin_55 869.71) and looks as if she
+  -- floats; 250 more puts her feet on the snow behind it. Kaluo's root kaluo_zx (580.84) stays. Absolute
+  -- values, so a second load of the same skeleton data does not move her again.
   titles = {
     { name = 'hall', weight = 1, hall = true },
     { name = 'sky', weight = 1, texture = 'BG/bg_login04.png', ratio = 4 / 3, suit = 2,
       animation = 'Mgirl01_stand', particles = true },
     { name = 'snow', weight = 1, texture = 'BG/bg_login03.png', ratio = 4 / 3, suit = 1,
       animation = 'idle', position = { -50.5, -42.5 }, logo = { 300, 212 },
-      bones = { ailin_zx = 1333.21, ailin_50 = 953.13, ailin_55 = 969.71 } },
+      bones = { ailin_zx = 1483.21, ailin_50 = 1103.13, ailin_55 = 1119.71 }, unit = { 'kaluo_zx', 580.84 } },
     { name = 'shards', weight = 1, texture = 'BG/bg_login05.png', ratio = 2, suit = 3,
       animation = 'Mgirl09_stand', scale = 83, position = { 0, 0 }, logo = { 300, 212 } },
   },
@@ -112,11 +114,36 @@ end
 
 -- Sets the setup-pose y of named bones. The animation keys a bone's place relative to its setup pose,
 -- so the bone keeps its motion from the new place. A bone the skeleton does not have is left out.
-local function lift(object, bones)
-  local skeleton = object.Skeleton or object.skeleton
+-- The model object can be the Spine component or its GameObject; the client's Lua binding decides
+-- which members it shows. The first route that gives a skeleton wins.
+local SKELETON_ROUTES = {
+  function(o) return o.Skeleton end,
+  function(o) return o.skeleton end,
+  function(o) return o:GetComponent('SkeletonAnimation').Skeleton end,
+  function(o) return o.gameObject:GetComponent('SkeletonAnimation').Skeleton end,
+  function(o) return o.gameObject:GetComponent('SkeletonGraphic').Skeleton end,
+  function(o) return o:GetComponentInChildren(typeof(CS.Spine.Unity.SkeletonAnimation)).Skeleton end,
+  function(o) return o:GetComponentInChildren(typeof(CS.Spine.Unity.SkeletonRenderer)).Skeleton end,
+}
+
+local function skeletonOf(object)
+  local why = {}
+  for i, route in ipairs(SKELETON_ROUTES) do
+    local ok, skeleton = pcall(route, object)
+    if ok and skeleton ~= nil then return skeleton end
+    why[#why + 1] = i .. '=' .. (ok and 'nil' or tostring(skeleton):sub(1, 60))
+  end
+  error('no skeleton on ' .. tostring(object) .. ' (' .. table.concat(why, '; ') .. ')')
+end
+
+local function lift(object, bones, unit)
+  local skeleton = skeletonOf(object)
+  local anchor = skeleton:FindBone(unit[1])
+  local scale = anchor and anchor.Data.Y / unit[2]
+  if not scale or scale <= 0 or scale ~= scale then error('no scale from bone ' .. unit[1]) end
   for name, y in pairs(bones) do
     local bone = skeleton:FindBone(name)
-    if bone then bone.Data.Y = y end
+    if bone then bone.Data.Y = y * scale end
   end
   skeleton:SetBonesToSetupPose()
   skeleton:UpdateWorldTransform()
@@ -138,7 +165,7 @@ local function animate(s, title)
   end
   if not after or after == before then return false end
   if title.bones then
-    local ok, why = pcall(lift, after, title.bones)
+    local ok, why = pcall(lift, after, title.bones, title.unit)
     if not ok then log(title.name .. ': bones not set: ' .. tostring(why)) end
   end
   if title.animation then pcall(s.model.Play, s.model, title.animation) end
