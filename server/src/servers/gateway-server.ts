@@ -3542,14 +3542,20 @@ export function createGatewayServer({
             return;
           }
           try {
-            const { result, updatedItems, updatedMoney, updatedFurniture, price } =
-              await players.buyShopGoods(
-                context.account,
-                shopCatalog,
-                shopId,
-                goodsId,
-                buyNum,
-              );
+            const {
+              result,
+              updatedItems,
+              updatedMoney,
+              updatedFurniture,
+              price,
+              taskValuesChanged,
+            } = await players.buyShopGoods(
+              context.account,
+              shopCatalog,
+              shopId,
+              goodsId,
+              buyNum,
+            );
             if (updatedItems.length > 0) {
               send(
                 COMMAND.ITEM_UPDATE_NTF,
@@ -3561,19 +3567,20 @@ export function createGatewayServer({
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
             }
             context.player = players.get(context.account);
-            if (context.player) {
-              // Daily mission 108 (buy in the shop) advanced inside the purchase.
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(context.player.taskValues),
-              );
-            }
             if (updatedFurniture.length && context.player)
               send(
                 COMMAND.ADD_FURNITURE_RSP,
                 0,
                 makeAddFurnitureResponse(context.player.roleId, updatedFurniture),
+              );
+            // Daily mission 108 (buy in the shop) and, for furniture, the type 137
+            // event page achievements move inside the purchase; an award can also
+            // write a task value (head frame, skin).
+            if (taskValuesChanged && context.player)
+              send(
+                COMMAND.TASK_VALUE_RSP,
+                0,
+                makeTaskValueSync(context.player.taskValues),
               );
             send(
               COMMAND.NTF_S2C_CALL,
