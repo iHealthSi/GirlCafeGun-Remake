@@ -3954,10 +3954,10 @@ export class PlayerRepository {
         convertDeadAutoUseStacks(player);
         reconcileRuneState(player);
         reconcileRuneSkills(player);
-        reconcileDailyMissions(player);
-        reconcileDailySignUp(player);
-        reconcileEightDaySignUp(player);
-        reconcileBounty(player);
+        reconcileDailyMissions(player, now);
+        reconcileDailySignUp(player, now);
+        reconcileEightDaySignUp(player, now);
+        reconcileBounty(player, now);
         reconcileChapterStarTaskValues(player);
         reconcileMaximumFightPower(player);
         reconcileGuideActionMissions(player);
@@ -4003,17 +4003,17 @@ export class PlayerRepository {
         gacha: makeInitialGachaState(),
         dailySignUp: makeInitialDailySignUpState(),
         eightDaySignUp: makeInitialEightDaySignUpState(),
-        bounty: makeInitialBountyState(),
+        bounty: makeInitialBountyState(now),
         ...makeStarterRoster(registerTime),
       };
       if (this.#welcomeGifts) reconcileStarterCafe(player, now);
       reconcileEnergyActivity(player, now);
       reconcileInventoryLockState(player);
       reconcileRuneState(player);
-      reconcileDailyMissions(player);
+      reconcileDailyMissions(player, now);
       reconcileGirlAppearanceState(player);
       reconcileGirlFetterUnlocks(player);
-      reconcileBounty(player);
+      reconcileBounty(player, now);
       reconcileChapterStarTaskValues(player);
       reconcileMaximumFightPower(player);
       reconcileMainThemes(player.taskValues, registerTime);
