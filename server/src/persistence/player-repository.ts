@@ -60,6 +60,132 @@ import {
   type BountyEventType,
   type BountyLevelConfig,
 } from "../game-data/bounty-data.js";
+import { randomInt, randomUUID } from "node:crypto";
+import {
+  BOSS_RUSH_TASK,
+  BOSS_RUSH_TEAMS,
+  BUFF_EFFECT,
+  BUFF_SLOTS,
+  CARD_CHOICES,
+  CARD_RESET_VIGOUR,
+  CARD_SLOTS,
+  CARD_STATE,
+  CARD_TASK,
+  CARD_TYPE,
+  EventTowerCatalog,
+  LUA_COMMAND_CARD_ACHIEVE_AWARD,
+  LUA_COMMAND_CARD_CHOOSE_CARD,
+  LUA_COMMAND_CARD_CHOOSE_DIFF,
+  LUA_COMMAND_CARD_CLICK_CARD,
+  LUA_COMMAND_CARD_NEXT_STAGE,
+  LUA_COMMAND_CARD_RESET,
+  LUA_COMMAND_BOSS_RUSH_FORMATION,
+  LUA_COMMAND_BOSS_RUSH_RESET,
+  LUA_COMMAND_BOSS_RUSH_RESULT,
+  LUA_COMMAND_BOSS_RUSH_SELECT,
+  LUA_COMMAND_NODE_POINT_REWARD,
+  LUA_COMMAND_POND_DRAW,
+  LUA_COMMAND_POND_RESET,
+  LUA_COMMAND_SWIMWEAR_SCORE_AWARD,
+  LUA_COMMAND_SWIMWEAR_SERVER_AWARD,
+  LUA_COMMAND_SWIMWEAR_SERVER_SCORE,
+  LUA_COMMAND_TOWER_ENTER,
+  LUA_COMMAND_TOWER_FAIL,
+  LUA_COMMAND_TOWER_GET,
+  LUA_COMMAND_TOWER_PASS,
+  LUA_COMMAND_UPGRADE_TOWER_SKILL,
+  NODE_TASK,
+  POND_SIZE,
+  SKILL_TASK_OFFSET,
+  SWIMWEAR_TASK,
+  TOWER_ERROR,
+  encodeBuff,
+  eventTowerErrorReply,
+  makeTowerTaskId,
+  pickCardChoices,
+  nextLevelRecord,
+  pickPondSlot,
+  positional,
+  readEventTowerRun,
+  reachedGoal,
+  reportScore,
+  rollTowerAwards,
+  towerItemTask,
+  towerItemWallet,
+  whole,
+  type CardTowerBuff,
+  type CardTowerCard,
+  type CardTowerInfo,
+  type EventTowerRequest,
+  type EventTowerRunState,
+  type EventTowerState,
+  type TowerInfo,
+} from "../game-data/event-tower-data.js";
+import {
+  EventMissionCatalog,
+  EVENT_MISSION_GROUP,
+  MISSION_COUNTER,
+  MISSION_ERROR,
+  bumpMission,
+  bumpWalletChange,
+  missionDay,
+  missionState,
+  missionTaskValue,
+  refreshEventMissions,
+  taskKey as missionTaskKey,
+  walletSnapshot,
+  type EventMissionState,
+} from "../game-data/event-mission-data.js";
+import {
+  ANNIVERSARY_ERROR,
+  AnniversaryCatalog,
+  BOARD_AWARD,
+  BOARD_TASK,
+  GRID_TASK,
+  GUESS_LOG_ROUNDS,
+  GUESS_MATCH_TRIES,
+  GUESS_ROUND_SIZE,
+  GUESS_TASK,
+  LOVE_ITEM,
+  MAIN_TASK,
+  PUZZLE_TASK,
+  anniversaryErrorReply,
+  anniversaryReadOnly,
+  type AnniversaryRequest,
+  type AnniversaryState,
+  type DiscoveryMap,
+  type GridCell,
+  type GuessAward,
+  type GuessConfig,
+  type PondItem,
+} from "../game-data/anniversary-data.js";
+import {
+  ACTIVITY_TYPE,
+  ANNIVERSARY_TASK,
+  BOSS_TASK,
+  CHESS_TASK,
+  CHESS_TEAM_FORMATION,
+  MUSIC_GAME_TASK,
+  BUFF_TASK,
+  COOP_TASK,
+  LINKAGE_TASK,
+  MICRO_DIFF_MAX,
+  MICRO_TASK,
+  MIX_TASK,
+  NAMED_ERROR,
+  NAMED_FAMILIES,
+  NamedTowerCatalog,
+  namedLevelKey,
+  namedTowerErrorReply,
+  namedTowerReadOnly,
+  readNamedRun,
+  type ChessMap,
+  type LinkagePondSlot,
+  type NamedFamily,
+  type NamedLevel,
+  type NamedTowerRequest,
+  type NamedTowerState,
+} from "../game-data/named-tower-data.js";
 import {
   characterCardDecompositionReward,
   characterCardFeedValue,
@@ -617,6 +743,14 @@ export interface Player {
   clubEverJoined?: boolean;
   /** Club boss season of the claim flags (club-boss-data.ts). */
   clubBossFlagsSeason?: number;
+  /** The open or last event tower run (resent settlements replay its reply). */
+  eventTower?: EventTowerState;
+  /** The same for the named-field event towers (micro, armed survey, mixed online, buff, linkage, anniversary). */
+  namedTower?: NamedTowerState;
+  /** Counters behind the concert and anniversary missions (event-mission-data.ts). */
+  eventMissions?: EventMissionState;
+  /** What the first Anniversary's side games keep outside task values (guess round and record). */
+  anniversary?: AnniversaryState;
 }
 
 export interface PersistedState {
@@ -647,6 +781,20 @@ export interface BountySettlement {
   updatedMoney: MoneyState[];
   updatedGirls: GirlState[];
   experienceUpdate: PlayerExperienceUpdate;
+}
+
+export interface EventTowerResult {
+  player: Player;
+  /** The reply body for the client (an error reply when rejected). */
+  response: unknown;
+  updatedItems: InventoryItemState[];
+  updatedMoney: MoneyState[];
+  updatedGirls: GirlState[];
+  experienceUpdate: PlayerExperienceUpdate | null;
+  /** Set when the request was refused; the save is unchanged then. */
+  rejected: { code: number; reason: string } | null;
+  /** Replies the server sends on its own after the answer (the war chess board starts a fight this way). */
+  pushes?: { command: number; body: unknown }[];
 }
 
 export interface ChapterStarAwardResult {
@@ -1092,6 +1240,17 @@ export class InsufficientVigourError extends Error {
   ) {
     super(`Insufficient vigour: required ${required}, available ${available}`);
     this.name = "InsufficientVigourError";
+  }
+}
+
+/** A refused event tower request; code is the client's ActivitiesLogic.tbErrorCode. */
+export class EventTowerError extends Error {
+  constructor(
+    readonly code: number,
+    readonly reason: string,
+  ) {
+    super(`Event tower request refused: ${reason}`);
+    this.name = "EventTowerError";
   }
 }
 
@@ -2143,6 +2302,3329 @@ function reconcileYenPackLimits(player: Player, now: number): void {
     if (period === null || period === stored) continue;
     periods[id] = period;
     player.taskValues[String(makeIBShopTaskId(pack.id))] = 0;
+  }
+}
+
+// ================================================================ event towers
+
+interface TowerOutcome {
+  response: unknown;
+  pushes?: { command: number; body: unknown }[];
+  itemGuids: Set<number>;
+  moneyIds: Set<number>;
+  girlIds: Set<number>;
+  experience: PlayerExperienceUpdate | null;
+}
+
+function towerTask(player: Player, group: number, key: number): number {
+  return player.taskValues[String(makeTowerTaskId(group, key))] ?? 0;
+}
+
+function setTowerTask(player: Player, group: number, key: number, value: number): void {
+  if (key < 0 || key > 0xffff)
+    throw new Error(`Task key out of range: ${group}/${key}`);
+  player.taskValues[String(makeTowerTaskId(group, key))] = Math.min(
+    Math.max(0, Math.trunc(value)),
+    0x7fffffff,
+  );
+}
+
+/**
+ * Awards for an event tower. Score and exp items that ItemList marks AutoUse
+ * add to a task value (TOWER_ITEM_TASKS); everything else is granted as usual.
+ */
+function grantTowerAwards(
+  player: Player,
+  awards: readonly (readonly number[])[],
+  outcome: TowerOutcome,
+): void {
+  for (const award of awards) {
+    const count = Math.max(0, award[4] ?? 0);
+    if (count === 0) continue;
+    const effect = towerItemTask(award);
+    if (effect) {
+      setTowerTask(
+        player,
+        effect.group,
+        effect.key,
+        towerTask(player, effect.group, effect.key) + count,
+      );
+      continue;
+    }
+    const walletId = towerItemWallet(award);
+    if (walletId !== null) {
+      let wallet = player.money.find(({ id }) => id === walletId);
+      if (!wallet) {
+        wallet = { id: walletId, count: 0 };
+        player.money.push(wallet);
+      }
+      wallet.count += count;
+      outcome.moneyIds.add(walletId);
+      continue;
+    }
+    grantAwards(
+      player,
+      [[award[0]!, award[1]!, award[2]!, award[3]!, count]],
+      outcome.itemGuids,
+      outcome.moneyIds,
+    );
+  }
+}
+
+function fightRoster(player: Player, formationId: number): number[] {
+  const formation = player.formations.find((entry) => entry.id === formationId);
+  if (!formation) return [];
+  const owned = new Set(
+    player.inventory.filter(isCharacterCard).map((card) => card.guid),
+  );
+  const guids = formation.fightCards
+    .map((card) => card.mainCardGuid)
+    .filter((guid) => guid > 0);
+  if (guids.length === 0 || guids.some((guid) => !owned.has(guid))) return [];
+  return [...new Set(guids)];
+}
+
+function spendTowerVigour(
+  player: Player,
+  cost: number,
+  outcome: TowerOutcome,
+  strict: boolean,
+): void {
+  let amount = cost;
+  if (amount <= 0) return;
+  let vigour = player.money.find(({ id }) => id === MONEY_VIGOUR);
+  const available = vigour?.count ?? 0;
+  if (available < amount) {
+    if (strict) throw new EventTowerError(TOWER_ERROR.vigour, "insufficient_vigour");
+    amount = available;
+    if (amount <= 0) return;
+  }
+  if (!vigour) {
+    vigour = { id: MONEY_VIGOUR, count: 0 };
+    player.money.push(vigour);
+  }
+  vigour.count -= amount;
+  outcome.moneyIds.add(MONEY_VIGOUR);
+  incrementDailyMissionProgress(player, 109, amount);
+}
+
+function refuse(code: number, reason: string): EventTowerError {
+  return new EventTowerError(code, reason);
+}
+
+/** Takes count of one item from its plain stacks; false (nothing taken) when the player has fewer. */
+function takeTowerItem(
+  player: Player,
+  gdpl: readonly number[],
+  count: number,
+  outcome: TowerOutcome,
+): boolean {
+  const stacks = player.inventory.filter(
+    (item) =>
+      !isInventoryInstance(item) &&
+      item.genre === gdpl[0] &&
+      item.detail === gdpl[1] &&
+      item.particular === gdpl[2] &&
+      item.templateLevel === gdpl[3] &&
+      item.count > 0,
+  );
+  if (stacks.reduce((total, item) => total + item.count, 0) < count) return false;
+  let remaining = count;
+  for (const item of stacks) {
+    const take = Math.min(item.count, remaining);
+    item.count -= take;
+    remaining -= take;
+    outcome.itemGuids.add(item.guid);
+    if (remaining === 0) break;
+  }
+  return true;
+}
+
+/**
+ * Draws left in a pond: a negative Count is unlimited (the client treats it so in GetPondLeftNum), so one such
+ * slot makes the whole pond unlimited.
+ */
+function pondStockLeft(
+  slots: readonly { count: number }[],
+  records: readonly number[],
+): number {
+  let total = 0;
+  for (const [index, slot] of slots.entries()) {
+    if (slot.count < 0) return Number.POSITIVE_INFINITY;
+    total += Math.max(0, slot.count - (records[index] ?? 0));
+  }
+  return total;
+}
+
+function pondSlotKey(tower: TowerInfo, pondId: number, slot: number): number {
+  return tower.layout.offset + NODE_TASK.pondRecord + (pondId - 1) * POND_SIZE + slot;
+}
+
+function currentPond(player: Player, tower: TowerInfo): number {
+  const pond = towerTask(
+    player,
+    tower.layout.group,
+    tower.layout.offset + NODE_TASK.pondId,
+  );
+  return pond === 0 ? 1 : pond;
+}
+
+/**
+ * Applies one event tower request to the player. Throws EventTowerError for a
+ * refusal; the caller's store update then drops every change made here.
+ */
+function applyEventTowerRequest(
+  player: Player,
+  request: EventTowerRequest,
+  catalog: EventTowerCatalog,
+  random: (maxExclusive: number) => number,
+): TowerOutcome {
+  const outcome: TowerOutcome = {
+    response: {},
+    itemGuids: new Set(),
+    moneyIds: new Set(),
+    girlIds: new Set(),
+    experience: null,
+  };
+  const cardTower = catalog.cardTowers.get(request.towerId);
+  if (cardTower)
+    return applyCardTowerRequest(player, request, cardTower, catalog, random, outcome);
+  const tower = catalog.towers.get(request.towerId);
+  if (!tower) throw refuse(TOWER_ERROR.invalid, "unknown_tower");
+  const { group, offset } = tower.layout;
+
+  const finishAwards = (): void => {
+    const reconciliation = reconcileGirlAppearanceState(player, outcome.itemGuids);
+    for (const girlId of reconciliation.updatedGirlIds) outcome.girlIds.add(girlId);
+    reconcileGirlFetterUnlocks(player);
+  };
+  const awardList = (awards: readonly (readonly number[])[]): number[][] =>
+    awards.map((award) => [...award.slice(0, 5), 100]);
+
+  switch (request.command) {
+    case LUA_COMMAND_TOWER_GET: {
+      // Only SwimwearLogic and AbsorbPeakLogic read the server score from this reply.
+      const personal =
+        tower.layout.scoreTask && catalog.serverAwards.has(tower.id)
+          ? towerTask(player, group, tower.layout.scoreTask)
+          : null;
+      outcome.response =
+        personal === null
+          ? { TowerId: tower.id }
+          : {
+              TowerId: tower.id,
+              tbExpParam: {
+                nSwimServerScore: personal,
+                nAllSwimServerScore: catalog.allServiceScore.get(tower.id) ?? 0,
+              },
+            };
+      return outcome;
+    }
+
+    case LUA_COMMAND_TOWER_ENTER: {
+      const level = catalog.level(tower.id, request.levelId);
+      if (!level) throw refuse(TOWER_ERROR.invalid, "unknown_level");
+      let cardGuids: number[] = [];
+      if (level.type !== 2) {
+        if (
+          request.formationId <= 0 ||
+          !player.formations.some(({ id }) => id === request.formationId)
+        )
+          throw refuse(TOWER_ERROR.formation, "unknown_formation");
+        const cost = towerEnergyCost(player, level.cost);
+        const available =
+          player.money.find(({ id }) => id === MONEY_VIGOUR)?.count ?? 0;
+        if (available < cost) throw refuse(TOWER_ERROR.vigour, "insufficient_vigour");
+        cardGuids = fightRoster(player, request.formationId);
+      }
+      // A resent request while the same fight is open keeps its run.
+      const open = readEventTowerRun(player.eventTower);
+      if (!open?.active || open.tower !== tower.id || open.level !== level.levelId) {
+        player.eventTower = {
+          run: {
+            id: randomUUID(),
+            tower: tower.id,
+            level: level.levelId,
+            active: true,
+            activityType: request.activityType,
+            node: request.node,
+            formationId: request.formationId,
+            cardGuids,
+            resultCmd: 0,
+            reply: null,
+          },
+        };
+      }
+      outcome.response = {
+        tbData: [request.activityType, tower.id, request.node, level.levelId],
+        tbDrop: [],
+        tbDropItems: [],
+      };
+      return outcome;
+    }
+
+    case LUA_COMMAND_TOWER_PASS: {
+      const level = catalog.level(tower.id, request.levelId);
+      if (!level) throw refuse(TOWER_ERROR.invalid, "unknown_level");
+      const run = readEventTowerRun(player.eventTower);
+      if (!run || run.tower !== tower.id || run.level !== level.levelId)
+        throw refuse(TOWER_ERROR.invalid, "no_matching_entry");
+      if (!run.active) {
+        // The client resends a settlement until it hears back: replay, never pay twice.
+        if (run.resultCmd !== LUA_COMMAND_TOWER_PASS || run.reply === null)
+          throw refuse(TOWER_ERROR.invalid, "entry_already_closed");
+        outcome.response = structuredClone(run.reply);
+        return outcome;
+      }
+
+      const cost = level.type === 2 ? 0 : towerEnergyCost(player, level.cost);
+      spendTowerVigour(player, cost, outcome, true);
+
+      const key = catalog.levelKey(tower, level.levelId);
+      const before = towerTask(player, group, key);
+      const score = reportScore(request.report);
+      const awards: number[][] = rollTowerAwards(level, before <= 0, run.id);
+      grantTowerAwards(player, awards, outcome);
+      setTowerTask(
+        player,
+        group,
+        key,
+        nextLevelRecord(tower.layout.progress, before, score, request.stars),
+      );
+
+      if (tower.layout.progress === "stars") {
+        if (level.type === 0 && score > 0)
+          setTowerTask(
+            player,
+            group,
+            offset + NODE_TASK.score,
+            towerTask(player, group, offset + NODE_TASK.score) + score,
+          );
+        if (level.type === 1) {
+          const spKey = offset + NODE_TASK.spLevelScore + level.levelId;
+          setTowerTask(
+            player,
+            group,
+            spKey,
+            Math.max(towerTask(player, group, spKey), score),
+          );
+          const passKey = offset + NODE_TASK.spPassCount + level.levelId;
+          setTowerTask(player, group, passKey, towerTask(player, group, passKey) + 1);
+        }
+        if (level.node > 0) {
+          const complete = catalog
+            .nodeLevels(tower.id, level.node)
+            .every(
+              (entry) =>
+                towerTask(player, group, catalog.levelKey(tower, entry.levelId)) > 0,
+            );
+          const nodeKey = offset + NODE_TASK.nodePass + level.node;
+          if (complete && towerTask(player, group, nodeKey) === 0)
+            setTowerTask(player, group, nodeKey, 1);
+        }
+      }
+
+      // Star goals: the level's score is the sum of the reached goals' points.
+      const newGoalIds: number[] = [];
+      const goals = catalog.goals.get(`${tower.id}:${level.levelId}`);
+      if (level.type === 3 && tower.layout.goalBase > 0 && goals) {
+        const base = tower.layout.goalBase;
+        const previous = towerTask(player, group, base + level.levelId);
+        for (const goal of goals) {
+          const flag = base + level.levelId * 100 + goal.id;
+          if (
+            !reachedGoal(request.report, goal.id) ||
+            towerTask(player, group, flag) > 0
+          )
+            continue;
+          setTowerTask(player, group, flag, 1);
+          newGoalIds.push(goal.id);
+        }
+        const reached = goals
+          .filter(
+            (goal) =>
+              towerTask(player, group, base + level.levelId * 100 + goal.id) > 0,
+          )
+          .reduce((total, goal) => total + goal.points, 0);
+        const total = Math.max(previous, reached);
+        setTowerTask(player, group, base + level.levelId, total);
+        const thresholds =
+          catalog.goalRewards.get(`${tower.id}:${level.levelId}`) ?? [];
+        for (const threshold of thresholds) {
+          if (threshold.points <= previous || threshold.points > total) continue;
+          grantTowerAwards(player, threshold.rewards, outcome);
+          awards.push(...awardList(threshold.rewards));
+        }
+      }
+
+      // Variegated towers keep a lifetime score of the event currency earned.
+      if (tower.layout.scoreTask && tower.money1 && !towerItemTask(tower.money1)) {
+        const [g, d, p, l] = tower.money1;
+        const earned = awards
+          .filter((a) => a[0] === g && a[1] === d && a[2] === p && a[3] === l)
+          .reduce((total, a) => total + (a[4] ?? 0), 0);
+        if (earned > 0)
+          setTowerTask(
+            player,
+            group,
+            tower.layout.scoreTask,
+            towerTask(player, group, tower.layout.scoreTask) + earned,
+          );
+      }
+
+      if (level.masterExp > 0) {
+        outcome.experience = applyPlayerExperience(player, level.masterExp);
+        if (outcome.experience.vigourRecovery > 0) outcome.moneyIds.add(MONEY_VIGOUR);
+      }
+      if (level.type !== 2 && run.cardGuids.length > 0) {
+        try {
+          promiseFightProgress(
+            player,
+            {
+              kind: "tower",
+              runId: run.id,
+              formationId: run.formationId,
+              cardGuids: run.cardGuids,
+              activityId: run.activityType,
+            },
+            Date.now(),
+            PromiseCatalog.loadDefault(),
+          );
+        } catch (error) {
+          if (!(error instanceof PromiseOperationError)) throw error;
+        }
+      }
+      finishAwards();
+
+      const response = {
+        tbData: awards,
+        nMasterExp: level.masterExp,
+        nCardExp: level.cardExp,
+        newGoalIds,
+        nGetScore: score,
+        nCardAddScore: 0,
+        nPetAddScore: 0,
+      };
+      run.active = false;
+      run.resultCmd = LUA_COMMAND_TOWER_PASS;
+      run.reply = response;
+      outcome.response = response;
+      return outcome;
+    }
+
+    case LUA_COMMAND_TOWER_FAIL: {
+      // The client shows defeat on its own and ignores the reply. Vigour stays
+      // spent, as for a failed chapter.
+      const run = readEventTowerRun(player.eventTower);
+      const level = catalog.level(tower.id, request.levelId);
+      if (
+        run?.active &&
+        level &&
+        run.tower === tower.id &&
+        run.level === level.levelId
+      ) {
+        const cost = level.type === 2 ? 0 : towerEnergyCost(player, level.cost);
+        spendTowerVigour(player, cost, outcome, false);
+        run.active = false;
+        run.resultCmd = LUA_COMMAND_TOWER_FAIL;
+        run.reply = {};
+      }
+      outcome.response = {};
+      return outcome;
+    }
+
+    case LUA_COMMAND_SWIMWEAR_SERVER_SCORE: {
+      // On a private server the whole server is this player.
+      outcome.response = {
+        nTowerId: tower.id,
+        Score: tower.layout.scoreTask
+          ? towerTask(player, group, tower.layout.scoreTask)
+          : 0,
+      };
+      return outcome;
+    }
+
+    case LUA_COMMAND_SWIMWEAR_SCORE_AWARD:
+    case LUA_COMMAND_SWIMWEAR_SERVER_AWARD: {
+      const personal = request.command === LUA_COMMAND_SWIMWEAR_SCORE_AWARD;
+      const scoreTask = tower.layout.scoreTask;
+      const list = (personal ? catalog.scoreAwards : catalog.serverAwards).get(
+        tower.id,
+      );
+      if (!scoreTask || tower.layout.progress !== "passCount" || !list)
+        throw refuse(TOWER_ERROR.noAward, "no_award_table");
+      const flagBase =
+        offset + (personal ? SWIMWEAR_TASK.scoreAward : SWIMWEAR_TASK.serverAward);
+      const score = towerTask(player, group, scoreTask);
+      // UI_SecondTowerReward: a server award shows when floor(1000 * serverScore / allServiceScore) >= Score.
+      const reached = (needed: number): boolean => {
+        if (personal) return score >= needed;
+        const all = catalog.allServiceScore.get(tower.id) ?? 0;
+        return all > 0 && Math.floor((1000 * score) / all) >= needed;
+      };
+      // Index 0 is the "claim all" button of the personal list.
+      const wanted =
+        request.index === 0 && personal
+          ? list.filter(
+              (entry) =>
+                towerTask(player, group, flagBase + entry.order) === 0 &&
+                reached(entry.score),
+            )
+          : list.filter((entry) => entry.order === request.index);
+      if (wanted.length === 0) throw refuse(TOWER_ERROR.noAward, "no_such_award");
+      const granted: number[][] = [];
+      for (const entry of wanted) {
+        if (towerTask(player, group, flagBase + entry.order) > 0)
+          throw refuse(TOWER_ERROR.gotAward, "already_claimed");
+        if (!reached(entry.score)) throw refuse(TOWER_ERROR.point, "score_too_low");
+        grantTowerAwards(player, entry.awards, outcome);
+        setTowerTask(player, group, flagBase + entry.order, 1);
+        granted.push(...awardList(entry.awards));
+      }
+      finishAwards();
+      outcome.response = { nTowerId: tower.id, tbAward: granted };
+      return outcome;
+    }
+
+    case LUA_COMMAND_NODE_POINT_REWARD: {
+      const list = catalog.pointRewards.get(tower.id);
+      if (!list) throw refuse(TOWER_ERROR.invalid, "no_point_rewards");
+      const score = towerTask(player, group, offset + NODE_TASK.score);
+      const wanted = request.rewardIds ? new Set(request.rewardIds) : null;
+      const due = list.filter(
+        (entry) =>
+          entry.goal <= score &&
+          (!wanted || wanted.has(entry.id)) &&
+          towerTask(player, group, offset + NODE_TASK.pointAward + entry.id) === 0,
+      );
+      if (due.length === 0) throw refuse(TOWER_ERROR.noAward, "nothing_to_claim");
+      const granted: number[][] = [];
+      for (const entry of due) {
+        grantTowerAwards(player, entry.rewards, outcome);
+        setTowerTask(player, group, offset + NODE_TASK.pointAward + entry.id, 1);
+        granted.push(...awardList(entry.rewards));
+      }
+      finishAwards();
+      // UI_TowerScoreInfo compares res with == true, so it must be a real boolean.
+      outcome.response = { res: true, Reward: granted };
+      return outcome;
+    }
+
+    case LUA_COMMAND_POND_DRAW: {
+      const token = catalog.tokens.get(`${tower.id}:${request.type}`);
+      const slots = catalog.pondSlots(tower.id, request.pondId);
+      if (!token || !slots || currentPond(player, tower) !== request.pondId)
+        throw refuse(TOWER_ERROR.invalid, "unknown_pond");
+      const wallet = player.money.find(({ id }) => id === token.moneyId);
+      if ((wallet?.count ?? 0) < token.cost)
+        throw refuse(TOWER_ERROR.point, "not_enough_tokens");
+      const records = slots.map((_, index) =>
+        towerTask(player, group, pondSlotKey(tower, request.pondId, index + 1)),
+      );
+      const left = pondStockLeft(slots, records);
+      if (left < Math.max(1, token.times))
+        throw refuse(TOWER_ERROR.pondEmpty, "pond_exhausted");
+      if (wallet) wallet.count -= token.cost;
+      outcome.moneyIds.add(token.moneyId);
+      const drawn: number[] = [];
+      for (let n = 0; n < token.times; n++) {
+        const slot = pickPondSlot(slots, records, random);
+        if (slot < 0) throw refuse(TOWER_ERROR.pondEmpty, "pond_exhausted");
+        records[slot] = records[slot]! + 1;
+        drawn.push(slot + 1);
+        grantTowerAwards(player, [slots[slot]!.award], outcome);
+        setTowerTask(
+          player,
+          group,
+          pondSlotKey(tower, request.pondId, slot + 1),
+          records[slot]!,
+        );
+      }
+      finishAwards();
+      outcome.response = { nTowerId: tower.id, nPondId: request.pondId, tbItem: drawn };
+      return outcome;
+    }
+
+    case LUA_COMMAND_POND_RESET: {
+      const slots = catalog.pondSlots(tower.id, request.pondId);
+      if (!slots || currentPond(player, tower) !== request.pondId)
+        throw refuse(TOWER_ERROR.invalid, "unknown_pond");
+      const records = slots.map((_, index) =>
+        towerTask(player, group, pondSlotKey(tower, request.pondId, index + 1)),
+      );
+      const keyDrawn = slots.some((slot, index) => slot.key && records[index]! > 0);
+      const emptied = slots.every((slot, index) => records[index]! >= slot.count);
+      if (!keyDrawn && !emptied) throw refuse(TOWER_ERROR.invalid, "pond_not_finished");
+      const resetsKey = offset + NODE_TASK.pondResets;
+      if (slots[0]!.loop === 0) {
+        // The last pool repeats (Loop 0): clear it in place; the title counts the resets.
+        slots.forEach((_, index) =>
+          setTowerTask(player, group, pondSlotKey(tower, request.pondId, index + 1), 0),
+        );
+        setTowerTask(player, group, resetsKey, towerTask(player, group, resetsKey) + 1);
+        outcome.response = { nResult: 0, nPondId: request.pondId };
+      } else if (catalog.pondSlots(tower.id, request.pondId + 1)) {
+        setTowerTask(player, group, offset + NODE_TASK.pondId, request.pondId + 1);
+        outcome.response = { nResult: 0, nPondId: request.pondId + 1 };
+      } else {
+        outcome.response = { nResult: 1, nPondId: request.pondId };
+      }
+      return outcome;
+    }
+
+    case LUA_COMMAND_UPGRADE_TOWER_SKILL: {
+      // The reply is read by OnUpgradeRsp of UI_TwentiethSkill and UI_21sttowerSkill:
+      // nError -> Tips<nError>, isOk 1 refresh, 3 "already at the top".
+      const skill = catalog.skills.get(tower.id)?.get(request.skillId);
+      if (!skill) throw refuse(TOWER_ERROR.invalid, "unknown_skill");
+      const key = offset + SKILL_TASK_OFFSET + skill.id;
+      const level = towerTask(player, group, key);
+      const cost = skill.costs[level];
+      if (cost === undefined) {
+        outcome.response = { isOk: 3, skillId: skill.id };
+        return outcome;
+      }
+      if (!takeTowerItem(player, skill.item, cost, outcome))
+        throw refuse(TOWER_ERROR.point, "not_enough_upgrade_items");
+      setTowerTask(player, group, key, level + 1);
+      outcome.response = { isOk: 1, skillId: skill.id };
+      return outcome;
+    }
+
+    // The boss rush SP stage (SixteenthTowerLogic): the client redraws on an empty reply.
+    case LUA_COMMAND_BOSS_RUSH_SELECT: {
+      const spLevels = catalog.bossRushSpLevels();
+      if (
+        !spLevels.some((entry) => entry.levelId === request.levelId) ||
+        !catalog.bossRushBosses.has(request.boss)
+      )
+        throw refuse(TOWER_ERROR.invalid, "unknown_sp_boss");
+      // The pick is locked once the teams are saved (the screen only offers it before).
+      if (towerTask(player, group, BOSS_RUSH_TASK.saved) === 1)
+        throw refuse(TOWER_ERROR.invalid, "teams_already_saved");
+      setTowerTask(
+        player,
+        group,
+        BOSS_RUSH_TASK.spLevel + request.levelId,
+        request.boss,
+      );
+      return outcome;
+    }
+
+    case LUA_COMMAND_BOSS_RUSH_FORMATION: {
+      const picked = catalog
+        .bossRushSpLevels()
+        .every(
+          (entry) =>
+            towerTask(player, group, BOSS_RUSH_TASK.spLevel + entry.levelId) > 0,
+        );
+      if (!picked) throw refuse(TOWER_ERROR.invalid, "sp_bosses_not_picked");
+      // Saving the teams starts the gauntlet at full health; a resent request keeps the health.
+      if (towerTask(player, group, BOSS_RUSH_TASK.saved) !== 1) {
+        setTowerTask(player, group, BOSS_RUSH_TASK.saved, 1);
+        fullTeamHealth(player, group);
+      }
+      return outcome;
+    }
+
+    case LUA_COMMAND_BOSS_RUSH_RESET: {
+      setTowerTask(player, group, BOSS_RUSH_TASK.saved, 0);
+      fullTeamHealth(player, group);
+      // Only the SP levels: 60310 is the time of the TSP level, which is not part of the reset.
+      for (const entry of catalog.bossRushSpLevels()) {
+        setTowerTask(player, group, BOSS_RUSH_TASK.spLevel + entry.levelId, 0);
+        setTowerTask(player, group, BOSS_RUSH_TASK.spTime + entry.levelId, 0);
+      }
+      return outcome;
+    }
+
+    case LUA_COMMAND_BOSS_RUSH_RESULT: {
+      // SaveSpTeamBlood: the health carries on only when the player keeps the result.
+      if (!request.save) return outcome;
+      if (
+        !catalog.bossRushSpLevels().some((entry) => entry.levelId === request.levelId)
+      )
+        throw refuse(TOWER_ERROR.invalid, "unknown_sp_level");
+      const percent = (value: number): number =>
+        Math.min(100, Math.max(0, Math.round(value)));
+      // blood has one slot per saved team; a team that did not fight is a hole, not 0.
+      request.blood.slice(0, BOSS_RUSH_TEAMS).forEach((blood, index) => {
+        if (blood === null) return;
+        setTowerTask(player, group, BOSS_RUSH_TASK.hp + index + 1, percent(blood));
+        setTowerTask(
+          player,
+          group,
+          BOSS_RUSH_TASK.shield + index + 1,
+          percent(request.shield),
+        );
+      });
+      // 0 means "not passed", so a clear shorter than a second still counts.
+      setTowerTask(
+        player,
+        group,
+        BOSS_RUSH_TASK.spTime + request.levelId,
+        Math.max(1, Math.ceil(request.passTime)),
+      );
+      return outcome;
+    }
+
+    default:
+      // The card run (64 to 69) belongs to the card towers only.
+      throw refuse(TOWER_ERROR.invalid, "not_a_tower_call");
+  }
+}
+
+/** Award rows as the client lists them (the sixth number is 100, 0 marks a first clear). */
+function towerAwardRows(awards: readonly (readonly number[])[]): number[][] {
+  return awards.map((award) => [...award.slice(0, 5), 100]);
+}
+
+/**
+ * What the client charges for an event level: RewardActivityLogic:GetActivityEnergySale
+ * cuts 50% below commander level 35 (the support plan; only the en_US and ko_KR
+ * clients skip it, this client is zh_CN) and rounds up, then the card-buff
+ * discount of the Animalize/Eighth towers comes off (`buffSale`).
+ */
+function towerEnergyCost(player: Player, cost: number, buffSale = 0): number {
+  const sale = player.level < 35 ? 0.5 : 0;
+  return Math.max(0, Math.ceil(cost - cost * sale) - buffSale);
+}
+
+function towerVigour(player: Player): number {
+  return player.money.find(({ id }) => id === MONEY_VIGOUR)?.count ?? 0;
+}
+
+/** Counts a won tower fight for the oath tasks (a refusal there never fails the settlement). */
+function recordTowerFight(player: Player, run: EventTowerRunState): void {
+  if (run.cardGuids.length === 0) return;
+  try {
+    promiseFightProgress(
+      player,
+      {
+        kind: "tower",
+        runId: run.id,
+        formationId: run.formationId,
+        cardGuids: run.cardGuids,
+        activityId: run.activityType,
+      },
+      Date.now(),
+      PromiseCatalog.loadDefault(),
+    );
+  } catch (error) {
+    if (!(error instanceof PromiseOperationError)) throw error;
+  }
+}
+
+/**
+ * The card towers, Animalize (4) and EighthTower (8): AnimalizeLogic.lua and
+ * UI_Roguelike.lua / UI_EighthTower.lua of the 0.1.3 client. The whole run lives in
+ * task values (CARD_TASK), so the screens rebuild themselves from them.
+ *
+ * A round: the opening story of its stage (difficulty 0 levels, LevelId = round), pick a
+ * difficulty (64), then draw three cards at a time: choose one (65), open it (66).
+ * Box and fate cards pay or add a buff and deal again; act and SP cards open a level
+ * that is fought through 54 to 56, and a won act level deals again. Winning the SP
+ * (boss) level ends the round: its difficulty award is paid, the next difficulty opens
+ * and 67 starts the next round. 69 gives the round up for 5 vigour.
+ *
+ * [INFER] Nothing in the client or the tables says when the boss card turns up (see
+ * pickCardChoices); the unlock bit, the story order and the buff turns are read from
+ * what the screens do with the values.
+ */
+function applyCardTowerRequest(
+  player: Player,
+  request: EventTowerRequest,
+  info: CardTowerInfo,
+  catalog: EventTowerCatalog,
+  random: (maxExclusive: number) => number,
+  outcome: TowerOutcome,
+): TowerOutcome {
+  const { group, offset } = info.layout;
+  const get = (field: number): number => towerTask(player, group, offset + field);
+  const set = (field: number, value: number): void =>
+    setTowerTask(player, group, offset + field, value);
+  const cards = catalog.cardCards.get(info.id)!;
+  const buffs = catalog.cardBuffs.get(info.id)!;
+
+  const stage = (): number => Math.max(1, get(CARD_TASK.stage));
+  const diff = (): number => Math.max(1, get(CARD_TASK.diff));
+  const unlocked = (): number => Math.max(1, get(CARD_TASK.unlockDiff) >> 1);
+  const epBit = (level: TowerLevelRef): boolean =>
+    ((get(CARD_TASK.epLevelState + level.diff) >>> level.levelId) & 1) === 1;
+  const setEpBit = (level: TowerLevelRef): void =>
+    set(
+      CARD_TASK.epLevelState + level.diff,
+      get(CARD_TASK.epLevelState + level.diff) | (1 << level.levelId),
+    );
+  const storyDue = (round: number): boolean => {
+    const story = catalog.cardLevel(info.id, 0, round);
+    return story?.type === 2 && !epBit({ diff: 0, levelId: round });
+  };
+
+  const activeBuffs = () => {
+    const list: { slot: number; value: number; buff: CardTowerBuff }[] = [];
+    for (let slot = 0; slot < BUFF_SLOTS; slot++) {
+      const value = get(CARD_TASK.buffs + slot);
+      const buff = buffs.get(value & 0xffff);
+      if (buff) list.push({ slot, value, buff });
+    }
+    return list;
+  };
+  const addBuff = (buffId: number): void => {
+    const buff = buffs.get(buffId);
+    if (!buff) return;
+    for (let slot = 0; slot < BUFF_SLOTS; slot++)
+      if (get(CARD_TASK.buffs + slot) === 0) {
+        set(CARD_TASK.buffs + slot, encodeBuff(buff));
+        return;
+      }
+  };
+  /** Turns of the buffs that last "the next Count draws" (2) or "fights" (3). */
+  const consumeBuffs = (effectTime: number): void => {
+    for (const { slot, value, buff } of activeBuffs()) {
+      if (buff.effectTime !== effectTime) continue;
+      const left = (value >>> 16) - 1;
+      set(CARD_TASK.buffs + slot, left > 0 ? buff.id | (left << 16) : 0);
+    }
+  };
+  const energySale = (): number =>
+    activeBuffs()
+      .filter(({ buff }) => buff.effectType === BUFF_EFFECT.energy)
+      .reduce((total, { buff }) => total + buff.energy, 0);
+
+  const chosen = (): CardTowerCard | null => {
+    for (let index = 0; index < CARD_CHOICES; index++) {
+      const value = get(CARD_TASK.choices + index);
+      if ((value & 1) === 1) return cards.get(value >> 1) ?? null;
+    }
+    return null;
+  };
+  /** Always three entries: the client reads all of them without a nil check. */
+  const choicesJson = (): { CardId: number; Type: number }[] =>
+    Array.from({ length: CARD_CHOICES }, (_, index) => {
+      const value = get(CARD_TASK.choices + index);
+      return { CardId: value >> 1, Type: value & 1 };
+    });
+
+  const deal = (): void => {
+    const draws = get(CARD_TASK.drawCount) + 1;
+    set(CARD_TASK.drawCount, draws);
+    const forceSp = activeBuffs().some(
+      ({ buff }) => buff.effectType === BUFF_EFFECT.forceSp,
+    );
+    const round = diff();
+    const pool = [...cards.values()].filter(
+      (card) =>
+        (card.type !== CARD_TYPE.act && card.type !== CARD_TYPE.sp) ||
+        catalog.cardLevel(info.id, round, card.levelId) !== null,
+    );
+    const picks = pickCardChoices(pool, { draws, forceSp }, random);
+    for (let index = 0; index < CARD_CHOICES; index++)
+      set(CARD_TASK.choices + index, picks[index] ? picks[index]!.id << 1 : 0);
+    consumeBuffs(2);
+    set(CARD_TASK.state, CARD_STATE.randCard);
+  };
+  const clearRun = (): void => {
+    for (let index = 0; index < CARD_CHOICES; index++)
+      set(CARD_TASK.choices + index, 0);
+    for (let slot = 0; slot < CARD_SLOTS; slot++) set(CARD_TASK.cards + slot, 0);
+    for (let slot = 0; slot < BUFF_SLOTS; slot++) set(CARD_TASK.buffs + slot, 0);
+    set(CARD_TASK.drawCount, 0);
+    set(CARD_TASK.energyCount, 0);
+    set(CARD_TASK.moneyCount, 0);
+    set(CARD_TASK.diffAwardFlag, 0);
+    set(CARD_TASK.state, CARD_STATE.diff);
+  };
+  /** The score items of a payout also count as "tokens won this round". */
+  const countMoney = (rows: readonly (readonly number[])[]): void => {
+    const money = info.money1;
+    if (!money) return;
+    const earned = rows
+      .filter((row) => money.every((part, index) => row[index] === part))
+      .reduce((total, row) => total + (row[4] ?? 0), 0);
+    if (earned > 0) set(CARD_TASK.moneyCount, get(CARD_TASK.moneyCount) + earned);
+  };
+  const closeOpenRun = (): void => {
+    const run = readEventTowerRun(player.eventTower);
+    if (run?.active && run.tower === info.id) {
+      run.active = false;
+      run.resultCmd = LUA_COMMAND_TOWER_FAIL;
+      run.reply = {};
+    }
+  };
+  const finishAwards = (): void => {
+    const reconciliation = reconcileGirlAppearanceState(player, outcome.itemGuids);
+    for (const girlId of reconciliation.updatedGirlIds) outcome.girlIds.add(girlId);
+    reconcileGirlFetterUnlocks(player);
+  };
+  /** The boss level is won: pay the difficulty, open the next one, show the round's summary. */
+  const endRound = (playedDiff: number): void => {
+    const award = catalog.cardDiffAwards.get(info.id)?.get(playedDiff) ?? [];
+    grantTowerAwards(player, award, outcome);
+    countMoney(towerAwardRows(award));
+    if (playedDiff >= unlocked() && playedDiff < catalog.cardMaxDiff(info.id))
+      set(CARD_TASK.unlockDiff, (playedDiff + 1) << 1);
+    set(CARD_TASK.diffAwardFlag, 1);
+    set(CARD_TASK.state, CARD_STATE.stageEnd);
+  };
+
+  switch (request.command) {
+    case LUA_COMMAND_TOWER_GET:
+      outcome.response = { TowerId: info.id };
+      return outcome;
+
+    case LUA_COMMAND_TOWER_ENTER: {
+      const level = catalog.cardLevel(info.id, request.node, request.levelId);
+      if (!level) throw refuse(TOWER_ERROR.invalid, "unknown_level");
+      let cardGuids: number[] = [];
+      if (level.type === 2) {
+        // Only the story of the round that is due (the memory screen plays the others itself).
+        if (
+          get(CARD_TASK.state) !== CARD_STATE.ep ||
+          level.node !== 0 ||
+          level.levelId !== stage()
+        )
+          throw refuse(TOWER_ERROR.invalid, "story_not_due");
+      } else {
+        // A fight is reached only through the opened card.
+        const card = chosen();
+        if (
+          get(CARD_TASK.state) !== CARD_STATE.cardDetails ||
+          !card ||
+          card.levelId !== level.levelId ||
+          level.node !== diff()
+        )
+          throw refuse(TOWER_ERROR.invalid, "level_not_drawn");
+        if (
+          request.formationId <= 0 ||
+          !player.formations.some(({ id }) => id === request.formationId)
+        )
+          throw refuse(TOWER_ERROR.formation, "unknown_formation");
+        if (towerVigour(player) < towerEnergyCost(player, level.cost, energySale()))
+          throw refuse(TOWER_ERROR.vigour, "insufficient_vigour");
+        cardGuids = fightRoster(player, request.formationId);
+      }
+      const open = readEventTowerRun(player.eventTower);
+      if (
+        !open?.active ||
+        open.tower !== info.id ||
+        open.level !== level.levelId ||
+        open.node !== level.node
+      ) {
+        player.eventTower = {
+          run: {
+            id: randomUUID(),
+            tower: info.id,
+            level: level.levelId,
+            active: true,
+            activityType: request.activityType,
+            node: level.node,
+            formationId: request.formationId,
+            cardGuids,
+            resultCmd: 0,
+            reply: null,
+          },
+        };
+      }
+      outcome.response = {
+        tbData: [request.activityType, info.id, level.node, level.levelId],
+        tbDrop: [],
+        tbDropItems: [],
+      };
+      return outcome;
+    }
+
+    case LUA_COMMAND_TOWER_PASS: {
+      const level = catalog.cardLevel(info.id, request.node, request.levelId);
+      if (!level) throw refuse(TOWER_ERROR.invalid, "unknown_level");
+      const run = readEventTowerRun(player.eventTower);
+      if (
+        !run ||
+        run.tower !== info.id ||
+        run.level !== level.levelId ||
+        run.node !== level.node
+      )
+        throw refuse(TOWER_ERROR.invalid, "no_matching_entry");
+      if (!run.active) {
+        if (run.resultCmd !== LUA_COMMAND_TOWER_PASS || run.reply === null)
+          throw refuse(TOWER_ERROR.invalid, "entry_already_closed");
+        outcome.response = structuredClone(run.reply);
+        return outcome;
+      }
+
+      const awards: number[][] = [];
+      const first = !epBit({ diff: level.node, levelId: level.levelId });
+      if (level.type === 2) {
+        awards.push(...rollTowerAwards(level, first, run.id));
+        grantTowerAwards(player, awards, outcome);
+        setEpBit({ diff: 0, levelId: level.levelId });
+        // The story is seen: the difficulty screen follows.
+        set(CARD_TASK.state, CARD_STATE.diff);
+      } else {
+        const cost = towerEnergyCost(player, level.cost, energySale());
+        spendTowerVigour(player, cost, outcome, true);
+        set(CARD_TASK.energyCount, get(CARD_TASK.energyCount) + cost);
+        awards.push(...rollTowerAwards(level, first, run.id));
+        for (const { buff } of activeBuffs())
+          if (buff.effectType === BUFF_EFFECT.items)
+            awards.push(...towerAwardRows(buff.items));
+        grantTowerAwards(player, awards, outcome);
+        countMoney(awards);
+        setEpBit({ diff: level.node, levelId: level.levelId });
+        consumeBuffs(3);
+        recordTowerFight(player, run);
+        if (chosen()?.type === CARD_TYPE.sp) endRound(level.node);
+        else deal();
+      }
+      if (level.masterExp > 0) {
+        outcome.experience = applyPlayerExperience(player, level.masterExp);
+        if (outcome.experience.vigourRecovery > 0) outcome.moneyIds.add(MONEY_VIGOUR);
+      }
+      finishAwards();
+
+      const response = {
+        tbData: awards,
+        nMasterExp: level.masterExp,
+        nCardExp: level.cardExp,
+        newGoalIds: [],
+        nGetScore: 0,
+        nCardAddScore: 0,
+        nPetAddScore: 0,
+      };
+      run.active = false;
+      run.resultCmd = LUA_COMMAND_TOWER_PASS;
+      run.reply = response;
+      outcome.response = response;
+      return outcome;
+    }
+
+    case LUA_COMMAND_TOWER_FAIL: {
+      const run = readEventTowerRun(player.eventTower);
+      const level = catalog.cardLevel(info.id, request.node, request.levelId);
+      if (
+        run?.active &&
+        level &&
+        run.tower === info.id &&
+        run.level === level.levelId &&
+        run.node === level.node
+      ) {
+        const before = towerVigour(player);
+        spendTowerVigour(
+          player,
+          level.type === 2 ? 0 : towerEnergyCost(player, level.cost, energySale()),
+          outcome,
+          false,
+        );
+        set(
+          CARD_TASK.energyCount,
+          get(CARD_TASK.energyCount) + before - towerVigour(player),
+        );
+        consumeBuffs(3);
+        run.active = false;
+        run.resultCmd = LUA_COMMAND_TOWER_FAIL;
+        run.reply = {};
+      }
+      outcome.response = {};
+      return outcome;
+    }
+
+    case LUA_COMMAND_CARD_CHOOSE_DIFF: {
+      if (
+        get(CARD_TASK.state) !== CARD_STATE.diff ||
+        request.diff < 1 ||
+        request.diff > unlocked() ||
+        request.diff > catalog.cardMaxDiff(info.id)
+      )
+        throw refuse(TOWER_ERROR.invalid, "difficulty_not_open");
+      set(CARD_TASK.diff, request.diff);
+      // Picking the newest difficulty shows its unlock as seen.
+      set(CARD_TASK.unlockDiff, (unlocked() << 1) | 1);
+      deal();
+      outcome.response = { Error: 0, Diff: request.diff, tbRandom: choicesJson() };
+      return outcome;
+    }
+
+    case LUA_COMMAND_CARD_CHOOSE_CARD: {
+      const value = get(CARD_TASK.choices + request.index - 1);
+      if (
+        get(CARD_TASK.state) !== CARD_STATE.randCard ||
+        request.index < 1 ||
+        request.index > CARD_CHOICES ||
+        value >> 1 === 0
+      )
+        throw refuse(TOWER_ERROR.invalid, "no_card_to_choose");
+      set(CARD_TASK.choices + request.index - 1, value | 1);
+      for (let slot = 0; slot < CARD_SLOTS; slot++)
+        if (get(CARD_TASK.cards + slot) === 0) {
+          set(CARD_TASK.cards + slot, value | 1);
+          break;
+        }
+      set(CARD_TASK.state, CARD_STATE.cardDetails);
+      outcome.response = choicesJson();
+      return outcome;
+    }
+
+    case LUA_COMMAND_CARD_CLICK_CARD: {
+      const card = chosen();
+      if (get(CARD_TASK.state) !== CARD_STATE.cardDetails || !card)
+        throw refuse(TOWER_ERROR.invalid, "no_card_opened");
+      if (card.type === CARD_TYPE.act || card.type === CARD_TYPE.sp) {
+        // The client opens the level panel; the fight goes through 54.
+        outcome.response = { bNextRandom: false, cardId: card.id };
+        return outcome;
+      }
+      const rows: number[][] = [];
+      if (card.type === CARD_TYPE.box && card.award) {
+        grantTowerAwards(player, [card.award], outcome);
+        rows.push(...towerAwardRows([card.award]));
+        countMoney(rows);
+        finishAwards();
+      }
+      if (card.type === CARD_TYPE.fate)
+        for (const buffId of card.buffIds) addBuff(buffId);
+      deal();
+      outcome.response = { bNextRandom: true, tbAward: rows };
+      return outcome;
+    }
+
+    case LUA_COMMAND_CARD_NEXT_STAGE: {
+      if (get(CARD_TASK.state) !== CARD_STATE.stageEnd)
+        throw refuse(TOWER_ERROR.invalid, "round_not_over");
+      const next = stage() + 1;
+      set(CARD_TASK.stage, next);
+      clearRun();
+      set(CARD_TASK.state, storyDue(next) ? CARD_STATE.ep : CARD_STATE.diff);
+      outcome.response = { nError: 0 };
+      return outcome;
+    }
+
+    case LUA_COMMAND_CARD_ACHIEVE_AWARD: {
+      // The memory screen's one button. The achievement table of the client is never loaded
+      // (tbAnimalizeAchievement is not assigned), so only the score awards exist.
+      const score = get(CARD_TASK.score);
+      const granted: number[][] = [];
+      for (const entry of catalog.cardScoreAwards.get(info.id) ?? []) {
+        if (score < entry.score || get(CARD_TASK.scoreAward + entry.id) !== 0) continue;
+        grantTowerAwards(player, entry.awards, outcome);
+        set(CARD_TASK.scoreAward + entry.id, 1);
+        granted.push(...towerAwardRows(entry.awards));
+      }
+      if (granted.length === 0) throw refuse(TOWER_ERROR.noAward, "nothing_to_claim");
+      finishAwards();
+      outcome.response = { tbAward: granted };
+      return outcome;
+    }
+
+    case LUA_COMMAND_CARD_RESET: {
+      const state = get(CARD_TASK.state);
+      if (state !== CARD_STATE.randCard && state !== CARD_STATE.cardDetails)
+        throw refuse(TOWER_ERROR.invalid, "no_round_to_give_up");
+      spendTowerVigour(player, CARD_RESET_VIGOUR, outcome, true);
+      closeOpenRun();
+      clearRun();
+      outcome.response = { nError: 0 };
+      return outcome;
+    }
+
+    default:
+      throw refuse(TOWER_ERROR.invalid, "not_a_card_tower_call");
+  }
+}
+
+interface TowerLevelRef {
+  diff: number;
+  levelId: number;
+}
+
+// ================================================================ named-field event towers
+
+/**
+ * The micro tower, armed survey, mixed online, buff tower, linkage, second
+ * anniversary tower and boss challenge (named-tower-data.ts): MicroClimbTower.lua,
+ * CoopClientEvent.lua, MixOnlineLogic.lua, BuffTowerLogic.lua,
+ * LinkageActivityLogic.lua, SecondAnniversaryTower.lua and BossChallengeLogic.lua
+ * of the 0.1.3 client. Enter, Pass and Fail work like 54 to 56; the open run is
+ * kept in player.namedTower.
+ */
+type NamedStep = Extract<NamedTowerRequest, { kind: "enter" | "pass" | "fail" }>;
+
+function namedState(player: Player): NamedTowerState {
+  return (player.namedTower ??= {});
+}
+
+/** The mixed online event the server serves: task 68/1001, or the first one. */
+function mixActivityId(player: Player, catalog: NamedTowerCatalog): number {
+  const stored = towerTask(player, 68, MIX_TASK.currentId);
+  return catalog.mixActivities.includes(stored)
+    ? stored
+    : (catalog.mixActivities[0] ?? 0);
+}
+
+/** The Railgun event the client opens: task 63/3001, or the first one. */
+function linkageActivityId(player: Player, catalog: NamedTowerCatalog): number {
+  const stored = towerTask(player, 63, LINKAGE_TASK.actId);
+  return catalog.linkageIds.includes(stored) ? stored : (catalog.linkageIds[0] ?? 0);
+}
+
+function resolveNamedLevel(
+  player: Player,
+  catalog: NamedTowerCatalog,
+  request: NamedStep,
+): NamedLevel | null {
+  if (request.family === "mix")
+    return catalog.level("mix", mixActivityId(player, catalog), request.node, 0);
+  const level = catalog.level(
+    request.family,
+    request.towerId,
+    request.levelId,
+    request.diff,
+  );
+  // The mission nodes of the linkage map (LevelType 3) are claimed, not fought.
+  return level && !(request.family === "linkage" && level.type === 3) ? level : null;
+}
+
+function namedRecordFirst(
+  player: Player,
+  family: NamedFamily,
+  level: NamedLevel,
+): { first: boolean; before: number } {
+  const before = towerTask(player, family.group, family.recordKey(level));
+  const bit = family.recordBit(level);
+  return {
+    before,
+    first: bit >= 0 ? ((before >>> bit) & 1) === 0 : before <= 0,
+  };
+}
+
+/** Raises the stored progress of linkage missions (AchievementOther) from what the player state shows. */
+function refreshLinkageMissions(
+  player: Player,
+  catalog: NamedTowerCatalog,
+  bump: { clears?: number; vigour?: number } = {},
+): void {
+  const rows = catalog.linkageMissions.get(linkageActivityId(player, catalog));
+  if (!rows) return;
+  const achievements = ActivityAchievementCatalog.loadDefault();
+  // The daily mission can be claimed once per day (04:00 Shanghai, like the rest of the game).
+  const missions = missionState(player);
+  const today = missionDay(Date.now());
+  if (missions.linkageDay !== today) {
+    // The first sight of a save only marks the day; later days start the mission again.
+    if (missions.linkageDay !== undefined)
+      delete player.taskValues[
+        String(makeAchievementTaskId(ACTIVITY_ACHIEVEMENT_TASK_GROUP, rows.daily))
+      ];
+    missions.linkageDay = today;
+  }
+  const ids = [rows.daily, ...rows.states.flat(), ...catalog.linkageNodeMissions];
+  for (const id of ids) {
+    const config = achievements.achievement(ACTIVITY_ACHIEVEMENT_TASK_GROUP, id);
+    if (!config) continue;
+    const key = String(makeAchievementTaskId(ACTIVITY_ACHIEVEMENT_TASK_GROUP, id));
+    const stored = player.taskValues[key] ?? 0;
+    let progress = achievementProgress(stored);
+    // Mission types 110 (clears of an activity, counts [n, activity type]) and 24 (vigour spent) have no
+    // other source; [INFER] they count this event's fights.
+    if (config.type === 110 && config.counts[1] === ACTIVITY_TYPE.linkage)
+      progress += bump.clears ?? 0;
+    if (config.type === 24) progress += bump.vigour ?? 0;
+    // 135: affection level of one girl [level, girl]; 45: owning one card [genre, detail, particular, ...].
+    if (config.type === 135) {
+      const girl = player.girls.find(({ girlId }) => girlId === config.counts[1]);
+      progress = Math.max(progress, girl?.level ?? 0);
+    }
+    if (config.type === 45) {
+      // AchieveType 45: [count, genre, detail, particular, level]; the first number is the count wanted.
+      const [, genre, detail, particular, level] = config.counts;
+      const owned = player.inventory
+        .filter(
+          (item) =>
+            item.genre === genre &&
+            item.detail === detail &&
+            item.particular === particular &&
+            item.templateLevel === level,
+        )
+        .reduce((total, item) => total + Math.max(0, item.count), 0);
+      progress = Math.max(progress, owned);
+    }
+    if (progress === achievementProgress(stored)) continue;
+    player.taskValues[key] = makeAchievementTaskValue(
+      progress,
+      hasClaimedAchievement(stored),
+    );
+  }
+}
+
+/**
+ * Seeds the tasks the client (or the family code) reads before any call: the
+ * linkage event id 63/3001, without which the client never shows the tile, and
+ * the mixed online event id 68/1001. Idempotent; does nothing when the tables
+ * are not loaded.
+ */
+function reconcileNamedTowerSeeds(player: Player): void {
+  const catalog = NamedTowerCatalog.tryLoadDefault();
+  if (!catalog) return;
+  const linkage = catalog.linkageIds[0];
+  if (linkage && towerTask(player, 63, LINKAGE_TASK.actId) === 0)
+    setTowerTask(player, 63, LINKAGE_TASK.actId, linkage);
+  const mix = catalog.mixActivities[0];
+  if (mix && towerTask(player, 68, MIX_TASK.currentId) === 0)
+    setTowerTask(player, 68, MIX_TASK.currentId, mix);
+  refreshLinkageMissions(player, catalog);
+  // The concert exchange season the client reads (task 74/1): the first, unless the page chose another.
+  const exchange = [...catalog.exchangeSeasons.keys()][0];
+  if (exchange && towerTask(player, 74, 1) === 0) setTowerTask(player, 74, 1, exchange);
+  rollExchangeDay(player);
+  refreshMissions(player);
+}
+
+function fieldRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function namedAwardRows(awards: readonly (readonly number[])[]): number[][] {
+  return awards.map((award) => award.slice(0, 5));
+}
+
+// ---------------------------------------------------------------- event missions (374, 436), concert fights
+
+/** The families whose fights feed the event missions. */
+const EXCHANGE_TASK = {
+  group: 74,
+  season: 1,
+  awardCount: 2,
+  listingFlags: 3,
+  listingCount: 4,
+  rare: 10,
+} as const;
+/** ui.Error.20045 (event window) and 20043 (insufficient tokens). */
+const EXCHANGE_ERROR = { window: 20045, tokens: 20043 } as const;
+
+/** The listing counter 74/4 counts per day (04:00 Shanghai). */
+function rollExchangeDay(player: Player): void {
+  const mission = missionState(player);
+  const day = missionDay(Date.now());
+  if (mission.exchangeDay === day) return;
+  mission.exchangeDay = day;
+  // No entry is created for a counter that is already 0.
+  if (towerTask(player, EXCHANGE_TASK.group, EXCHANGE_TASK.listingCount) !== 0)
+    setTowerTask(player, EXCHANGE_TASK.group, EXCHANGE_TASK.listingCount, 0);
+}
+
+/** Only the first buff tower event is the concert challenge; the later ones have no missions here. */
+function missionCounted(family: NamedFamily, level: NamedLevel): boolean {
+  return (
+    MISSION_FAMILIES.has(family.key) && (family.key !== "buff" || level.tower === 1)
+  );
+}
+
+/**
+ * The families whose fights feed the event missions, with the mission group that counts them: the concert
+ * tower and the concert challenge (the buff tower, event 1) feed the concert missions, the second anniversary
+ * tower and the boss challenge the anniversary missions.
+ */
+const MISSION_FAMILIES: ReadonlyMap<string, number> = new Map([
+  ["music", EVENT_MISSION_GROUP.music],
+  ["buff", EVENT_MISSION_GROUP.music],
+  ["second", EVENT_MISSION_GROUP.month],
+  ["boss", EVENT_MISSION_GROUP.month],
+]);
+
+function refreshMissions(player: Player): void {
+  const missions = EventMissionCatalog.tryLoadDefault();
+  if (missions) refreshEventMissions(player, missions);
+}
+
+/**
+ * Counts one won fight for the missions. The "issue" of a concert level is the MusicTowerTotal row it
+ * hangs under, that of the anniversary and boss challenge levels their event id (Id column).
+ */
+function recordMissionPass(
+  player: Player,
+  catalog: NamedTowerCatalog,
+  family: NamedFamily,
+  level: NamedLevel,
+  body: Record<string, unknown>,
+  vigour: number,
+): void {
+  const group = MISSION_FAMILIES.get(family.key) ?? 0;
+  bumpMission(player, MISSION_COUNTER.vigour(group), vigour);
+  const issue =
+    family.key === "music"
+      ? (catalog.musicIssueOfLevel.get(level.levelId) ?? 0)
+      : level.tower;
+  const type = family.activityType;
+  if (level.type === 2) return;
+  if (level.type === 0) {
+    bumpMission(player, MISSION_COUNTER.clear(issue, type));
+    const kills = whole(fieldRecord(body.tbKillMonster).totalkillMonster) ?? 0;
+    bumpMission(player, MISSION_COUNTER.kills(group, issue), kills);
+  }
+  if (level.type === 1) bumpMission(player, MISSION_COUNTER.special(issue, type));
+  bumpMission(player, MISSION_COUNTER.level(issue, type, level.levelId));
+  bumpMission(player, MISSION_COUNTER.diff(group, level.levelId, level.diff));
+}
+
+/** Interest level 71 belongs to the first concert issue (tasks 1/554-556), 72 to the next (557-559). */
+function interestTasks(levelId: number): {
+  gained: number;
+  played: number;
+  best: number;
+} {
+  return levelId === 71
+    ? { gained: 554, played: 555, best: 556 }
+    : { gained: 557, played: 558, best: 559 };
+}
+
+function interestChances(player: Player, levelId: number): number {
+  const tasks = interestTasks(levelId);
+  return towerTask(player, 1, tasks.gained) - towerTask(player, 1, tasks.played);
+}
+
+/** One interest fight used up: the played counter, the mission counter and the best score. */
+function settleInterest(player: Player, level: NamedLevel, score: number): void {
+  const tasks = interestTasks(level.levelId);
+  setTowerTask(player, 1, tasks.played, towerTask(player, 1, tasks.played) + 1);
+  if (score > towerTask(player, 1, tasks.best))
+    setTowerTask(player, 1, tasks.best, score);
+  bumpMission(player, MISSION_COUNTER.interest(level.levelId === 71 ? 1 : 2));
+}
+
+/** FirstAward of an interest level: [g-d-p-l-n-score] paid every run for the score reached (LevelManager:GetScoreReward). */
+function interestScoreAwards(level: NamedLevel, score: number): number[][] {
+  const paid: number[][] = [];
+  if (score <= 0) return paid;
+  for (const award of level.firstScored) {
+    if (score < award.score) break;
+    const same = paid.find(
+      (entry) => entry.slice(0, 4).join("-") === award.award.slice(0, 4).join("-"),
+    );
+    if (same) same[4]! += award.award[4];
+    else paid.push([...award.award]);
+  }
+  return paid;
+}
+
+// ---------------------------------------------------------------- war chess board (539)
+
+/**
+ * The board of WarChessTower.lua lives in task group 97: the map and its cells (tasks 500-1000, one per
+ * cell, GridStates), steps, round, boss moves, team health and boss health. The client finds the boss
+ * paths itself and the server applies each move. [INFER] Nothing in the client or the tables says how
+ * many steps a team gets in a round (one here, items add more), what a boss reaching the cafe costs (the
+ * map is lost) or how the score of a hard map is worked out (1000 less 50 per round and 20 per item).
+ */
+const CHESS_CELL = {
+  empty: 0,
+  cafe: 1,
+  team: [3, 4],
+  boss: 5,
+  wall: 11,
+  obstacle: 12,
+} as const;
+const CHESS_PHASE = { shift: 29, boss: 1, won: 2, lost: 3 } as const;
+/** WarChessTower.Error. */
+const CHESS_ERROR = { lock: 1, init: 2, birth: 3, move: 4, team: 5 } as const;
+const CHESS_FULL_TEAM = 100 | (100 << 8) | (100 << 16) | (100 << 24);
+
+function chessGrid(map: ChessMap, x: number, y: number): number {
+  return x + 1 + y * (map.columns + 1);
+}
+
+function chessCells(map: ChessMap): number {
+  return (map.columns + 1) * (map.rows + 1);
+}
+
+function chessTask(player: Player, key: number): number {
+  return towerTask(player, CHESS_TASK.group, key);
+}
+
+function chessSet(player: Player, key: number, value: number): void {
+  setTowerTask(player, CHESS_TASK.group, key, value);
+}
+
+function chessCurrentMap(player: Player, catalog: NamedTowerCatalog): ChessMap | null {
+  const value = chessTask(player, CHESS_TASK.map);
+  return (
+    catalog.chessMaps.get(
+      `${value & 0x3ff}:${(value >> 10) & 0x3ff}:${(value >> 20) & 0xfff}`,
+    ) ?? null
+  );
+}
+
+function chessPhase(player: Player): number {
+  return chessTask(player, CHESS_TASK.bossMove) >>> CHESS_PHASE.shift;
+}
+
+function chessClearBoard(player: Player): void {
+  for (let key = CHESS_TASK.grid; key <= CHESS_TASK.gridEnd; key++)
+    chessSet(player, key, 0);
+  for (let boss = 1; boss <= 6; boss++) chessSet(player, CHESS_TASK.bossHp + boss, 0);
+  for (const key of [
+    CHESS_TASK.map,
+    CHESS_TASK.steps,
+    CHESS_TASK.fightCache,
+    ...CHESS_TASK.teamHp,
+    CHESS_TASK.bossMove,
+    CHESS_TASK.round,
+    CHESS_TASK.freeze,
+  ])
+    chessSet(player, key, 0);
+}
+
+function chessSteps(player: Player, team: number): number {
+  const value = chessTask(player, CHESS_TASK.steps);
+  return team === 1 ? value & 0xffff : value >>> 16;
+}
+
+function chessSetSteps(player: Player, team: number, steps: number): void {
+  const value = chessTask(player, CHESS_TASK.steps);
+  const other = team === 1 ? value >>> 16 : value & 0xffff;
+  chessSet(
+    player,
+    CHESS_TASK.steps,
+    team === 1 ? steps | (other << 16) : other | (steps << 16),
+  );
+}
+
+function chessTeamAlive(player: Player, team: number): boolean {
+  return chessTask(player, CHESS_TASK.teamHp[team - 1]!) !== 0;
+}
+
+function chessCellOf(player: Player, map: ChessMap, state: number): number {
+  for (let cell = 1; cell <= chessCells(map); cell++)
+    if (chessTask(player, CHESS_TASK.grid + cell) === state) return cell;
+  return 0;
+}
+
+function chessMinRoundInfo(
+  player: Player,
+  catalog: NamedTowerCatalog,
+): Record<string, number> {
+  const info: Record<string, number> = {};
+  for (const map of catalog.chessMaps.values()) {
+    const best = chessTask(
+      player,
+      CHESS_TASK.minRound + map.mapId + (map.diff - 1) * CHESS_TASK.maxMaps,
+    );
+    if (best > 0) info[`${map.mapId}_${map.diff}`] = best;
+  }
+  return info;
+}
+
+function chessMapEnded(
+  player: Player,
+  catalog: NamedTowerCatalog,
+  outcome: TowerOutcome,
+): void {
+  (outcome.pushes ??= []).push({
+    command: NAMED_FAMILIES.chess.enter + 3,
+    body: { nType: 6, tbInfo: chessMinRoundInfo(player, catalog) },
+  });
+}
+
+function chessWin(player: Player, map: ChessMap): void {
+  const round = chessTask(player, CHESS_TASK.round);
+  const rounds = round & 0xffff;
+  const items = round >>> 16;
+  chessSet(player, CHESS_TASK.bossMove, CHESS_PHASE.won * 2 ** CHESS_PHASE.shift);
+  const passKey = CHESS_TASK.mapPass + map.mapId;
+  chessSet(player, passKey, (chessTask(player, passKey) | (1 << map.diff)) >>> 0);
+  const bestKey = CHESS_TASK.minRound + map.mapId + (map.diff - 1) * CHESS_TASK.maxMaps;
+  if (chessTask(player, bestKey) === 0 || rounds < chessTask(player, bestKey))
+    chessSet(player, bestKey, rounds);
+  if (map.diff > 1) {
+    const scoreKey = CHESS_TASK.mapScore + map.mapId;
+    const score = Math.max(0, 1000 - 50 * rounds - 20 * items);
+    if (score > chessTask(player, scoreKey)) chessSet(player, scoreKey, score);
+  }
+}
+
+function chessLose(player: Player): void {
+  chessSet(player, CHESS_TASK.bossMove, CHESS_PHASE.lost * 2 ** CHESS_PHASE.shift);
+}
+
+/** The boss fight a move starts: 536 is pushed to the client, which loads the level with the team's formation. */
+function chessStartFight(
+  player: Player,
+  catalog: NamedTowerCatalog,
+  map: ChessMap,
+  team: number,
+  boss: number,
+  byBoss: boolean,
+  outcome: TowerOutcome,
+): boolean {
+  const bossRow = catalog.chessBosses.get(map.bosses[boss - 1]?.[2] ?? 0);
+  const level = bossRow
+    ? catalog.level("chess", bossRow.actId, bossRow.levelId, 0)
+    : null;
+  const formationId = CHESS_TEAM_FORMATION[team - 1];
+  if (!level || !formationId || !player.formations.some(({ id }) => id === formationId))
+    return false;
+  chessSet(player, CHESS_TASK.fightCache, (byBoss ? 1 : 0) | (team << 1) | (boss << 6));
+  namedState(player).run = {
+    id: randomUUID(),
+    family: "chess",
+    tower: level.tower,
+    level: level.levelId,
+    diff: 0,
+    node: 0,
+    active: true,
+    activityType: ACTIVITY_TYPE.warChess,
+    formationId,
+    cardGuids: fightRoster(player, formationId),
+    resultCmd: 0,
+    reply: null,
+  };
+  (outcome.pushes ??= []).push({
+    command: NAMED_FAMILIES.chess.enter,
+    body: {
+      tbData: { nId: level.tower, nLevelId: level.levelId, nFormationId: formationId },
+      tbDrop: [],
+      tbDropItems: [],
+    },
+  });
+  return true;
+}
+
+/** A won boss fight (537 of a type 1 level): the team takes the boss's cell, the boss is gone. */
+function chessBossWon(
+  player: Player,
+  catalog: NamedTowerCatalog,
+  body: Record<string, unknown>,
+  outcome: TowerOutcome,
+): void {
+  const cache = chessTask(player, CHESS_TASK.fightCache);
+  const team = (cache >> 1) & 0x1f;
+  const boss = (cache >> 6) & 0x1f;
+  const map = chessCurrentMap(player, catalog);
+  if (!map || (team !== 1 && team !== 2) || boss === 0) return;
+  const state = positional(body.tbTeamState);
+  if (state && state.length >= 4) {
+    const byte = (index: number): number =>
+      Math.max(0, Math.min(100, whole(state[index]) ?? 0));
+    chessSet(
+      player,
+      CHESS_TASK.teamHp[team - 1]!,
+      byte(0) | (byte(1) << 8) | (byte(2) << 16) | (byte(3) << 24),
+    );
+  }
+  chessSet(player, CHESS_TASK.bossHp + boss, 0);
+  const mine = CHESS_CELL.team[team - 1]!;
+  let bossesLeft = false;
+  for (let cell = 1; cell <= chessCells(map); cell++) {
+    const key = CHESS_TASK.grid + cell;
+    const value = chessTask(player, key);
+    if (value === CHESS_CELL.boss + boss) chessSet(player, key, mine);
+    else if (value === mine) chessSet(player, key, CHESS_CELL.empty);
+    else if (value > CHESS_CELL.boss && value <= CHESS_CELL.boss + 5) bossesLeft = true;
+  }
+  chessSet(player, CHESS_TASK.fightCache, 0);
+  if (!bossesLeft) {
+    chessWin(player, map);
+    chessMapEnded(player, catalog, outcome);
+  }
+}
+
+/** A lost boss fight (538): the boss keeps the health it has left, the team is out. */
+function chessBossFailed(
+  player: Player,
+  catalog: NamedTowerCatalog,
+  body: Record<string, unknown>,
+  outcome: TowerOutcome,
+): void {
+  const cache = chessTask(player, CHESS_TASK.fightCache);
+  const team = (cache >> 1) & 0x1f;
+  const boss = (cache >> 6) & 0x1f;
+  if ((team !== 1 && team !== 2) || boss === 0) return;
+  const left = Number(body.bossLeftHp);
+  if (Number.isFinite(left))
+    chessSet(player, CHESS_TASK.bossHp + boss, Math.max(0, Math.min(100, left)));
+  chessSet(player, CHESS_TASK.teamHp[team - 1]!, 0);
+  chessSet(player, CHESS_TASK.fightCache, 0);
+  const map = chessCurrentMap(player, catalog);
+  // The team is out: it leaves the grid, so no boss targets it again.
+  if (map) {
+    const cell = chessCellOf(player, map, CHESS_CELL.team[team - 1]!);
+    if (cell > 0) chessSet(player, CHESS_TASK.grid + cell, CHESS_CELL.empty);
+  }
+  if (map && !chessTeamAlive(player, 1) && !chessTeamAlive(player, 2)) {
+    chessLose(player);
+    chessMapEnded(player, catalog, outcome);
+  }
+}
+
+/** One LuaCall 539: the sub-command is nType. The reply is { nType, nError? } (WarChessTower:OnServerRsp). */
+function applyChessBoard(
+  player: Player,
+  body: Record<string, unknown>,
+  catalog: NamedTowerCatalog,
+  outcome: TowerOutcome,
+): void {
+  const type = whole(body.nType) ?? 0;
+  const reply: Record<string, unknown> = { nType: type };
+  outcome.response = reply;
+  const fail = (code: number): void => {
+    reply.nError = code;
+  };
+  const map = type === 1 ? null : chessCurrentMap(player, catalog);
+  const ended = (): boolean => chessPhase(player) >= CHESS_PHASE.won;
+
+  switch (type) {
+    case 1: {
+      const id = whole(body.id) ?? 0;
+      const mapId = whole(body.mapId) ?? 0;
+      const diff = whole(body.diff) ?? 0;
+      const team1 = whole(body.team1) ?? 0;
+      const team2 = whole(body.team2) ?? 0;
+      const config = catalog.chessMaps.get(`${id}:${mapId}:${diff}`);
+      if (!config) return fail(CHESS_ERROR.init);
+      if (
+        diff > 1 &&
+        ((chessTask(player, CHESS_TASK.mapPass + mapId) >>> (diff - 1)) & 1) === 0
+      )
+        return fail(CHESS_ERROR.lock);
+      const births = config.birth.map(([x, y]) => chessGrid(config, x!, y!));
+      if (team1 === team2 || !births.includes(team1) || !births.includes(team2))
+        return fail(CHESS_ERROR.birth);
+      chessClearBoard(player);
+      chessSet(player, CHESS_TASK.map, id | (mapId << 10) | (diff << 20));
+      for (const [x, y] of config.walls)
+        chessSet(player, CHESS_TASK.grid + chessGrid(config, x!, y!), CHESS_CELL.wall);
+      config.bosses.forEach(([x, y], index) => {
+        chessSet(
+          player,
+          CHESS_TASK.grid + chessGrid(config, x!, y!),
+          CHESS_CELL.boss + index + 1,
+        );
+        chessSet(player, CHESS_TASK.bossHp + index + 1, 100);
+      });
+      if (config.cafe.length >= 2)
+        chessSet(
+          player,
+          CHESS_TASK.grid + chessGrid(config, config.cafe[0]!, config.cafe[1]!),
+          CHESS_CELL.cafe,
+        );
+      chessSet(player, CHESS_TASK.grid + team1, CHESS_CELL.team[0]);
+      chessSet(player, CHESS_TASK.grid + team2, CHESS_CELL.team[1]);
+      chessSet(player, CHESS_TASK.teamHp[0]!, CHESS_FULL_TEAM);
+      chessSet(player, CHESS_TASK.teamHp[1]!, CHESS_FULL_TEAM);
+      chessSet(player, CHESS_TASK.round, 1);
+      chessSet(player, CHESS_TASK.steps, 1 | (1 << 16));
+      return;
+    }
+    case 2:
+      chessClearBoard(player);
+      return;
+    case 3: {
+      const team = whole(body.teamId) ?? 0;
+      const cell = whole(body.gridId) ?? 0;
+      if (!map || (team !== 1 && team !== 2) || ended() || chessPhase(player) !== 0)
+        return fail(CHESS_ERROR.move);
+      if (chessSteps(player, team) < 1 || cell < 1 || cell > chessCells(map))
+        return fail(CHESS_ERROR.move);
+      const from = chessCellOf(player, map, CHESS_CELL.team[team - 1]!);
+      const width = map.columns + 1;
+      const distance =
+        Math.abs(((from - 1) % width) - ((cell - 1) % width)) +
+        Math.abs(Math.floor((from - 1) / width) - Math.floor((cell - 1) / width));
+      const target = chessTask(player, CHESS_TASK.grid + cell);
+      const bossIndex = target - CHESS_CELL.boss;
+      const attack = bossIndex >= 1 && bossIndex <= 5;
+      if (from === 0 || distance !== 1 || (!attack && target !== CHESS_CELL.empty))
+        return fail(CHESS_ERROR.move);
+      if (attack) {
+        if (!chessStartFight(player, catalog, map, team, bossIndex, false, outcome))
+          return fail(CHESS_ERROR.team);
+        chessSetSteps(player, team, chessSteps(player, team) - 1);
+        return;
+      }
+      chessSetSteps(player, team, chessSteps(player, team) - 1);
+      chessSet(player, CHESS_TASK.grid + from, CHESS_CELL.empty);
+      chessSet(player, CHESS_TASK.grid + cell, CHESS_CELL.team[team - 1]!);
+      return;
+    }
+    case 4:
+      if (!map || ended() || chessPhase(player) !== 0) return fail(CHESS_ERROR.move);
+      chessSet(player, CHESS_TASK.bossMove, CHESS_PHASE.boss * 2 ** CHESS_PHASE.shift);
+      return;
+    case 5: {
+      if (!map || ended()) return fail(CHESS_ERROR.move);
+      const move = body.tbMove;
+      if (typeof move !== "object" || move === null) {
+        // Every boss has moved: the next player round starts.
+        chessSet(player, CHESS_TASK.bossMove, 0);
+        chessSet(player, CHESS_TASK.freeze, 0);
+        chessSet(player, CHESS_TASK.round, chessTask(player, CHESS_TASK.round) + 1);
+        chessSet(
+          player,
+          CHESS_TASK.steps,
+          (chessTeamAlive(player, 1) ? 1 : 0) |
+            ((chessTeamAlive(player, 2) ? 1 : 0) << 16),
+        );
+        return;
+      }
+      const fields = move as Record<string, unknown>;
+      const boss = whole(fields.bossIdx) ?? 0;
+      const from = whole(fields.fromGrid) ?? 0;
+      const aim = whole(fields.aimGrid) ?? 0;
+      if (
+        chessPhase(player) !== CHESS_PHASE.boss ||
+        boss < 1 ||
+        boss > 5 ||
+        chessTask(player, CHESS_TASK.grid + from) !== CHESS_CELL.boss + boss ||
+        aim < 1 ||
+        aim > chessCells(map)
+      )
+        return fail(CHESS_ERROR.move);
+      const target = chessTask(player, CHESS_TASK.grid + aim);
+      const moved = chessTask(player, CHESS_TASK.bossMove) | (1 << boss);
+      if (target === CHESS_CELL.cafe) {
+        chessLose(player);
+        reply.nType = 6;
+        reply.tbInfo = chessMinRoundInfo(player, catalog);
+        return;
+      }
+      const team = CHESS_CELL.team.indexOf(target as 3 | 4) + 1;
+      if (team > 0) {
+        // The boss catches a team: that fight is played before the round goes on.
+        if (!chessStartFight(player, catalog, map, team, boss, true, outcome))
+          return fail(CHESS_ERROR.team);
+        chessSet(
+          player,
+          CHESS_TASK.bossMove,
+          moved | (CHESS_PHASE.boss * 2 ** CHESS_PHASE.shift),
+        );
+        return;
+      }
+      // The client's path finder walks over other bosses, walls and obstacles (warchesstower.lua), and it
+      // stops asking for boss moves after an error: such a move is answered as done and the boss stays put.
+      if (target !== CHESS_CELL.empty) {
+        chessSet(
+          player,
+          CHESS_TASK.bossMove,
+          moved | (CHESS_PHASE.boss * 2 ** CHESS_PHASE.shift),
+        );
+        return;
+      }
+      chessSet(
+        player,
+        CHESS_TASK.bossMove,
+        moved | (CHESS_PHASE.boss * 2 ** CHESS_PHASE.shift),
+      );
+      chessSet(player, CHESS_TASK.grid + from, CHESS_CELL.empty);
+      chessSet(player, CHESS_TASK.grid + aim, CHESS_CELL.boss + boss);
+      return;
+    }
+    case 7: {
+      if (!map || ended() || chessPhase(player) !== 0) return fail(CHESS_ERROR.move);
+      const item = catalog.chessItems.get(`${map.id}:${whole(body.itemId) ?? 0}`);
+      const round = chessTask(player, CHESS_TASK.round);
+      if (!item || (map.maxItems > 0 && round >>> 16 >= map.maxItems))
+        return fail(CHESS_ERROR.team);
+      const team = whole(body.teamIdx) ?? 0;
+      const bossIdx = whole(body.bossIdx) ?? 0;
+      const cell = whole(body.gridId) ?? 0;
+      const bossCell = chessCellOf(player, map, CHESS_CELL.boss + bossIdx);
+      if (
+        (item.skill <= 2 && team !== 1 && team !== 2) ||
+        (item.skill === 3 &&
+          (cell < 1 ||
+            cell > chessCells(map) ||
+            chessTask(player, CHESS_TASK.grid + cell) !== CHESS_CELL.empty)) ||
+        (item.skill === 4 && (bossIdx < 1 || bossCell === 0))
+      )
+        return fail(CHESS_ERROR.move);
+      if (!takeTowerItem(player, item.gdpl, 1, outcome)) return fail(CHESS_ERROR.team);
+      chessSet(player, CHESS_TASK.round, round + (1 << 16));
+      if (item.skill <= 2)
+        chessSetSteps(player, team, chessSteps(player, team) + item.skill);
+      else if (item.skill === 3)
+        chessSet(player, CHESS_TASK.grid + cell, CHESS_CELL.obstacle);
+      else
+        chessSet(
+          player,
+          CHESS_TASK.freeze,
+          (chessTask(player, CHESS_TASK.freeze) | (1 << bossIdx)) >>> 0,
+        );
+      return;
+    }
+    case 8:
+      reply.tbInfo = chessMinRoundInfo(player, catalog);
+      return;
+    default:
+      return fail(CHESS_ERROR.init);
+  }
+}
+
+/** Applies one request of these families. Throws EventTowerError for a refusal. */
+function applyNamedTowerRequest(
+  player: Player,
+  request: NamedTowerRequest,
+  catalog: NamedTowerCatalog,
+  random: (maxExclusive: number) => number,
+): TowerOutcome {
+  const outcome: TowerOutcome = {
+    response: {},
+    itemGuids: new Set(),
+    moneyIds: new Set(),
+    girlIds: new Set(),
+    experience: null,
+  };
+  const finishAwards = (): void => {
+    const reconciliation = reconcileGirlAppearanceState(player, outcome.itemGuids);
+    for (const girlId of reconciliation.updatedGirlIds) outcome.girlIds.add(girlId);
+    reconcileGirlFetterUnlocks(player);
+  };
+  const state = namedState(player);
+
+  switch (request.kind) {
+    case "echo":
+      outcome.response = { [request.field]: request.value };
+      return outcome;
+
+    case "mixSpCount":
+      // [INFER] no client code or table says what the SP count counts.
+      outcome.response = { spCount: 0 };
+      return outcome;
+
+    case "secondBarrage":
+    case "coopEventReward":
+      outcome.response = [];
+      return outcome;
+
+    case "mixBarrage": {
+      const sizes = catalog.barrageSizes;
+      if (
+        request.message &&
+        request.message.every((index, column) => index <= (sizes[column] ?? 0))
+      ) {
+        const list = (state.barrage ??= []);
+        list.push(request.message);
+        if (list.length > 100) list.shift();
+      }
+      outcome.response = (state.barrage ?? []).map((content) => ({
+        roleid: player.roleId,
+        rolename: player.name,
+        content,
+      }));
+      return outcome;
+    }
+
+    case "mixCartoon": {
+      // UI_CoopEventInfoSP plays a cartoon node of the mixed event itself and tells the server afterwards.
+      const activity = mixActivityId(player, catalog);
+      const level = catalog.level("mix", activity, request.node, 0);
+      const family = NAMED_FAMILIES.mix;
+      if (!level || !catalog.mixCartoons.has(`${activity}:${request.node}`)) {
+        outcome.response = [];
+        return outcome;
+      }
+      const { first, before } = namedRecordFirst(player, family, level);
+      if (!first) {
+        outcome.response = [];
+        return outcome;
+      }
+      grantTowerAwards(player, level.firstAwards, outcome);
+      setTowerTask(
+        player,
+        family.group,
+        family.recordKey(level),
+        (before | (1 << family.recordBit(level))) >>> 0,
+      );
+      finishAwards();
+      outcome.response = namedAwardRows(level.firstAwards);
+      return outcome;
+    }
+
+    case "coopSaveSp": {
+      const run = readNamedRun(state);
+      const sp = run?.family === "coop" ? run.sp : undefined;
+      if (!sp || sp.settled) {
+        outcome.response = [];
+        return outcome;
+      }
+      sp.settled = true;
+      const paid: number[][] = [];
+      if (request.save) {
+        if (sp.payout && sp.payout[4] > 0) {
+          grantTowerAwards(player, [sp.payout], outcome);
+          paid.push([...sp.payout]);
+        }
+        const best = towerTask(player, 68, COOP_TASK.maxScore);
+        if (request.maxDamage > best)
+          setTowerTask(player, 68, COOP_TASK.maxScore, request.maxDamage);
+      }
+      finishAwards();
+      outcome.response = paid;
+      return outcome;
+    }
+
+    case "scoreAward": {
+      const awards = (
+        request.family === "buff" ? catalog.buffAwards : catalog.bossAwards
+      ).get(request.towerId);
+      if (!awards) throw refuse(NAMED_ERROR.invalid, "no_score_awards");
+      const group = NAMED_FAMILIES[request.family].group;
+      const gotKey = request.family === "buff" ? BUFF_TASK.got : BOSS_TASK.got;
+      let total: number;
+      if (request.family === "buff") {
+        total = towerTask(player, group, BUFF_TASK.total);
+      } else {
+        // BossChallengeLogic:GetTotalScore: the best score of each level over its difficulties, summed.
+        const best = new Map<number, number>();
+        for (const level of catalog.eventLevels("boss", request.towerId)) {
+          const score = towerTask(
+            player,
+            group,
+            BOSS_TASK.score + (level.levelId - 1) * BOSS_TASK.diffCount + level.diff,
+          );
+          best.set(level.levelId, Math.max(best.get(level.levelId) ?? 0, score));
+        }
+        total = [...best.values()].reduce((sum, score) => sum + score, 0);
+      }
+      const got = towerTask(player, group, gotKey);
+      const due = awards.filter((row) => row.score > got && row.score <= total);
+      if (due.length === 0)
+        throw refuse(
+          total <= got ? NAMED_ERROR.gotAward : NAMED_ERROR.point,
+          total <= got ? "nothing_new" : "score_too_low",
+        );
+      const granted: number[][] = [];
+      for (const row of due) {
+        grantTowerAwards(player, row.awards, outcome);
+        granted.push(...namedAwardRows(row.awards));
+      }
+      setTowerTask(player, group, gotKey, Math.max(...due.map((row) => row.score)));
+      finishAwards();
+      outcome.response = { tbAward: granted };
+      return outcome;
+    }
+
+    case "linkageMission": {
+      const rows = catalog.linkageMissions.get(linkageActivityId(player, catalog));
+      const achievements = ActivityAchievementCatalog.loadDefault();
+      const config = achievements.achievement(
+        ACTIVITY_ACHIEVEMENT_TASK_GROUP,
+        request.missionId,
+      );
+      const listed =
+        rows &&
+        (request.missionId === rows.daily ||
+          (request.stateId >= 1 &&
+            request.stateId <= 4 &&
+            rows.states[request.stateId - 1]!.includes(request.missionId)));
+      if (!rows || !config || !listed)
+        throw refuse(NAMED_ERROR.invalid, "unknown_mission");
+      // IsMissionStateComp: a state opens when every mission of the states before it is claimed.
+      // The daily mission is not part of a state: the client lets every tab send it.
+      for (
+        let state = 1;
+        state < request.stateId && request.missionId !== rows.daily;
+        state++
+      )
+        for (const id of rows.states[state - 1]!) {
+          const value =
+            player.taskValues[
+              String(makeAchievementTaskId(ACTIVITY_ACHIEVEMENT_TASK_GROUP, id))
+            ] ?? 0;
+          if (!hasClaimedAchievement(value))
+            throw refuse(NAMED_ERROR.noAward, "state_locked");
+        }
+      refreshLinkageMissions(player, catalog);
+      const key = String(
+        makeAchievementTaskId(ACTIVITY_ACHIEVEMENT_TASK_GROUP, config.id),
+      );
+      const value = player.taskValues[key] ?? 0;
+      if (hasClaimedAchievement(value))
+        throw refuse(NAMED_ERROR.gotAward, "already_claimed");
+      if (achievementProgress(value) < requiredAchievementCount(config))
+        throw refuse(NAMED_ERROR.noAward, "not_completed");
+      if (!config.awards) throw refuse(NAMED_ERROR.invalid, "unsupported_award");
+      // 15-96 (richman points) has no AutoUse rule here and stays an inventory stack.
+      grantTowerAwards(player, config.awards, outcome);
+      player.taskValues[key] = makeAchievementTaskValue(
+        achievementProgress(value),
+        true,
+      );
+      finishAwards();
+      outcome.response = { tbReward: namedAwardRows(config.awards) };
+      return outcome;
+    }
+
+    case "linkageGacha": {
+      // The pond draw of the Railgun gacha screen: one token per draw, slots of TowerPond.txt.
+      const slots = catalog.linkagePonds.get(request.pondId);
+      const token = catalog.linkageToken;
+      if (!slots || !token) throw refuse(NAMED_ERROR.pondEmpty, "unknown_pond");
+      const slotKey = (pond: number, position: number): number =>
+        LINKAGE_TASK.gacha + (pond - 1) * LINKAGE_TASK.pondSize + position;
+      const left = (pond: number, list: readonly LinkagePondSlot[]): number =>
+        pondStockLeft(
+          list,
+          list.map((_, index) => towerTask(player, 63, slotKey(pond, index + 1))),
+        );
+      // LinkageActivityLogic:IsPondUnlock: the last pond opens when every earlier one is empty.
+      const lastPond = Math.max(...catalog.linkagePonds.keys());
+      if (request.pondId === lastPond)
+        for (const [pond, list] of catalog.linkagePonds)
+          if (pond !== lastPond && left(pond, list) > 0)
+            throw refuse(NAMED_ERROR.pondEmpty, "pond_locked");
+      const wallet = player.money.find(({ id }) => id === token.moneyId);
+      if (left(request.pondId, slots) === 0)
+        throw refuse(NAMED_ERROR.pondEmpty, "pond_exhausted");
+      if ((wallet?.count ?? 0) < token.cost)
+        throw refuse(NAMED_ERROR.point, "not_enough_tokens");
+      if (wallet) wallet.count -= token.cost;
+      outcome.moneyIds.add(token.moneyId);
+      const records = slots.map((_, index) =>
+        towerTask(player, 63, slotKey(request.pondId, index + 1)),
+      );
+      const items: number[][] = [];
+      for (let draw = 0; draw < token.times; draw++) {
+        const pick = pickPondSlot(slots, records, random);
+        if (pick < 0) break;
+        records[pick] = records[pick]! + 1;
+        setTowerTask(player, 63, slotKey(request.pondId, pick + 1), records[pick]!);
+        const slot = slots[pick]!;
+        grantTowerAwards(player, [slot.award], outcome);
+        // UI_RailgunGacha:OnGachaRsp treats a sixth value as "special" for its effect.
+        items.push(slot.special ? [...slot.award, 1] : [...slot.award]);
+      }
+      finishAwards();
+      outcome.response = { tbItem: items };
+      return outcome;
+    }
+
+    case "fan":
+      // The concert exchange hub opens through FanEvent_GetList (354) and waits for it: no idol vote here.
+      outcome.response = namedTowerErrorReply(request, 0);
+      return outcome;
+
+    case "chess":
+      applyChessBoard(player, request.body, catalog, outcome);
+      return outcome;
+
+    case "musicGame": {
+      if (request.op === "friendRank") {
+        // The client puts the player into the list itself (UI_MusicSelect:OnFriendRankDataResponse).
+        outcome.response = { musicId: request.gameId, tbList: [] };
+        return outcome;
+      }
+      if (request.op === "rank") {
+        // Indexed by game id (the client reads tb[Id]); pos 0 shows "not ranked": no other players.
+        const list: unknown[] = [];
+        for (let id = 1; id <= MUSIC_GAME_TASK.maxGameId; id++) {
+          const score = towerTask(
+            player,
+            MUSIC_GAME_TASK.group,
+            MUSIC_GAME_TASK.score + id,
+          );
+          if (score > 0) list[id - 1] = { pos: 0, score };
+        }
+        outcome.response = Array.from(list, (entry) => entry ?? null);
+        return outcome;
+      }
+      outcome.response = {};
+      if (
+        request.gameId < 1 ||
+        request.gameId > MUSIC_GAME_TASK.maxGameId ||
+        request.score <= 0
+      )
+        return outcome;
+      const key = MUSIC_GAME_TASK.score + request.gameId;
+      if (request.score > towerTask(player, MUSIC_GAME_TASK.group, key))
+        setTowerTask(player, MUSIC_GAME_TASK.group, key, request.score);
+      refreshMissions(player);
+      bumpMission(player, MISSION_COUNTER.musicGame);
+      // Ratings 1 C, 2 B, 3 A, 4 S: a play counts for every rating up to its own (AchieveType 191).
+      for (let rating = 1; rating <= Math.min(4, request.rating); rating++)
+        bumpMission(player, MISSION_COUNTER.rating(rating));
+      refreshMissions(player);
+      return outcome;
+    }
+
+    case "mission": {
+      const missions = EventMissionCatalog.tryLoadDefault();
+      if (!missions) throw refuse(MISSION_ERROR.missing, "no_mission_tables");
+      refreshEventMissions(player, missions);
+      const ids = [...new Set(request.ids)];
+      const paid: number[][] = [];
+      let claimedCount = 0;
+      for (const id of ids) {
+        const row = missions.mission(request.group, id);
+        const alone = ids.length === 1;
+        const value = row
+          ? (player.taskValues[missionTaskKey(row.group, row.id)] ?? 0)
+          : 0;
+        // A single claim says why it fails; a claim of a list pays what is ready.
+        if (!row) {
+          if (alone) throw refuse(MISSION_ERROR.missing, "unknown_mission");
+          continue;
+        }
+        if ((value & 1) === 1) {
+          if (alone) throw refuse(MISSION_ERROR.claimed, "already_claimed");
+          continue;
+        }
+        if (value >>> 1 < row.required) {
+          if (alone) throw refuse(MISSION_ERROR.notDone, "not_completed");
+          continue;
+        }
+        grantTowerAwards(player, row.awards, outcome);
+        player.taskValues[missionTaskKey(row.group, row.id)] = missionTaskValue(
+          value >>> 1,
+          true,
+        );
+        paid.push(...namedAwardRows(row.awards));
+        claimedCount++;
+      }
+      if (claimedCount === 0)
+        throw refuse(
+          ids.length === 0 ? MISSION_ERROR.missing : MISSION_ERROR.notDone,
+          "nothing_to_claim",
+        );
+      refreshEventMissions(player, missions);
+      finishAwards();
+      outcome.response = { Type: request.type, tbItem: paid };
+      return outcome;
+    }
+
+    case "exchange": {
+      const group = EXCHANGE_TASK.group;
+      const season = catalog.exchangeSeasons.get(
+        towerTask(player, group, EXCHANGE_TASK.season),
+      );
+      switch (request.op) {
+        case "refresh":
+          // Nobody else lists collection pieces here: the board stays empty. The client stops sending 381 once
+          // the day's count is at the limit, so the count starts again here as well (and at login).
+          rollExchangeDay(player);
+          outcome.response = { tbData: [] };
+          return outcome;
+        case "log":
+          outcome.response = { tbList: [] };
+          return outcome;
+        case "give":
+          // Unreachable with an empty board; the answer the client uses when a piece is gone.
+          outcome.response = {
+            Error: 20122,
+            TypeId: request.typeId,
+            RoleId: request.roleId,
+          };
+          return outcome;
+        case "listing": {
+          if (!season || request.typeId < 1 || request.typeId > 4)
+            throw refuse(EXCHANGE_ERROR.window, "no_season");
+          rollExchangeDay(player);
+          const flags = towerTask(player, group, EXCHANGE_TASK.listingFlags);
+          const bit = 1 << request.typeId;
+          if (request.cancel) {
+            setTowerTask(player, group, EXCHANGE_TASK.listingFlags, flags & ~bit);
+          } else {
+            const count = towerTask(player, group, EXCHANGE_TASK.listingCount);
+            if ((flags & bit) !== 0 || count >= season.maxListing)
+              throw refuse(EXCHANGE_ERROR.window, "cannot_list");
+            setTowerTask(player, group, EXCHANGE_TASK.listingFlags, flags | bit);
+            setTowerTask(player, group, EXCHANGE_TASK.listingCount, count + 1);
+          }
+          outcome.response = {
+            Error: 0,
+            Type: request.cancel ? 1 : 0,
+            TypeId: request.typeId,
+          };
+          return outcome;
+        }
+        case "award": {
+          // [INFER] A full set of the four collection currencies pays the first rare reward not yet
+          // received (TaskId order) and one basic reward; the client holds no such rule.
+          if (!season || season.collections.length === 0)
+            throw refuse(EXCHANGE_ERROR.window, "no_season");
+          const wallets = season.collections.map(([moneyId, count]) => ({
+            money: player.money.find(({ id }) => id === moneyId),
+            count: count!,
+          }));
+          if (wallets.some(({ money, count }) => (money?.count ?? 0) < count))
+            throw refuse(EXCHANGE_ERROR.tokens, "incomplete_collection");
+          for (const { money, count } of wallets) {
+            money!.count -= count;
+            outcome.moneyIds.add(money!.id);
+          }
+          const rewards = catalog.exchangeRewards.filter(({ id }) => id === season.id);
+          const received = (taskId: number): boolean =>
+            ((towerTask(player, group, EXCHANGE_TASK.rare + Math.floor(taskId / 30)) >>>
+              (taskId % 30)) &
+              1) ===
+            1;
+          const rare = rewards
+            .filter(({ type }) => type === 1)
+            .sort((left, right) => left.taskId - right.taskId)
+            .find(({ taskId }) => !received(taskId));
+          const basic = rewards.filter(({ type }) => type === 2);
+          const items: BaseAward[] = [];
+          if (rare) {
+            items.push(rare.award);
+            const key = EXCHANGE_TASK.rare + Math.floor(rare.taskId / 30);
+            setTowerTask(
+              player,
+              group,
+              key,
+              (towerTask(player, group, key) | (1 << (rare.taskId % 30))) >>> 0,
+            );
+          }
+          if (basic.length > 0) items.push(basic[random(basic.length)]!.award);
+          grantTowerAwards(player, items, outcome);
+          setTowerTask(
+            player,
+            group,
+            EXCHANGE_TASK.awardCount,
+            towerTask(player, group, EXCHANGE_TASK.awardCount) + 1,
+          );
+          refreshMissions(player);
+          finishAwards();
+          outcome.response = { Items: namedAwardRows(items) };
+          return outcome;
+        }
+      }
+      return outcome;
+    }
+
+    case "enter": {
+      const family = NAMED_FAMILIES[request.family];
+      const level = resolveNamedLevel(player, catalog, request);
+      if (!level || (family.fought && !family.fought(level)))
+        throw refuse(NAMED_ERROR.invalid, "unknown_level");
+      // The concert interest levels (type 6) cost no vigour: the tickets of task 1/554-559 are the limit.
+      if (
+        family.key === "music" &&
+        level.type === 6 &&
+        interestChances(player, level.levelId) < 1
+      )
+        throw refuse(NAMED_ERROR.exhausted, "no_interest_fight_left");
+      let cardGuids: number[] = [];
+      if (level.type !== 2 && !family.noFormation?.(level)) {
+        if (
+          request.formationId <= 0 ||
+          !player.formations.some(({ id }) => id === request.formationId)
+        )
+          throw refuse(NAMED_ERROR.formation, "unknown_formation");
+        if (towerVigour(player) < towerEnergyCost(player, level.cost))
+          throw refuse(NAMED_ERROR.vigour, "insufficient_vigour");
+        const cost = level.otherCost;
+        if (
+          cost &&
+          (player.money.find(({ id }) => id === cost.moneyId)?.count ?? 0) < cost.count
+        )
+          throw refuse(NAMED_ERROR.noToken, "insufficient_tokens");
+        cardGuids = fightRoster(player, request.formationId);
+      }
+      // A resent request while the same fight is open keeps its run.
+      const open = readNamedRun(state);
+      if (
+        !open?.active ||
+        open.family !== family.key ||
+        open.tower !== level.tower ||
+        open.level !== level.levelId ||
+        open.diff !== level.diff
+      ) {
+        state.run = {
+          id: randomUUID(),
+          family: family.key,
+          tower: level.tower,
+          level: level.levelId,
+          diff: level.diff,
+          node: level.node,
+          active: true,
+          activityType: family.activityType,
+          formationId: request.formationId,
+          cardGuids,
+          resultCmd: 0,
+          reply: null,
+        };
+      }
+      const data: Record<string, number> = {};
+      for (const field of family.echo) {
+        data[field] =
+          field === "nType"
+            ? family.echoRequestType
+              ? (whole(request.body.nType) ?? family.activityType)
+              : family.activityType
+            : (whole(request.body[field]) ?? (field === "nodeId" ? request.node : 0));
+      }
+      outcome.response = { tbData: data, tbDrop: [], tbDropItems: [] };
+      return outcome;
+    }
+
+    case "pass": {
+      const family = NAMED_FAMILIES[request.family];
+      const level = resolveNamedLevel(player, catalog, request);
+      if (!level) throw refuse(NAMED_ERROR.invalid, "unknown_level");
+      const run = readNamedRun(state);
+      if (
+        !run ||
+        run.family !== family.key ||
+        run.tower !== level.tower ||
+        run.level !== level.levelId ||
+        run.diff !== level.diff
+      )
+        throw refuse(NAMED_ERROR.invalid, "no_matching_entry");
+      if (!run.active) {
+        // The client resends a settlement until it hears back: replay, never pay twice.
+        if (run.resultCmd !== family.pass || run.reply === null)
+          throw refuse(NAMED_ERROR.invalid, "entry_already_closed");
+        outcome.response = structuredClone(run.reply);
+        return outcome;
+      }
+
+      // Start the mission day first: the roll clears the counters of the day, so it must not come after a count.
+      const counted = missionCounted(family, level);
+      if (counted) refreshMissions(player);
+      const wallet = walletSnapshot(player);
+      const cost = level.type === 2 ? 0 : towerEnergyCost(player, level.cost);
+      spendTowerVigour(player, cost, outcome, true);
+      if (level.otherCost) {
+        const wallet = player.money.find(({ id }) => id === level.otherCost!.moneyId);
+        if (!wallet || wallet.count < level.otherCost.count)
+          throw refuse(NAMED_ERROR.noToken, "insufficient_tokens");
+        wallet.count -= level.otherCost.count;
+        outcome.moneyIds.add(wallet.id);
+      }
+
+      const { first, before } = namedRecordFirst(player, family, level);
+      // An interest level (concert type 6) pays by score on every run, not by first clear.
+      const interest = family.key === "music" && level.type === 6;
+      const score = whole(request.body.nScore) ?? 0;
+      const awards: number[][] = rollTowerAwards(
+        interest ? { ...level, firstAwards: [] } : level,
+        first,
+        run.id,
+      );
+      if (interest) awards.push(...interestScoreAwards(level, score));
+      grantTowerAwards(player, awards, outcome);
+      const bit = family.recordBit(level);
+      setTowerTask(
+        player,
+        family.group,
+        family.recordKey(level),
+        bit >= 0 ? (before | (1 << bit)) >>> 0 : before + 1,
+      );
+
+      const reply: Record<string, unknown> = {
+        nMasterExp: level.masterExp,
+        nCardExp: level.cardExp,
+        newGoalIds: [] as number[],
+        isPass: true,
+      };
+
+      switch (family.key) {
+        case "micro": {
+          // Goal flags are bits of 59/300 + level * 5 + diff; the level's score sums the reached goals' points.
+          const slot = level.levelId * MICRO_DIFF_MAX + level.diff;
+          const goals =
+            catalog.microGoals.get(
+              namedLevelKey(level.tower, level.levelId, level.diff),
+            ) ?? [];
+          let bits = towerTask(player, family.group, MICRO_TASK.goals + slot);
+          let score = towerTask(player, family.group, MICRO_TASK.score + slot);
+          const fresh: number[] = [];
+          for (const goal of goals) {
+            if (
+              ((bits >>> goal.id) & 1) === 1 ||
+              !reachedGoal(request.body.tbGoals, goal.id)
+            )
+              continue;
+            bits = (bits | (1 << goal.id)) >>> 0;
+            score += goal.points;
+            grantTowerAwards(player, goal.rewards, outcome);
+            awards.push(...goal.rewards.map((award) => [...award, 100]));
+            fresh.push(goal.id);
+          }
+          setTowerTask(player, family.group, MICRO_TASK.goals + slot, bits);
+          setTowerTask(player, family.group, MICRO_TASK.score + slot, score);
+          reply.newGoalIds = fresh;
+          break;
+        }
+        case "coop": {
+          // OtherCost levels are the SP levels: the pass counts the kills, 339 pays them once.
+          const kill = level.killAward;
+          const kills = kill
+            ? (whole(
+                positional(fieldRecord(request.body.tbKillMonster).tbKillMonster)?.[
+                  kill.attribute
+                ],
+              ) ?? 0)
+            : 0;
+          if (level.type === 3 && kill) {
+            const count = Math.min(kills, kill.max);
+            run.sp = {
+              kills,
+              payout:
+                count > 0
+                  ? [
+                      kill.award[0],
+                      kill.award[1],
+                      kill.award[2],
+                      kill.award[3],
+                      kill.award[4] * count,
+                    ]
+                  : null,
+              settled: false,
+            };
+          }
+          reply.spKillNum = kills;
+          reply.curScore = kills;
+          break;
+        }
+        case "buff": {
+          // A level's score is the points of the buffs chosen for the run (positions in BuffTowerBuff), kept at its best.
+          const scores =
+            catalog.buffScores.get(`${level.tower}:${level.levelId}:${level.diff}`) ??
+            [];
+          const chosen = positional(request.body.tbBuffs) ?? [];
+          let score = 0;
+          for (const entry of chosen) score += scores[(whole(entry) ?? 0) - 1] ?? 0;
+          const key =
+            BUFF_TASK.score + (level.levelId - 1) * BUFF_TASK.diffCount + level.diff;
+          const best = towerTask(player, family.group, key);
+          if (score > best) {
+            setTowerTask(player, family.group, key, score);
+            setTowerTask(
+              player,
+              family.group,
+              BUFF_TASK.total,
+              towerTask(player, family.group, BUFF_TASK.total) + score - best,
+            );
+          }
+          break;
+        }
+        case "boss": {
+          // [INFER] no client code holds the formula: half of MaxScore for a clear, the rest by the health left.
+          const rate = Math.min(1, Math.max(0, Number(request.body.leftHpRate) || 0));
+          const score = Math.round(level.maxScore * (0.5 + 0.5 * rate));
+          const key =
+            BOSS_TASK.score + (level.levelId - 1) * BOSS_TASK.diffCount + level.diff;
+          const isNew = score > towerTask(player, family.group, key);
+          if (isNew) setTowerTask(player, family.group, key, score);
+          reply.tbRet = [Number(request.body.useTime) || 0, rate, score, isNew];
+          break;
+        }
+        case "discovery": {
+          // Star goals of the SP levels (type 1): the client reports them as tbScore[goalId]; the level's
+          // points are the sum of the reached goals and the thresholds of AnniversaryTowerGoalReward pay once.
+          const key = `${level.tower}:${level.levelId}`;
+          const goals = level.type === 1 ? catalog.discoveryGoals.get(key) : undefined;
+          if (!goals) break;
+          const base = ANNIVERSARY_TASK.goalBase;
+          const previous = towerTask(player, family.group, base + level.levelId);
+          const fresh: number[] = [];
+          for (const goal of goals) {
+            const flag = base + level.levelId * 100 + goal.id;
+            if (
+              !reachedGoal(request.body.tbScore, goal.id) ||
+              towerTask(player, family.group, flag) > 0
+            )
+              continue;
+            setTowerTask(player, family.group, flag, 1);
+            fresh.push(goal.id);
+          }
+          const reached = goals
+            .filter(
+              (goal) =>
+                towerTask(player, family.group, base + level.levelId * 100 + goal.id) >
+                0,
+            )
+            .reduce((total, goal) => total + goal.points, 0);
+          const total = Math.max(previous, reached);
+          setTowerTask(player, family.group, base + level.levelId, total);
+          for (const threshold of catalog.discoveryGoalRewards.get(key) ?? []) {
+            if (threshold.points <= previous || threshold.points > total) continue;
+            grantTowerAwards(player, threshold.rewards, outcome);
+            awards.push(...threshold.rewards.map((award) => [...award, 100]));
+          }
+          reply.newGoalIds = fresh;
+          break;
+        }
+        case "linkage":
+          if (level.type !== 2)
+            refreshLinkageMissions(player, catalog, {
+              clears: level.type === 0 ? 1 : 0,
+              vigour: cost,
+            });
+          break;
+        case "music":
+          if (interest) settleInterest(player, level, score);
+          break;
+        case "chess":
+          if (level.type === 1) chessBossWon(player, catalog, request.body, outcome);
+          break;
+        default:
+          break;
+      }
+      if (counted) {
+        bumpWalletChange(player, wallet);
+        recordMissionPass(player, catalog, family, level, request.body, cost);
+        refreshMissions(player);
+      }
+
+      if (level.masterExp > 0) {
+        outcome.experience = applyPlayerExperience(player, level.masterExp);
+        if (outcome.experience.vigourRecovery > 0) outcome.moneyIds.add(MONEY_VIGOUR);
+      }
+      if (level.type !== 2 && run.cardGuids.length > 0)
+        recordTowerFight(player, {
+          id: run.id,
+          tower: run.tower,
+          level: run.level,
+          active: false,
+          activityType: run.activityType,
+          node: run.node,
+          formationId: run.formationId,
+          cardGuids: run.cardGuids,
+          resultCmd: family.pass,
+          reply: null,
+        });
+      finishAwards();
+
+      // Micro reads tbAwards, every other family tbData; both are always arrays.
+      reply.tbData = awards;
+      reply.tbAwards = awards;
+      run.active = false;
+      run.resultCmd = family.pass;
+      run.reply = reply;
+      outcome.response = reply;
+      return outcome;
+    }
+
+    case "fail": {
+      // Several Fail requests carry no event id, so the open run of the family decides.
+      const family = NAMED_FAMILIES[request.family];
+      const run = readNamedRun(state);
+      if (run?.active && run.family === family.key) {
+        const level = catalog.level(run.family, run.tower, run.level, run.diff);
+        const cost =
+          !level || level.type === 2 ? 0 : towerEnergyCost(player, level.cost);
+        spendTowerVigour(player, cost, outcome, false);
+        run.active = false;
+        run.resultCmd = family.fail;
+        run.reply = {};
+        if (level && family.key === "music" && level.type === 6) {
+          refreshMissions(player);
+          settleInterest(player, level, 0);
+        }
+        if (level && family.key === "chess" && level.type === 1)
+          chessBossFailed(player, catalog, request.body, outcome);
+      }
+      outcome.response = {};
+      return outcome;
+    }
+  }
+}
+
+// ================================================================ first Anniversary side games
+
+/** The longest path one 420 call may walk (the biggest map has 103 cells). */
+const ANNIVERSARY_PATH_LIMIT = 400;
+
+/** Wallet helpers of the side games: spending is all or nothing. */
+function walletCount(player: Player, id: number): number {
+  return player.money.find((entry) => entry.id === id)?.count ?? 0;
+}
+
+function spendWallet(
+  player: Player,
+  id: number,
+  count: number,
+  outcome: TowerOutcome,
+): boolean {
+  if (count <= 0) return true;
+  const wallet = player.money.find((entry) => entry.id === id);
+  if (!wallet || wallet.count < count) return false;
+  wallet.count -= count;
+  outcome.moneyIds.add(id);
+  return true;
+}
+
+function bitSet(value: number, bit: number): boolean {
+  return bit >= 0 && bit < 31 && ((value >>> bit) & 1) === 1;
+}
+
+function withBit(value: number, bit: number): number {
+  return (value | (1 << bit)) >>> 0;
+}
+
+function gridVisitKey(map: DiscoveryMap, grid: number): number {
+  return (map.id - 1) * GRID_TASK.visitStride + grid;
+}
+
+function gridVisited(player: Player, map: DiscoveryMap, grid: number): boolean {
+  return towerTask(player, GRID_TASK.visitGroup, gridVisitKey(map, grid)) > 0;
+}
+
+/** GridActLogic:GetAttrLevel: exp / ExpCost + 1, attribute 1 strength, 2 spirit, 3 technique. */
+function attributeLevel(player: Player, attribute: number): number {
+  return (
+    Math.floor(
+      towerTask(player, GRID_TASK.group, GRID_TASK.attribute + attribute) /
+        GRID_TASK.expCost,
+    ) + 1
+  );
+}
+
+/** GridActLogic:CheckLevelPass: a discovery level is passed once its clear counter is above 0. */
+function discoveryLevelPassed(
+  player: Player,
+  eventId: number,
+  levelId: number,
+): boolean {
+  return (
+    towerTask(
+      player,
+      ANNIVERSARY_TASK.group,
+      ANNIVERSARY_TASK.discoveryPass + eventId * 100 + levelId,
+    ) > 0
+  );
+}
+
+/** AnniversaryMainLogic:CheckLevelPass: bit (event - 1) of 1010 + LevelId. */
+function towerLevelPassed(player: Player, eventId: number, levelId: number): boolean {
+  return bitSet(
+    towerTask(player, ANNIVERSARY_TASK.group, ANNIVERSARY_TASK.pass + levelId),
+    eventId - 1,
+  );
+}
+
+function anniversaryState(player: Player): AnniversaryState {
+  return (player.anniversary ??= {});
+}
+
+/** The cell the team stands on: task 81/<map>, or the start cell on a map not walked yet. */
+function gridPosition(player: Player, map: DiscoveryMap): number {
+  const stored = towerTask(player, GRID_TASK.group, map.id);
+  return map.cells.has(stored) ? stored : map.start;
+}
+
+function awardRows(awards: readonly (readonly number[])[]): number[][] {
+  return awards.map((award) => award.slice(0, 5));
+}
+
+// Guess: the bout of the girl in play is one task (AnniversaryGuess:GetCurRoundInfo).
+function guessEncode(
+  girl: number,
+  pos: number,
+  count: number,
+  results: number[],
+): number {
+  return (
+    ((girl << 20) |
+      (pos << 16) |
+      (count << 6) |
+      ((results[2] ?? 0) << 4) |
+      ((results[1] ?? 0) << 2) |
+      (results[0] ?? 0)) >>>
+    0
+  );
+}
+
+function guessDecode(value: number): {
+  girl: number;
+  pos: number;
+  count: number;
+  results: number[];
+} {
+  return {
+    girl: (value >>> 20) & 0xfff,
+    pos: (value >>> 16) & 0xf,
+    count: (value >>> 6) & 0x3ff,
+    results: [value & 3, (value >>> 2) & 3, (value >>> 4) & 3],
+  };
+}
+
+function guessGirlKey(guess: GuessConfig, girl: number): number {
+  const position = guess.girls.indexOf(girl) + 1;
+  return position > 0 ? GUESS_TASK.girl + position : 0;
+}
+
+/** The free tries start again at 04:00 Shanghai (task 84/3 is the tries used today). */
+function guessNewDay(player: Player, state: AnniversaryState, now: number): void {
+  const day = missionDay(now);
+  if (state.guessDay === day) return;
+  state.guessDay = day;
+  setTowerTask(player, GUESS_TASK.group, GUESS_TASK.daily, 0);
+}
+
+function guessStartRound(
+  player: Player,
+  state: AnniversaryState,
+  guess: GuessConfig,
+  random: (maxExclusive: number) => number,
+): void {
+  const pool = [...guess.girls];
+  for (let index = pool.length - 1; index > 0; index--) {
+    const swap = random(index + 1);
+    [pool[index], pool[swap]] = [pool[swap]!, pool[index]!];
+  }
+  const picks = pool.slice(0, GUESS_ROUND_SIZE);
+  state.guessGirls = picks;
+  const turn = towerTask(player, GUESS_TASK.group, GUESS_TASK.turn) + 1;
+  setTowerTask(player, GUESS_TASK.group, GUESS_TASK.phase, 1);
+  setTowerTask(player, GUESS_TASK.group, GUESS_TASK.turn, turn);
+  setTowerTask(
+    player,
+    GUESS_TASK.group,
+    GUESS_TASK.current,
+    guessEncode(picks[0] ?? 0, 1, 0, [0, 0, 0]),
+  );
+  // The high half of a girl's task counts how often she was drawn, the low half the matches won against her.
+  for (const girl of picks) {
+    const key = guessGirlKey(guess, girl);
+    if (key > 0)
+      setTowerTask(
+        player,
+        GUESS_TASK.group,
+        key,
+        towerTask(player, GUESS_TASK.group, key) + 0x10000,
+      );
+  }
+  const log = (state.guessLog ??= []);
+  log.push({ nRound: turn, tbGirls: [] });
+  while (log.length > GUESS_LOG_ROUNDS) log.shift();
+}
+
+/** CheckCanAward: bouts played, matches won against one girl, or against every girl. */
+function guessCanClaim(player: Player, guess: GuessConfig, award: GuessAward): boolean {
+  const wins = (girl: number): number => {
+    const key = guessGirlKey(guess, girl);
+    return key > 0 ? towerTask(player, GUESS_TASK.group, key) & 0xffff : 0;
+  };
+  switch (award.type) {
+    case 1:
+      return (
+        towerTask(player, GUESS_TASK.group, GUESS_TASK.join) >= (award.limit[0] ?? 1)
+      );
+    case 2:
+      return award.limit.length >= 2 && wins(award.limit[0]!) >= award.limit[1]!;
+    case 3:
+      return (
+        award.limit.length >= 1 &&
+        guess.girls.every((girl) => wins(girl) >= award.limit[0]!)
+      );
+    default:
+      return false;
+  }
+}
+
+/** Closes the match with the girl in play: counters, record, then the next girl or the next round. */
+function guessFinishMatch(
+  player: Player,
+  state: AnniversaryState,
+  guess: GuessConfig,
+  bout: { girl: number; pos: number; results: number[] },
+  won: boolean,
+  random: (maxExclusive: number) => number,
+): void {
+  setTowerTask(
+    player,
+    GUESS_TASK.group,
+    GUESS_TASK.join,
+    towerTask(player, GUESS_TASK.group, GUESS_TASK.join) + 1,
+  );
+  const key = guessGirlKey(guess, bout.girl);
+  if (won && key > 0)
+    setTowerTask(
+      player,
+      GUESS_TASK.group,
+      key,
+      towerTask(player, GUESS_TASK.group, key) + 1,
+    );
+  const entry = state.guessLog?.at(-1);
+  entry?.tbGirls.push({ Girlid: bout.girl, tbResult: [...bout.results] });
+  const girls = state.guessGirls ?? [];
+  if (bout.pos < girls.length) {
+    setTowerTask(
+      player,
+      GUESS_TASK.group,
+      GUESS_TASK.current,
+      guessEncode(girls[bout.pos]!, bout.pos + 1, 0, [0, 0, 0]),
+    );
+    return;
+  }
+  // The round is over: its win rate (percent of the decided bouts) is added to the sum behind the average.
+  const results = (entry?.tbGirls ?? []).flatMap((girl) => girl.tbResult);
+  const decided = results.filter((result) => result !== 0).length;
+  if (decided > 0)
+    setTowerTask(
+      player,
+      GUESS_TASK.group,
+      GUESS_TASK.rateSum,
+      towerTask(player, GUESS_TASK.group, GUESS_TASK.rateSum) +
+        Math.floor((results.filter((result) => result === 2).length * 100) / decided),
+    );
+  guessStartRound(player, state, guess, random);
+}
+
+/** Applies one request of the Anniversary hub's side games. Throws EventTowerError for a refusal. */
+function applyAnniversaryRequest(
+  player: Player,
+  request: AnniversaryRequest,
+  catalog: AnniversaryCatalog,
+  random: (maxExclusive: number) => number,
+  now: number,
+): TowerOutcome {
+  const outcome: TowerOutcome = {
+    response: {},
+    itemGuids: new Set(),
+    moneyIds: new Set(),
+    girlIds: new Set(),
+    experience: null,
+  };
+  const finishAwards = (): void => {
+    const reconciliation = reconcileGirlAppearanceState(player, outcome.itemGuids);
+    for (const girlId of reconciliation.updatedGirlIds) outcome.girlIds.add(girlId);
+    reconcileGirlFetterUnlocks(player);
+  };
+
+  switch (request.kind) {
+    case "ignored":
+      // 418 and 419 are test commands (luacall.lua marks them): the C# build gave out power and let the
+      // grid rewards pay again. Nothing changes here and the client has no handler.
+      outcome.response = undefined;
+      return outcome;
+
+    case "fan":
+    case "challengeAward":
+      outcome.response = anniversaryErrorReply(request, 0);
+      return outcome;
+
+    case "move": {
+      const map = catalog.maps.get(request.mapId);
+      if (!map) throw refuse(2, "unknown_map");
+      const levels = [1, 2, 3].map((attribute) => attributeLevel(player, attribute));
+      let position = gridPosition(player, map);
+      const entered: GridCell[] = [];
+      const fresh = new Set<number>();
+      const path = request.path.slice(0, ANNIVERSARY_PATH_LIMIT);
+      for (const [index, grid] of path.entries()) {
+        const cell = map.cells.get(grid);
+        if (!cell) throw refuse(2, "unknown_cell");
+        if (cell.id === position) continue;
+        const event = catalog.events.get(cell.event);
+        const visited = gridVisited(player, map, cell.id) || fresh.has(cell.id);
+        if (!visited) {
+          // A hinder (type 101) stops the team until the attributes reach what it needs.
+          if (
+            event &&
+            event.type > 100 &&
+            !event.conditions.every(
+              (need, attribute) => (levels[attribute] ?? 0) >= need,
+            )
+          )
+            break;
+          fresh.add(cell.id);
+          entered.push(cell);
+        }
+        position = cell.id;
+        // A fight cell stops the team until its level is passed.
+        const [eventId, levelId] = event?.levelInfo ?? [];
+        if (
+          eventId !== undefined &&
+          levelId !== undefined &&
+          index < path.length - 1 &&
+          !discoveryLevelPassed(player, eventId, levelId)
+        )
+          break;
+      }
+      // One power per new cell. MoveRsp does not move the team on an error, so a path the power cannot pay
+      // is refused whole.
+      if (!spendWallet(player, GRID_TASK.power, entered.length, outcome))
+        throw refuse(1, "no_power");
+      for (const cell of entered) {
+        setTowerTask(player, GRID_TASK.visitGroup, gridVisitKey(map, cell.id), 1);
+        const event = catalog.events.get(cell.event);
+        if (event) grantTowerAwards(player, event.awards, outcome);
+      }
+      setTowerTask(player, GRID_TASK.group, map.id, position);
+      finishAwards();
+      outcome.response = {
+        Err: 0,
+        LastPower: walletCount(player, GRID_TASK.power),
+        TeamPos: position,
+      };
+      return outcome;
+    }
+
+    case "strengthen": {
+      if (request.attribute < 1 || request.attribute > 3)
+        throw refuse(1, "unknown_attribute");
+      const cap = catalog.attributeCap[request.attribute - 1] ?? 0;
+      // [INFER] the client shows LevelMax on any error: the cap is the most a hinder or a story asks for.
+      if (cap > 0 && attributeLevel(player, request.attribute) >= cap)
+        throw refuse(1, "attribute_maxed");
+      if (!spendWallet(player, GRID_TASK.points, 1, outcome))
+        throw refuse(1, "no_skill_point");
+      const key = GRID_TASK.attribute + request.attribute;
+      setTowerTask(
+        player,
+        GRID_TASK.group,
+        key,
+        towerTask(player, GRID_TASK.group, key) + GRID_TASK.expAdd,
+      );
+      outcome.response = { nError: 0 };
+      return outcome;
+    }
+
+    case "processReward": {
+      const map = catalog.maps.get(request.mapId);
+      const point = map?.processPoints[request.index - 1];
+      const rewards = map?.rewards[request.index - 1];
+      if (!map || point === undefined || !rewards || request.index < 1)
+        throw refuse(1, "unknown_reward");
+      const flag =
+        GRID_TASK.processReward +
+        (map.id - 1) * GRID_TASK.processStride +
+        request.index;
+      if (towerTask(player, GRID_TASK.group, flag) > 0)
+        throw refuse(1, "already_taken");
+      // GridActLogic:ProcessSatisfy: complete / total * 1000 >= ProcessPoint.
+      const [total, done] = catalog.degree(map, (cell) =>
+        gridVisited(player, map, cell.id),
+      );
+      if (total <= 0 || done * 1000 < point * total)
+        throw refuse(1, "not_explored_enough");
+      grantTowerAwards(player, rewards, outcome);
+      setTowerTask(player, GRID_TASK.group, flag, 1);
+      finishAwards();
+      outcome.response = { nError: 0, nMapId: map.id, nRewardIdx: request.index };
+      return outcome;
+    }
+
+    case "boardOpen": {
+      const day = missionDay(now);
+      const unlocked = towerTask(player, BOARD_TASK.group, BOARD_TASK.photos);
+      // The client never writes the letter flag: the first call marks it, so the letter plays once.
+      if (towerTask(player, BOARD_TASK.group, BOARD_TASK.letterOpened) === 0)
+        setTowerTask(player, BOARD_TASK.group, BOARD_TASK.letterOpened, 1);
+      const lastDay = towerTask(player, BOARD_TASK.group, BOARD_TASK.lastDay);
+      if (unlocked >= BOARD_TASK.photoCount || day <= lastDay) {
+        // Nothing new today: no answer (an empty list would animate photo 1).
+        outcome.response = undefined;
+        return outcome;
+      }
+      setTowerTask(player, BOARD_TASK.group, BOARD_TASK.lastDay, day);
+      setTowerTask(player, BOARD_TASK.group, BOARD_TASK.photos, unlocked + 1);
+      // UnClockOne unlocks photo tb[1] + 1: the count before this one.
+      outcome.response = [unlocked];
+      return outcome;
+    }
+
+    case "boardAward": {
+      if (
+        towerTask(player, BOARD_TASK.group, BOARD_TASK.photos) <
+          BOARD_TASK.photoCount ||
+        towerTask(player, BOARD_TASK.group, BOARD_TASK.awardTaken) > 0
+      )
+        throw refuse(2, "board_award_unavailable");
+      grantTowerAwards(player, [BOARD_AWARD], outcome);
+      setTowerTask(player, BOARD_TASK.group, BOARD_TASK.awardTaken, 1);
+      finishAwards();
+      // GetAwardRsp shows the reward only for exactly five numbers: one flat tuple.
+      outcome.response = [...BOARD_AWARD];
+      return outcome;
+    }
+
+    case "love": {
+      const stories = catalog.stories.get(request.girlId);
+      if (!stories || stories.length === 0)
+        throw refuse(ANNIVERSARY_ERROR.closed, "unknown_girl");
+      const ownedOrNpc =
+        request.girlId > 20 ||
+        player.girls.some(({ girlId }) => girlId === request.girlId);
+      if (!ownedOrNpc) throw refuse(ANNIVERSARY_ERROR.closed, "girl_not_owned");
+      const loveKey = MAIN_TASK.love + request.girlId;
+      const love = towerTask(player, MAIN_TASK.group, loveKey);
+      if (request.type === 1) {
+        if (stories[0]!.noGift || love >= MAIN_TASK.maxLove)
+          throw refuse(ANNIVERSARY_ERROR.closed, "no_gift_possible");
+        if (!takeTowerItem(player, LOVE_ITEM, 1, outcome))
+          throw refuse(ANNIVERSARY_ERROR.short, "no_gift");
+        setTowerTask(player, MAIN_TASK.group, loveKey, love + 1);
+        outcome.response = { nType: 1, tbReward: [] };
+        return outcome;
+      }
+      if (request.type !== 2)
+        throw refuse(ANNIVERSARY_ERROR.closed, "unknown_love_type");
+      const story = stories[request.storyIdx - 1];
+      if (!story) throw refuse(ANNIVERSARY_ERROR.closed, "unknown_story");
+      const storyKey = MAIN_TASK.story + request.girlId;
+      if (bitSet(towerTask(player, MAIN_TASK.group, storyKey), request.storyIdx))
+        throw refuse(ANNIVERSARY_ERROR.short, "story_taken");
+      // AnniversaryMainLogic:IsStoryUnlock without the date: love, the three skills and a tower level.
+      const unlocked =
+        love >= story.loveLevel &&
+        (story.skillLevels.length < 3 ||
+          story.skillLevels.every(
+            (need, index) => attributeLevel(player, index + 1) >= need,
+          )) &&
+        (story.towerLevel.length < 2 ||
+          towerLevelPassed(player, story.towerLevel[0]!, story.towerLevel[1]!));
+      if (!unlocked) throw refuse(ANNIVERSARY_ERROR.short, "story_locked");
+      grantTowerAwards(player, story.rewards, outcome);
+      setTowerTask(
+        player,
+        MAIN_TASK.group,
+        storyKey,
+        withBit(towerTask(player, MAIN_TASK.group, storyKey), request.storyIdx),
+      );
+      finishAwards();
+      outcome.response = { nType: 2, tbReward: awardRows(story.rewards) };
+      return outcome;
+    }
+
+    case "gacha": {
+      // One coin buys LimitCount draws from the current limited pond (counts by position in tasks 1902+)
+      // and LimitlessCount draws from the endless one.
+      const pool = catalog.pools.get(request.poolId);
+      if (!pool || !pool.cost) throw refuse(ANNIVERSARY_ERROR.closed, "unknown_pool");
+      if (!takeTowerItem(player, pool.cost, pool.cost[4], outcome))
+        throw refuse(ANNIVERSARY_ERROR.short, "no_coin");
+      const drawn: BaseAward[] = [];
+      const asSlots = (items: readonly PondItem[], unlimited: boolean) =>
+        items.map((item) => ({
+          award: item.award,
+          key: false,
+          loop: 0,
+          weight: item.weight,
+          count: unlimited ? -1 : item.count,
+        }));
+      for (let draw = 0; draw < pool.limited; draw++) {
+        const pond = Math.max(1, towerTask(player, MAIN_TASK.group, MAIN_TASK.pondId));
+        const items = pool.ponds.get(pond) ?? [];
+        if (items.length === 0) break;
+        const records = items.map((_, index) =>
+          towerTask(player, MAIN_TASK.group, MAIN_TASK.pondCount + index),
+        );
+        const pick = pickPondSlot(asSlots(items, false), records, random);
+        if (pick >= 0) {
+          drawn.push(items[pick]!.award);
+          records[pick] = records[pick]! + 1;
+          setTowerTask(
+            player,
+            MAIN_TASK.group,
+            MAIN_TASK.pondCount + pick,
+            records[pick]!,
+          );
+        }
+        // An emptied pond starts the next one with clean counts.
+        if (items.every((item, index) => records[index]! >= item.count)) {
+          items.forEach((_, index) =>
+            setTowerTask(player, MAIN_TASK.group, MAIN_TASK.pondCount + index, 0),
+          );
+          setTowerTask(player, MAIN_TASK.group, MAIN_TASK.pondId, pond + 1);
+        }
+      }
+      for (let draw = 0; draw < pool.limitless; draw++) {
+        const slots = asSlots(pool.endless, true);
+        const pick = pickPondSlot(
+          slots,
+          slots.map(() => 0),
+          random,
+        );
+        if (pick >= 0) drawn.push(pool.endless[pick]!.award);
+      }
+      grantTowerAwards(player, drawn, outcome);
+      finishAwards();
+      // The reply is the bare list of rewards (UI_AnniversaryGame passes it to UI_RewardNormal).
+      outcome.response = awardRows(drawn);
+      return outcome;
+    }
+
+    case "puzzle": {
+      const board = catalog.puzzles.get(request.group);
+      if (!board) throw refuse(-1, "unknown_board");
+      const value = towerTask(player, PUZZLE_TASK.group, board.id);
+      if (request.op === "open") {
+        if (
+          request.index < 1 ||
+          request.index > PUZZLE_TASK.pieces ||
+          bitSet(value, request.index)
+        )
+          throw refuse(-1, "piece_unavailable");
+        if (!spendWallet(player, board.moneyId, 1, outcome))
+          throw refuse(-5, "no_puzzle_token");
+        setTowerTask(
+          player,
+          PUZZLE_TASK.group,
+          board.id,
+          withBit(value, request.index),
+        );
+      } else {
+        const award = board.awards[request.index - 1];
+        const bit = PUZZLE_TASK.awardBit + request.index - 1;
+        if (!award || request.index < 1 || bitSet(value, bit))
+          throw refuse(-1, "award_unavailable");
+        let flipped = 0;
+        for (let piece = 1; piece <= PUZZLE_TASK.pieces; piece++)
+          if (bitSet(value, piece)) flipped++;
+        if (flipped < award.count) throw refuse(-1, "board_not_far_enough");
+        grantTowerAwards(player, award.rewards, outcome);
+        setTowerTask(player, PUZZLE_TASK.group, board.id, withBit(value, bit));
+        finishAwards();
+      }
+      // The server of these commands answers with the request and nRet set.
+      outcome.response = { ...request.body, nRet: 0 };
+      return outcome;
+    }
+
+    case "guessRefresh": {
+      const guess = catalog.guess;
+      if (!guess) throw refuse(ANNIVERSARY_ERROR.closed, "no_guess_tables");
+      const state = anniversaryState(player);
+      guessNewDay(player, state, now);
+      const current = guessDecode(
+        towerTask(player, GUESS_TASK.group, GUESS_TASK.current),
+      );
+      if (
+        towerTask(player, GUESS_TASK.group, GUESS_TASK.turn) === 0 ||
+        !state.guessGirls ||
+        state.guessGirls.length === 0 ||
+        current.girl <= 0
+      )
+        guessStartRound(player, state, guess, random);
+      outcome.response = {
+        Error: 0,
+        tbGirl: (state.guessGirls ?? []).map((girl) => [girl]),
+      };
+      return outcome;
+    }
+
+    case "guessLog": {
+      outcome.response = {
+        Error: 0,
+        tbLog: structuredClone(anniversaryState(player).guessLog ?? []),
+      };
+      return outcome;
+    }
+
+    case "guessFist": {
+      const guess = catalog.guess;
+      if (!guess) throw refuse(ANNIVERSARY_ERROR.closed, "no_guess_tables");
+      const state = anniversaryState(player);
+      guessNewDay(player, state, now);
+      const bout = guessDecode(towerTask(player, GUESS_TASK.group, GUESS_TASK.current));
+      if (bout.girl <= 0 || bout.pos < 1)
+        throw refuse(ANNIVERSARY_ERROR.closed, "no_round");
+      if (request.fist === null && !request.timeout)
+        throw refuse(ANNIVERSARY_ERROR.closed, "no_fist");
+      // A throw costs UseNum tries: the free ones of the day first, then the extra tries.
+      const used = towerTask(player, GUESS_TASK.group, GUESS_TASK.daily);
+      if (used + guess.useNum <= guess.dailyNum)
+        setTowerTask(player, GUESS_TASK.group, GUESS_TASK.daily, used + guess.useNum);
+      else if (!spendWallet(player, guess.moneyId, guess.useNum, outcome))
+        throw refuse(ANNIVERSARY_ERROR.short, "no_tries");
+      if (
+        request.gold &&
+        (request.fist === null || !spendWallet(player, guess.goldId, 1, outcome))
+      )
+        throw refuse(ANNIVERSARY_ERROR.short, "no_gold_finger");
+
+      const reply: Record<string, unknown> = { Error: 0 };
+      let result: number;
+      if (request.fist === null) {
+        // The player did not throw: the bout is lost.
+        result = 1;
+        reply.bTimeOut = true;
+      } else {
+        const decided = bout.results.filter((entry) => entry !== 0).length;
+        const rule = guess.rules.get(bout.girl);
+        let server: number;
+        let refuses = false;
+        if (request.gold) {
+          // The gold finger: the girl throws what loses to the player's throw.
+          server = (request.fist % 3) + 1;
+        } else {
+          const forced = guess.forced.get(`${decided + 1}:${bout.girl}`);
+          if (forced !== undefined) server = forced;
+          else if (rule?.type === 2 && request.hint !== null) server = request.hint;
+          else if (rule?.type === 3 && request.hint !== null)
+            server = [1, 2, 3].filter((fist) => fist !== request.hint)[random(2)]!;
+          else {
+            server = random(3) + 1;
+            // RoundRate type 4: the girl sometimes does not throw at all.
+            if (rule?.type === 4 && random(100) < rule.rate) refuses = true;
+          }
+        }
+        reply.nType = request.fist;
+        if (refuses) {
+          // UI_AnniversaryGuessFight: a timeout that carries nType means the girl did not throw, the player wins.
+          result = 2;
+          reply.bTimeOut = true;
+        } else {
+          // The comparison of UI_AnniversaryGuessFight:OnReceiveUpdate: 1 the player lost, 2 won, 0 draw.
+          result =
+            request.fist === (server % 3) + 1
+              ? 1
+              : request.fist === ((server + 1) % 3) + 1
+                ? 2
+                : 0;
+          reply.ServerFist = server;
+          if (request.gold) reply.bGold = true;
+        }
+      }
+
+      const results = [...bout.results];
+      const count = bout.count + 1;
+      if (result !== 0) {
+        const slot = results.indexOf(0);
+        if (slot >= 0) results[slot] = result;
+      }
+      const wins = results.filter((entry) => entry === 2).length;
+      const losses = results.filter((entry) => entry === 1).length;
+      // Best of three, draws do not count; a match that used its three tries without two wins is lost.
+      if (wins >= 2 || losses >= 2 || count >= GUESS_MATCH_TRIES)
+        guessFinishMatch(
+          player,
+          state,
+          guess,
+          { girl: bout.girl, pos: bout.pos, results },
+          wins >= 2,
+          random,
+        );
+      else
+        setTowerTask(
+          player,
+          GUESS_TASK.group,
+          GUESS_TASK.current,
+          guessEncode(bout.girl, bout.pos, count, results),
+        );
+      outcome.response = reply;
+      return outcome;
+    }
+
+    case "guessAward": {
+      const guess = catalog.guess;
+      const award = guess?.awards.find(
+        (entry) => entry.type === request.type && entry.index === request.index,
+      );
+      if (!guess || !award) throw refuse(ANNIVERSARY_ERROR.closed, "unknown_award");
+      const key = GUESS_TASK.awardFlags + request.type - 1;
+      const flags = towerTask(player, GUESS_TASK.group, key);
+      if (request.index < 0 || request.index > 30 || bitSet(flags, request.index))
+        throw refuse(ANNIVERSARY_ERROR.short, "award_taken");
+      if (!guessCanClaim(player, guess, award))
+        throw refuse(ANNIVERSARY_ERROR.short, "award_not_reached");
+      grantTowerAwards(player, award.items, outcome);
+      setTowerTask(player, GUESS_TASK.group, key, withBit(flags, request.index));
+      finishAwards();
+      outcome.response = { Error: 0, Items: awardRows(award.items) };
+      return outcome;
+    }
+  }
+}
+
+function fullTeamHealth(player: Player, group: number): void {
+  for (let team = 1; team <= BOSS_RUSH_TEAMS; team++) {
+    setTowerTask(player, group, BOSS_RUSH_TASK.hp + team, 100);
+    setTowerTask(player, group, BOSS_RUSH_TASK.shield + team, 100);
   }
 }
 
@@ -3970,6 +7452,7 @@ export class PlayerRepository {
         reconcileGuideActionMissions(player);
         reconcileMainThemes(player.taskValues, unixTime());
         this.#activities.reconcile(player);
+        reconcileNamedTowerSeeds(player);
         if (player.cafe.pets)
           new CafePetRuntime(
             player,
@@ -4025,6 +7508,7 @@ export class PlayerRepository {
       reconcileMaximumFightPower(player);
       reconcileMainThemes(player.taskValues, registerTime);
       this.#activities.reconcile(player);
+      reconcileNamedTowerSeeds(player);
       reconcileHeadpatCharges(player.taskValues, now);
       state.players[safeAccount] = player;
       if (this.#welcomeGifts) {
@@ -4099,6 +7583,7 @@ export class PlayerRepository {
       reconcileGuideActionMissions(player);
       reconcileMainThemes(player.taskValues, Math.floor(now / 1000));
       this.#activities.reconcile(player, now);
+      reconcileNamedTowerSeeds(player);
       reconcilePlayerPhoneEvents(player, now);
       player.lastLoginAt = new Date(now).toISOString();
     });
@@ -5305,6 +8790,28 @@ export class PlayerRepository {
     return this.#claimAchievementAward(account, ACHIEVEMENT_TASK_GROUP, achievementId);
   }
 
+  /**
+   * GetConverAchieveAward: a claim of Mission/AchievementOther by id from the
+   * Railgun mission screen (and the cafe talk phone). The linkage missions are
+   * brought up to date first (named tower counters).
+   */
+  async claimOtherAchievementAward(
+    account: string,
+    achievementId: number,
+  ): Promise<AchievementAwardResult> {
+    const catalog = NamedTowerCatalog.tryLoadDefault();
+    if (catalog)
+      await this.#store.update((state) => {
+        const player = state.players[account];
+        if (player) refreshLinkageMissions(player, catalog);
+      });
+    return this.#claimAchievementAward(
+      account,
+      ACTIVITY_ACHIEVEMENT_TASK_GROUP,
+      achievementId,
+    );
+  }
+
   async #claimAchievementAward(
     account: string,
     group: number,
@@ -6110,6 +9617,7 @@ export class PlayerRepository {
     const updatedItemGuids = new Set<number>();
     const updatedMoneyIds = new Set<number>();
     const updatedFurniture: CafeFurnitureState[] = [];
+    let missionTasksChanged = false;
     await this.#store.update((state) => {
       player = state.players[account];
       if (!player) throw new Error(`Unknown player account: ${account}`);
@@ -6169,6 +9677,14 @@ export class PlayerRepository {
       price = unitPrice(config, priceIndex, discount) * buyNum;
       if (price > 0) {
         deductShopMoney(player, config.moneyType, price, updatedMoneyIds);
+        // The anniversary missions of AchieveType 259 count the tokens spent in the event shops.
+        const missionTables = EventMissionCatalog.tryLoadDefault();
+        if (missionTables?.spentMoney.has(config.moneyType)) {
+          // Roll the day first, count, and push the new progress now (tasks 85/18-20 follow the spending).
+          refreshEventMissions(player, missionTables);
+          bumpMission(player, MISSION_COUNTER.spent(config.moneyType), price);
+          if (refreshEventMissions(player, missionTables)) missionTasksChanged = true;
+        }
       }
       grantAwards(
         player,
@@ -6229,7 +9745,9 @@ export class PlayerRepository {
           now,
         );
       taskValuesChanged =
-        missionChanged || beforeTasks !== JSON.stringify(player.taskValues);
+        missionChanged ||
+        missionTasksChanged ||
+        beforeTasks !== JSON.stringify(player.taskValues);
       result = buildShopGoodsList(player, catalog, shopId, now);
     });
     if (!player || !result) {
@@ -7860,6 +11378,220 @@ export class PlayerRepository {
       updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
       updatedGirls: snapshot.girls.filter(({ girlId }) => updatedGirlIds.has(girlId)),
       experienceUpdate,
+    };
+  }
+
+  /**
+   * The past event towers: LuaCall 53-56, 61-63 and 176-178. A refusal leaves
+   * the save unchanged and returns the client's error reply.
+   */
+  async handleEventTowerRequest(
+    account: string,
+    request: EventTowerRequest,
+    options: { random?: (maxExclusive: number) => number } = {},
+  ): Promise<EventTowerResult> {
+    const catalog = EventTowerCatalog.loadDefault();
+    const random = options.random ?? ((max: number) => randomInt(max));
+    const readOnly =
+      request.command === LUA_COMMAND_TOWER_GET ||
+      request.command === LUA_COMMAND_SWIMWEAR_SERVER_SCORE;
+    let player: Player | undefined;
+    let outcome: TowerOutcome | undefined;
+    try {
+      if (readOnly) {
+        player = this.#store.snapshot().players[account];
+        if (!player) throw new Error(`Unknown player account: ${account}`);
+        outcome = applyEventTowerRequest(player, request, catalog, random);
+      } else {
+        await this.#store.update((state) => {
+          const draft = state.players[account];
+          if (!draft) throw new Error(`Unknown player account: ${account}`);
+          outcome = applyEventTowerRequest(draft, request, catalog, random);
+          player = draft;
+        });
+      }
+    } catch (error) {
+      if (!(error instanceof EventTowerError)) throw error;
+      const current = this.#store.snapshot().players[account];
+      if (!current) throw new Error(`Unknown player account: ${account}`);
+      this.#logger.warn("player.event_tower.rejected", {
+        account,
+        command: request.command,
+        tower: request.towerId,
+        reason: error.reason,
+        code: error.code,
+      });
+      return {
+        player: current,
+        response: eventTowerErrorReply(request, error.code),
+        updatedItems: [],
+        updatedMoney: [],
+        updatedGirls: [],
+        experienceUpdate: null,
+        rejected: { code: error.code, reason: error.reason },
+      };
+    }
+    if (!player || !outcome)
+      throw new Error(`Failed to handle event tower request: ${account}`);
+    const snapshot = structuredClone(player);
+    if (!readOnly)
+      this.#logger.info("player.event_tower", {
+        account,
+        command: request.command,
+        tower: request.towerId,
+      });
+    const { itemGuids, moneyIds, girlIds } = outcome;
+    return {
+      player: snapshot,
+      response: outcome.response,
+      updatedItems: snapshot.inventory.filter(({ guid }) => itemGuids.has(guid)),
+      updatedMoney: snapshot.money.filter(({ id }) => moneyIds.has(id)),
+      updatedGirls: snapshot.girls.filter(({ girlId }) => girlIds.has(girlId)),
+      experienceUpdate: outcome.experience,
+      rejected: null,
+    };
+  }
+
+  /**
+   * The named-field event towers (named-tower-data.ts): micro tower, armed
+   * survey, mixed online, buff tower, linkage, second anniversary and boss
+   * challenge. A refusal leaves the save unchanged and returns the client's
+   * error reply.
+   */
+  async handleNamedTowerRequest(
+    account: string,
+    request: NamedTowerRequest,
+    options: { random?: (maxExclusive: number) => number } = {},
+  ): Promise<EventTowerResult> {
+    const catalog = NamedTowerCatalog.loadDefault();
+    const random = options.random ?? ((max: number) => randomInt(max));
+    const readOnly = namedTowerReadOnly(request);
+    let player: Player | undefined;
+    let outcome: TowerOutcome | undefined;
+    try {
+      if (readOnly) {
+        player = this.#store.snapshot().players[account];
+        if (!player) throw new Error(`Unknown player account: ${account}`);
+        outcome = applyNamedTowerRequest(player, request, catalog, random);
+      } else {
+        await this.#store.update((state) => {
+          const draft = state.players[account];
+          if (!draft) throw new Error(`Unknown player account: ${account}`);
+          outcome = applyNamedTowerRequest(draft, request, catalog, random);
+          player = draft;
+        });
+      }
+    } catch (error) {
+      if (!(error instanceof EventTowerError)) throw error;
+      const current = this.#store.snapshot().players[account];
+      if (!current) throw new Error(`Unknown player account: ${account}`);
+      this.#logger.warn("player.named_tower.rejected", {
+        account,
+        command: request.command,
+        kind: request.kind,
+        reason: error.reason,
+        code: error.code,
+      });
+      return {
+        player: current,
+        response: namedTowerErrorReply(request, error.code),
+        updatedItems: [],
+        updatedMoney: [],
+        updatedGirls: [],
+        experienceUpdate: null,
+        rejected: { code: error.code, reason: error.reason },
+      };
+    }
+    if (!player || !outcome)
+      throw new Error(`Failed to handle named tower request: ${account}`);
+    const snapshot = structuredClone(player);
+    if (!readOnly)
+      this.#logger.info("player.named_tower", {
+        account,
+        command: request.command,
+        kind: request.kind,
+      });
+    const { itemGuids, moneyIds, girlIds } = outcome;
+    return {
+      player: snapshot,
+      response: outcome.response,
+      updatedItems: snapshot.inventory.filter(({ guid }) => itemGuids.has(guid)),
+      updatedMoney: snapshot.money.filter(({ id }) => moneyIds.has(id)),
+      updatedGirls: snapshot.girls.filter(({ girlId }) => girlIds.has(girlId)),
+      experienceUpdate: outcome.experience,
+      rejected: null,
+      ...(outcome.pushes ? { pushes: outcome.pushes } : {}),
+    };
+  }
+
+  /**
+   * The side games of the first Anniversary hub (anniversary-data.ts): discovery map, thank-you board, girl
+   * stories, capsules, puzzle, guess and the leftover calls of the other event screens. A refusal leaves the
+   * save unchanged and returns the client's error reply (undefined where the client has no handler).
+   */
+  async handleAnniversaryRequest(
+    account: string,
+    request: AnniversaryRequest,
+    options: { random?: (maxExclusive: number) => number; now?: number } = {},
+  ): Promise<EventTowerResult> {
+    const catalog = AnniversaryCatalog.loadDefault();
+    const random = options.random ?? ((max: number) => randomInt(max));
+    const now = options.now ?? Date.now();
+    const readOnly = anniversaryReadOnly(request);
+    let player: Player | undefined;
+    let outcome: TowerOutcome | undefined;
+    try {
+      if (readOnly) {
+        player = this.#store.snapshot().players[account];
+        if (!player) throw new Error(`Unknown player account: ${account}`);
+        outcome = applyAnniversaryRequest(player, request, catalog, random, now);
+      } else {
+        await this.#store.update((state) => {
+          const draft = state.players[account];
+          if (!draft) throw new Error(`Unknown player account: ${account}`);
+          outcome = applyAnniversaryRequest(draft, request, catalog, random, now);
+          player = draft;
+        });
+      }
+    } catch (error) {
+      if (!(error instanceof EventTowerError)) throw error;
+      const current = this.#store.snapshot().players[account];
+      if (!current) throw new Error(`Unknown player account: ${account}`);
+      this.#logger.warn("player.anniversary.rejected", {
+        account,
+        command: request.command,
+        kind: request.kind,
+        reason: error.reason,
+        code: error.code,
+      });
+      return {
+        player: current,
+        response: anniversaryErrorReply(request, error.code),
+        updatedItems: [],
+        updatedMoney: [],
+        updatedGirls: [],
+        experienceUpdate: null,
+        rejected: { code: error.code, reason: error.reason },
+      };
+    }
+    if (!player || !outcome)
+      throw new Error(`Failed to handle anniversary request: ${account}`);
+    const snapshot = structuredClone(player);
+    if (!readOnly)
+      this.#logger.info("player.anniversary", {
+        account,
+        command: request.command,
+        kind: request.kind,
+      });
+    const { itemGuids, moneyIds, girlIds } = outcome;
+    return {
+      player: snapshot,
+      response: outcome.response,
+      updatedItems: snapshot.inventory.filter(({ guid }) => itemGuids.has(guid)),
+      updatedMoney: snapshot.money.filter(({ id }) => moneyIds.has(id)),
+      updatedGirls: snapshot.girls.filter(({ girlId }) => girlIds.has(girlId)),
+      experienceUpdate: outcome.experience,
+      rejected: null,
     };
   }
 
