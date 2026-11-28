@@ -189,6 +189,43 @@ describe("event page achievements move without a new login", () => {
     expect(progress(second.player, 97)).toBe(7);
   });
 
+  it("a won fight with any helper counts the friend assist mission (type 109)", async () => {
+    const { repository } = await createRepository();
+
+    const alone = await repository.settleLevel(account, 1, 1, 1, 3, 3, [], 0);
+    // 101: "Use friend assist 20 times" (type 109); nothing counts without a helper.
+    expect(progress(alone.player, 101)).toBe(0);
+
+    const helped = await repository.settleLevel(
+      account,
+      1,
+      1,
+      1,
+      3,
+      3,
+      [],
+      0,
+      undefined,
+      true,
+    );
+    expect(progress(helped.player, 101)).toBe(1);
+
+    // A lost fight settles no clear, so it does not count.
+    const lost = await repository.settleLevel(
+      account,
+      1,
+      1,
+      1,
+      0,
+      3,
+      [],
+      0,
+      undefined,
+      true,
+    );
+    expect(progress(lost.player, 101)).toBe(1);
+  });
+
   it("a story level does not count as a stage clear (type 22)", async () => {
     const { repository } = await createRepository();
 
