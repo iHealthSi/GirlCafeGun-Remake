@@ -166,14 +166,18 @@ it("rejects a recovered bounty pass for a locked difficulty without granting awa
       }),
       (packet) => {
         const call = clientCall(packet);
-        return call?.method === "LuaCall" && call.parameters.sCmd === 51;
+        return call?.method === "LuaCall" && call.parameters.sCmd === 252;
       },
     );
+    // The Pass came inside DoSettle, so the answer goes back inside DoSettle.
     const reply = packets
       .map(clientCall)
-      .find((entry) => entry?.method === "LuaCall" && entry.parameters.sCmd === 51);
+      .find((entry) => entry?.method === "LuaCall" && entry.parameters.sCmd === 252);
     expect(reply, "Missing bounty settlement callback").toBeDefined();
-    expect(reply!.parameters).toEqual({ sCmd: 51, tbParam: { nError: 1 } });
+    expect(reply!.parameters).toEqual({
+      sCmd: 252,
+      tbParam: { sCmd: 51, tbParam: { nError: 1 } },
+    });
 
     const player = players.get(identity)!;
     expect(player.bounty?.completionCounts).toEqual({});

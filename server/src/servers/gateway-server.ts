@@ -165,7 +165,9 @@ import {
   makeLive2DHXNotification,
   makeMoneyUpdateNotification,
   makePhoneMessageNotification,
+  DO_SETTLE_COMMAND,
   makeServerLuaCall,
+  makeSettlementReply,
   makeTaskValueSync,
   makeVerifyResponse,
   makePlayerUpdateNotification,
@@ -592,6 +594,8 @@ export function parseFormationUpdateCall(
 interface ChapterCall {
   state: number;
   parameters: Record<string, unknown>;
+  /** True when the call came inside DoSettle (252): the reply goes back the same way. */
+  viaDoSettle: boolean;
 }
 
 function parseChapterCall(call: LuaCall | null): ChapterCall | null {
@@ -600,8 +604,9 @@ function parseChapterCall(call: LuaCall | null): ChapterCall | null {
   }
 
   let parameters = call.parameters as Record<string, unknown>;
-  if (call.method === "LuaCall") {
-    if (parameters.sCmd !== 252) return null;
+  const viaDoSettle = call.method === "LuaCall";
+  if (viaDoSettle) {
+    if (parameters.sCmd !== DO_SETTLE_COMMAND) return null;
     if (typeof parameters.tbParam !== "object" || parameters.tbParam === null) {
       return null;
     }
@@ -619,7 +624,7 @@ function parseChapterCall(call: LuaCall | null): ChapterCall | null {
   }
 
   const state = Number(parameters.nState);
-  return Number.isSafeInteger(state) ? { state, parameters } : null;
+  return Number.isSafeInteger(state) ? { state, parameters, viaDoSettle } : null;
 }
 
 function parseNumericLuaCommand(call: LuaCall | null): number | null {
@@ -652,7 +657,9 @@ type BountyCall =
       parameters: Record<string, unknown>;
     };
 
-export function parseBountyCall(call: LuaCall | null): BountyCall | null {
+export function parseBountyCall(
+  call: LuaCall | null,
+): (BountyCall & { viaDoSettle: boolean }) | null {
   if (
     call?.method !== "LuaCall" ||
     typeof call.parameters !== "object" ||
@@ -661,11 +668,12 @@ export function parseBountyCall(call: LuaCall | null): BountyCall | null {
     return null;
   }
   let wrapper = call.parameters as Record<string, unknown>;
-  if (
-    Number(wrapper.sCmd) === 252 &&
+  // Pass and Fail come inside DoSettle (GameManager.SendInfoToServer); Join does not.
+  const viaDoSettle =
+    Number(wrapper.sCmd) === DO_SETTLE_COMMAND &&
     typeof wrapper.tbParam === "object" &&
-    wrapper.tbParam !== null
-  ) {
+    wrapper.tbParam !== null;
+  if (viaDoSettle) {
     wrapper = wrapper.tbParam as Record<string, unknown>;
   }
   const command = Number(wrapper.sCmd);
@@ -700,6 +708,7 @@ export function parseBountyCall(call: LuaCall | null): BountyCall | null {
     formationId,
     keyType,
     parameters,
+    viaDoSettle,
   };
 }
 
@@ -4048,10 +4057,11 @@ export function createGatewayServer({
             send(
               COMMAND.NTF_S2C_CALL,
               0,
-              makeServerLuaCall("LuaCall", {
-                sCmd: bountyCall.command,
-                tbParam: parameters,
-              }),
+              makeSettlementReply(
+                bountyCall.viaDoSettle,
+                bountyCall.command,
+                parameters,
+              ),
             );
           };
 
@@ -4401,7 +4411,7 @@ export function createGatewayServer({
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
-                makeServerLuaCall("ChapterMsg", {
+                makeSettlementReply(chapterCall.viaDoSettle, "ChapterMsg", {
                   nError: 1,
                   nState: 0,
                 }),
@@ -4430,7 +4440,7 @@ export function createGatewayServer({
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
-                makeServerLuaCall("ChapterMsg", {
+                makeSettlementReply(chapterCall.viaDoSettle, "ChapterMsg", {
                   nError: 20014,
                   nState: 0,
                 }),
@@ -4456,7 +4466,7 @@ export function createGatewayServer({
             send(
               COMMAND.NTF_S2C_CALL,
               0,
-              makeServerLuaCall("ChapterMsg", {
+              makeSettlementReply(chapterCall.viaDoSettle, "ChapterMsg", {
                 nError: 0,
                 nState: 0,
                 tbEnter: [],
@@ -4490,7 +4500,11 @@ export function createGatewayServer({
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
-                makeServerLuaCall("ChapterMsg", cached.response),
+                makeSettlementReply(
+                  chapterCall.viaDoSettle,
+                  "ChapterMsg",
+                  cached.response,
+                ),
               );
               return;
             }
@@ -4507,7 +4521,7 @@ export function createGatewayServer({
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
-                makeServerLuaCall("ChapterMsg", {
+                makeSettlementReply(chapterCall.viaDoSettle, "ChapterMsg", {
                   nError: 1,
                   nState: 1,
                 }),
@@ -4621,7 +4635,7 @@ export function createGatewayServer({
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
-                makeServerLuaCall("ChapterMsg", {
+                makeSettlementReply(chapterCall.viaDoSettle, "ChapterMsg", {
                   nError: 20014,
                   nState: 1,
                 }),
@@ -4643,7 +4657,11 @@ export function createGatewayServer({
               response,
               expiresAt: Date.now() + SETTLEMENT_CACHE_TTL_MS,
             });
-            send(COMMAND.NTF_S2C_CALL, 0, makeServerLuaCall("ChapterMsg", response));
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeSettlementReply(chapterCall.viaDoSettle, "ChapterMsg", response),
+            );
             logger.info("lua.callback", {
               peer,
               account: context.account,
@@ -4691,7 +4709,7 @@ export function createGatewayServer({
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
-                makeServerLuaCall("ChapterMsg", {
+                makeSettlementReply(chapterCall.viaDoSettle, "ChapterMsg", {
                   nError: 0,
                   nState: 2,
                 }),
@@ -4717,7 +4735,7 @@ export function createGatewayServer({
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
-                makeServerLuaCall("ChapterMsg", {
+                makeSettlementReply(chapterCall.viaDoSettle, "ChapterMsg", {
                   nError,
                   nState: 2,
                 }),
