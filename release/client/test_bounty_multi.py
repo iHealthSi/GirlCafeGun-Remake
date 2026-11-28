@@ -165,10 +165,10 @@ STOCK_LINE = 'Cont. Fight Settings|Termination Conditions|#UI_Formation.Multifig
 def check_box(patched, stock=None):
     result = replay_box(patched)
     max_line, two, three, five, amount, fought, tower = result
-    assert max_line == 'Multi-Clear Fight|Energy 160 / 175|Max: 8 clears|Choose clears|Fight x8', max_line
-    assert two == 'Multi-Clear Fight|Energy 40 / 175|Max: 8 clears|Choose clears|Fight x2', two
-    assert three.endswith('Energy 60 / 175|Max: 8 clears|Choose clears|Fight x3'), three
-    assert five.endswith('Energy 100 / 175|Max: 8 clears|Choose clears|Fight x5'), five
+    assert max_line == 'Multi-Clear Fight|Power 160 / 175|Max: 8 clears|Choose clears|Fight x8', max_line
+    assert two == 'Multi-Clear Fight|Power 40 / 175|Max: 8 clears|Choose clears|Fight x2', two
+    assert three.endswith('Power 60 / 175|Max: 8 clears|Choose clears|Fight x3'), three
+    assert five.endswith('Power 100 / 175|Max: 8 clears|Choose clears|Fight x5'), five
     assert amount == 5 and fought == 1, (amount, fought)
     assert tower == STOCK_LINE, tower
     out = {'boxMax': max_line, 'boxChosen5': five, 'boxSends': amount, 'boxTowerStock': tower == STOCK_LINE}
