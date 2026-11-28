@@ -123,6 +123,10 @@ it("persists player and task changes atomically", async () => {
       // signature changes (user-page-data.ts).
       [String((11 << 16) | 1)]: player.registerTime,
       [String((1 << 16) | 29)]: 5,
+      // Codex entries (Riki.txt) of the three starter cards 1-2-1-1, 1-7-1-1, 1-9-1-3.
+      ...Object.fromEntries(
+        [1008, 1047, 1067].map((id) => [String((53 << 16) | id), 1]),
+      ),
     });
     expect(
       player.inventory
