@@ -244,7 +244,8 @@ export function reconcilePhoneLetterQueue(
 /**
  * Saves made before the queue can hold several open letters of one girl, and only the
  * last one can be answered. Keeps one open letter per girl (a partly answered one if
- * any, else the oldest) and puts the untouched others back at the front of the queue.
+ * any, else her arrival letter, else the oldest) and puts the untouched others back at
+ * the front of the queue.
  */
 export function queueSurplusOpenLetters(phone: PhoneState): number[] {
   const openByGirl = new Map<number, PhoneLetterState[]>();
@@ -257,7 +258,10 @@ export function queueSurplusOpenLetters(phone: PhoneState): number[] {
   const surplus = new Set<PhoneLetterState>();
   for (const open of openByGirl.values()) {
     if (open.length < 2) continue;
-    const keep = open.find(({ replyIds }) => replyIds.length > 0) ?? open[0];
+    const keep =
+      open.find(({ replyIds }) => replyIds.length > 0) ??
+      open.find(({ topicId }) => isArrivalLetter(topicId)) ??
+      open[0];
     for (const letter of open)
       if (letter !== keep && letter.replyIds.length === 0) surplus.add(letter);
   }

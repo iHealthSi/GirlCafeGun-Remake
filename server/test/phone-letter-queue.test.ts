@@ -359,3 +359,19 @@ it("lists a girl's arrival letter first even when it came later", async () => {
     await close();
   }
 });
+
+it("keeps the arrival letter open when an old save has two untouched letters of one girl", async () => {
+  const { players, store, close } = await open();
+  try {
+    await store.update((state) => {
+      const player = state.players[account]!;
+      player.levels = [{ id: makeLevelId(4, 5, 1), star: 15 }];
+      player.phone.letters = [letter(157), letter(148)];
+    });
+    await players.markLogin(account, now);
+    expect(ofGirl(players.get(account)!.phone.letters, 5)).toEqual([148]);
+    expect(players.get(account)!.phone.queuedLetterTopicIds).toContain(157);
+  } finally {
+    await close();
+  }
+});
