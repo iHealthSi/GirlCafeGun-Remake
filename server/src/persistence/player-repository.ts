@@ -7473,18 +7473,43 @@ export class PlayerRepository {
       const now = Date.now();
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
 
-      energyCost = effectiveBountyEnergyCost(level, player.level) * runs;
-      let vigour = player.money.find(({ id }) => id === MONEY_VIGOUR);
-      const available = vigour?.count ?? 0;
-      if (available < energyCost) {
-        throw new InsufficientVigourError(energyCost, available);
+      // Clear by clear, as single fights in a row: each clear costs the vigour of
+      // the level the player has then (half below 35) and then pays its exp,
+      // whose level-ups refill vigour. Awards and counters do not touch either.
+      const experienceUpdates: PlayerExperienceUpdate[] = [];
+      for (let run = 0; run < runs; run += 1) {
+        const runCost = effectiveBountyEnergyCost(level, player.level);
+        let vigour = player.money.find(({ id }) => id === MONEY_VIGOUR);
+        const available = vigour?.count ?? 0;
+        if (available < runCost) {
+          throw new InsufficientVigourError(
+            energyCost + runCost,
+            available + energyCost,
+          );
+        }
+        if (!vigour) {
+          vigour = { id: MONEY_VIGOUR, count: 0 };
+          player.money.push(vigour);
+        }
+        vigour.count -= runCost;
+        energyCost += runCost;
+        experienceUpdates.push(applyPlayerExperience(player, level.masterExp));
       }
-      if (!vigour) {
-        vigour = { id: MONEY_VIGOUR, count: 0 };
-        player.money.push(vigour);
-      }
-      vigour.count -= energyCost;
       updatedMoneyIds.add(MONEY_VIGOUR);
+      const firstUpdate = experienceUpdates[0]!;
+      const lastUpdate = experienceUpdates.at(-1)!;
+      const runExperience: PlayerExperienceUpdate = {
+        previousLevel: firstUpdate.previousLevel,
+        previousExperience: firstUpdate.previousExperience,
+        addedExperience: experienceUpdates.reduce(
+          (sum, u) => sum + u.addedExperience,
+          0,
+        ),
+        level: lastUpdate.level,
+        experience: lastUpdate.experience,
+        levelsGained: experienceUpdates.reduce((sum, u) => sum + u.levelsGained, 0),
+        vigourRecovery: experienceUpdates.reduce((sum, u) => sum + u.vigourRecovery, 0),
+      };
 
       if (keyItem) {
         const [genre, detail, particular, templateLevel, keyCount] = keyItem;
@@ -7544,7 +7569,7 @@ export class PlayerRepository {
       incrementDailyMissionProgress(player, 103, runs);
       incrementDailyMissionProgress(player, 109, energyCost);
 
-      experienceUpdate = applyPlayerExperience(player, level.masterExp * runs);
+      experienceUpdate = runExperience;
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
       if (experienceUpdate.vigourRecovery > 0) {
         updatedMoneyIds.add(MONEY_VIGOUR);
