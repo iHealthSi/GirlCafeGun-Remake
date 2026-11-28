@@ -13307,7 +13307,7 @@ export class PlayerRepository {
       incrementDailyMissionProgress(player, 101, runs);
       incrementDailyMissionProgress(player, 103, runs);
       incrementDailyMissionProgress(player, 109, energyCost);
-      recordClubMissionProgress(player, CLUB_MISSION_BOUNTY, 1, Date.now());
+      recordClubMissionProgress(player, CLUB_MISSION_BOUNTY, runs, Date.now());
       recordClubMissionProgress(player, CLUB_MISSION_VIGOUR, energyCost, Date.now());
       girlMissionFightProgress(player, promiseFight, now);
 
