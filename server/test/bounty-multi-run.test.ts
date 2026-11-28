@@ -9,8 +9,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { loadConfig } from "../src/config.js";
 import type { Award } from "../src/game-data/chapter-config.js";
+import { getPlayerLevelConfig } from "../src/game-data/player-level-data.js";
 import {
   BOUNTY_MAX_RUNS,
+  affordableBountyRuns,
   getBountyLevel,
   makeBountyDailyTaskId,
   rollBountyRun,
@@ -162,7 +164,12 @@ function comparable(player: Player) {
 }
 
 describe("one fight that pays N clears", () => {
-  async function oracle(level: BountyLevelConfig, runs: number, key: boolean) {
+  async function oracle(
+    level: BountyLevelConfig,
+    runs: number,
+    key: boolean,
+    setup: (player: Player) => void = () => {},
+  ) {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(NOW);
     const keyItem: [number, number, number, number, number] | null = key
@@ -170,6 +177,8 @@ describe("one fight that pays N clears", () => {
       : null;
     const one = await repository();
     const many = await repository();
+    for (const side of [one, many])
+      await side.store.update((state) => setup(state.players.tester!));
     const daily =
       one.store.snapshot().players.tester!.taskValues[
         String(makeBountyDailyTaskId(level.eventType))
@@ -210,6 +219,25 @@ describe("one fight that pays N clears", () => {
     expect(player.bounty?.completionCounts).toEqual({ "1:3": 4 });
   });
 
+  it("charges each clear at the level the player has then, across level 35", async () => {
+    // One exp short of 35: the first clear costs half (below 35), the later ones full.
+    const need = getPlayerLevelConfig(34)!.experience;
+    const level = getBountyLevel(1, 3)!; // 20 vigour, 10 below level 35
+    const player = await oracle(level, 4, false, (p) => {
+      p.level = 34;
+      p.exp = need - 1;
+    });
+    expect(player.level).toBe(35);
+    const recovered = getPlayerLevelConfig(34)!.vigourRecovery;
+    expect(player.money.find(({ id }) => id === 1)?.count).toBe(
+      300 - 10 - 3 * 20 + recovered,
+    );
+    // The least vigour for four clears: 10 before the level-up, then 3 x 20 after it.
+    const least = Math.max(10, 10 + 3 * 20 - recovered);
+    expect(affordableBountyRuns(level, 34, need - 1, least, 4)).toBe(4);
+    expect(affordableBountyRuns(level, 34, need - 1, least - 1, 4)).toBeLessThan(4);
+  });
+
   it("spends one key per clear on a closed day", async () => {
     const player = await oracle(getBountyLevel(8, 5)!, 3, true);
     expect(
@@ -222,15 +250,23 @@ describe("one fight that pays N clears", () => {
     vi.setSystemTime(NOW);
     const { store, players } = await repository();
     const level = getBountyLevel(1, 6)!; // 30 vigour per clear
-    const multi = rollBountyRuns(level, seedFor, 0, 11);
+    const start = store.snapshot().players.tester!;
+    const vigour = start.money.find(({ id }) => id === 1)!.count;
+    const limit = affordableBountyRuns(level, start.level, start.exp, vigour, 99);
+    expect(limit).toBeGreaterThanOrEqual(Math.floor(vigour / 30));
+    const multi = rollBountyRuns(level, seedFor, 0, limit + 1);
     const before = store.snapshot().players.tester;
     await expect(
       players.settleBounty("tester", level, multi.awards, false, null, undefined, {
-        runs: 11,
+        runs: limit + 1,
         dailyBonusCount: 0,
       }),
     ).rejects.toThrow();
     expect(store.snapshot().players.tester).toEqual(before);
+    await players.settleBounty("tester", level, multi.awards, false, null, undefined, {
+      runs: limit,
+      dailyBonusCount: 0,
+    });
   });
 });
 
@@ -369,6 +405,62 @@ describe("bounty Join and Pass with nTimes over the gateway", () => {
       const player = players.get(identity)!;
       expect(player.money.find(({ id }) => id === 1)?.count).toBe(5);
       expect(player.bounty?.completionCounts).toEqual({ "1:1": 3 });
+
+      // A Pass with no Join on its connection (a reconnect) pays one clear, not nTimes.
+      await store.update((state) => {
+        state.players[identity]!.money.find(({ id }) => id === 1)!.count = 100;
+      });
+      const second = createConnection({ host: "127.0.0.1", port: address.port });
+      await once(second, "connect");
+      try {
+        await request(
+          second,
+          COMMAND.VERIFY_REQ,
+          10,
+          Buffer.concat([fieldBytes(1, "android"), fieldBytes(2, account)]),
+          (packet) => packet.command === COMMAND.VERIFY_RSP,
+        );
+        await request(
+          second,
+          COMMAND.LOGIN_REQ,
+          11,
+          fieldBytes(1, account),
+          (packet) => packet.command === COMMAND.LOGIN_RSP,
+        );
+        const packets = await request(
+          second,
+          COMMAND.C2S_CALL_REQ,
+          12,
+          makeServerLuaCall("LuaCall", {
+            sCmd: 51,
+            tbParam: {
+              nActivityId: 1,
+              nDiff: 1,
+              nFormationId: formationId,
+              nGold: 0,
+              tbThiefDeath: [],
+              tbThiefDropItem: [],
+              nTimes: 3,
+            },
+          }),
+          (packet) => clientCall(packet)?.parameters.sCmd === 51,
+        );
+        const recovered = packets
+          .map(clientCall)
+          .find((entry) => entry?.parameters.sCmd === 51)!.parameters.tbParam as Record<
+          string,
+          unknown
+        >;
+        expect(recovered.nError).toBe(0);
+        expect(recovered.nMasterExp).toBe(level.masterExp);
+      } finally {
+        second.destroy();
+      }
+      expect(players.get(identity)!.bounty?.completionCounts).toEqual({ "1:1": 4 });
+      expect(players.get(identity)!.money.find(({ id }) => id === 1)?.count).toBe(90);
+      await store.update((state) => {
+        state.players[identity]!.money.find(({ id }) => id === 1)!.count = 5;
+      });
 
       // A plain Join (no nTimes) is still one clear.
       const single = await call(5, 50, { id: 1, diff: 1, nFormationId: formationId });

@@ -1,10 +1,11 @@
 """Mock test of patch_bounty_multi on the real ActivitiesLogic.lua.
 
 replay(script) loads ActivitiesLogic.lua with stub globals and plays: Continuous Fight chosen with count 4 on a
-bounty level, Join, the server's Join reply (it caps the count to 3), Pass, the key count, then a plain Join
-(Continuous Fight off). The patched script must send nTimes 4, keep the answered 3, send it with Pass, count 3
-keys as used, stop treating a bounty as a looping mode, and leave the tower loop alone. The stock script must
-send no nTimes and keep the bounty loop (the test proves the old behavior and the new one).
+bounty level, Join, the server's Join reply (it caps the count to 3), Pass, the key count, then "Again" (a
+second Join with no formation in between). The patched script must send nTimes 4, keep the answered 3, send it
+with Pass, count 3 keys as used, send 1 for "Again", stop treating a bounty as a looping mode, and leave the
+tower loop alone. The stock script must send no nTimes and keep the bounty loop (the test proves the old
+behavior and the new one).
 run_bundle(built) reads ActivitiesLogic.lua from a built lua.u and checks that it holds the change.
 Command: python test_bounty_multi.py <release APK or lua.u>
 """
@@ -45,8 +46,7 @@ local passTimes = sent[#sent].tb.nTimes
 L.UseEventKeyCount = 4
 L:UseEventKeySuccess()
 local keysLeft = L.UseEventKeyCount
--- a plain fight: the formation opens with Continuous Fight off
-L:SetConFight(false)
+-- "Again" on the result screen: no formation in between, so nothing reset the choice but Join itself
 L:Join(1, 3)
 local plainTimes = sent[#sent].tb.nTimes
 return bountyLoops, towerLoops, joinTimes, passTimes, keysLeft, plainTimes
@@ -70,7 +70,7 @@ def run_script(stock):
     assert join == 4 and passed == 3 and keys == 1 and plain == 1, after
     return {'stockBountyLoops': before[0], 'patchedBountyLoops': bounty, 'towerStillLoops': tower,
             'joinSendsCount': join, 'passRepeatsServerCount': passed, 'keysCountedPerClear': 4 - keys,
-            'plainJoinCount': plain}
+            'againJoinCount': plain}
 
 
 def script_from_bundle(bundle):

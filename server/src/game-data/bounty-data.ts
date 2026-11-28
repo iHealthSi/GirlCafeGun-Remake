@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { Award, BaseAward } from "./chapter-config.js";
+import { addPlayerExperience } from "./player-level-data.js";
 
 export const LUA_COMMAND_BOUNTY_JOIN = 50;
 export const LUA_COMMAND_BOUNTY_PASS = 51;
@@ -261,6 +262,35 @@ export function effectiveBountyEnergyCost(
   playerLevel: number,
 ): number {
   return playerLevel < 35 ? Math.ceil(level.energyCost / 2) : level.energyCost;
+}
+
+/**
+ * How many clears in a row the vigour pays: each clear costs the vigour of the
+ * player's level at that time (half below 35) and its exp may level the player
+ * up, which refills vigour. settleBounty charges the same way.
+ */
+export function affordableBountyRuns(
+  level: BountyLevelConfig,
+  playerLevel: number,
+  playerExperience: number,
+  vigour: number,
+  requested: number,
+): number {
+  let runs = 0,
+    currentLevel = playerLevel,
+    experience = playerExperience,
+    left = vigour;
+  while (runs < requested) {
+    const cost = effectiveBountyEnergyCost(level, currentLevel);
+    if (left < cost) break;
+    left -= cost;
+    const next = addPlayerExperience(currentLevel, experience, level.masterExp);
+    currentLevel = next.level;
+    experience = next.experience;
+    left += next.vigourRecovery;
+    runs += 1;
+  }
+  return runs;
 }
 
 export function makeBountyPassTaskId(activityId: number): number {

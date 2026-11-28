@@ -9,8 +9,9 @@ times the vigour (and N keys on a closed day) and pays N clears. The client no l
 ActivitiesLogic.lua edits:
 - CanConFight: Bounty is no longer a looping mode, so the fight, the pause screen and the result screen behave
   as for one fight. Every other mode keeps the stock loop.
-- Join sends nTimes (BountyRunTimes: the box's count while Continuous Fight is chosen, else 1). The "Again"
-  button of the result screen joins with the same count; the server caps it again.
+- Join sends nTimes (BountyRunTimes: the box's count while Continuous Fight is chosen, else 1) and ends the
+  Continuous Fight choice, so the "Again" button of the result and failure screens is one clear: those screens
+  check and show the vigour and the key of one clear.
 - JoinRsp keeps the count the server answered; Pass repeats it (the server needs it only after a reconnect);
   UseEventKeySuccess counts that many keys as used.
 """
@@ -33,11 +34,14 @@ KEY_USED_NEW = ('        self.UseEventKeyCount = math.max(0, self.UseEventKeyCou
 JOIN_FUNCTION = 'function tbLogic:Join( nActivityId, nDiff , bRestartGame)\n'
 RUN_TIMES = (
     '-- BountyMulti: how many clears the next bounty fight pays (the Continuous Fight box count).\n'
+    '-- The count is used once: "Again" on the result screen is one clear, as its cost and key text say.\n'
     'function tbLogic:BountyRunTimes()\n'
+    '    local nTimes = 1\n'
     '    if self.bConFight and (tonumber(self.nConFightAmount) or 0) > 1 then\n'
-    '        return math.floor(self.nConFightAmount)\n'
+    '        nTimes = math.floor(self.nConFightAmount)\n'
     '    end\n'
-    '    return 1\n'
+    '    self.bConFight = false\n'
+    '    return nTimes\n'
     'end\n\n'
 )
 JOIN_CALL_OLD = ('    LuaCall:CallServer(LuaCall.Activities_Jion, {id = nActivityId, diff = nDiff, '

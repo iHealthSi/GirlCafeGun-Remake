@@ -48,6 +48,7 @@ import { getMomentDefinition } from "../game-data/moments-data.js";
 import { dailyPullMailAwards, type MailAction } from "../game-data/mail-data.js";
 import {
   BOUNTY_MAX_RUNS,
+  affordableBountyRuns,
   bountyKeyItem,
   bountyOperationalDate,
   effectiveBountyEnergyCost,
@@ -60,6 +61,7 @@ import {
   makeBountyPassTaskId,
   rollBountyRuns,
   thiefAwards,
+  type BountyLevelConfig,
   type BountyMultiRun,
   type BountyRun,
 } from "../game-data/bounty-data.js";
@@ -832,15 +834,12 @@ export function parseBountyCall(call: LuaCall | null): BountyCall | null {
  */
 function bountyRunLimit(
   player: Player,
-  energyCost: number,
+  level: BountyLevelConfig,
   keyItem: readonly [number, number, number, number, number] | null,
   requested: number,
 ): number {
   const vigour = player.money.find(({ id }) => id === MONEY_VIGOUR)?.count ?? 0;
-  let limit = Math.min(
-    requested,
-    energyCost > 0 ? Math.floor(vigour / energyCost) : requested,
-  );
+  let limit = affordableBountyRuns(level, player.level, player.exp, vigour, requested);
   if (keyItem) {
     const [genre, detail, particular, templateLevel, perRun] = keyItem;
     const owned = player.inventory
@@ -4828,7 +4827,7 @@ export function createGatewayServer({
               }
             }
             const energyCost = effectiveBountyEnergyCost(level, player.level);
-            const runs = bountyRunLimit(player, energyCost, keyItem, bountyCall.runs);
+            const runs = bountyRunLimit(player, level, keyItem, bountyCall.runs);
             if (runs < 1) {
               sendBountyCallback({ nError: 5 });
               return;
@@ -4970,16 +4969,9 @@ export function createGatewayServer({
                     completionCount + index,
                   ].join(":"),
                 player.taskValues[String(makeBountyDailyTaskId(level.eventType))] ?? 0,
-                // The Pass request repeats the count the Join reply gave.
-                Math.max(
-                  1,
-                  bountyRunLimit(
-                    player,
-                    effectiveBountyEnergyCost(level, player.level),
-                    keyItem,
-                    bountyCall.runs,
-                  ),
-                ),
+                // No Join on this connection: pay one clear, as before. A resent
+                // Pass of a settled fight must not pay N clears again.
+                1,
               ),
               formationId: bountyCall.formationId,
               keyItem,
