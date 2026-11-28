@@ -529,6 +529,7 @@ export function reconcileActivityAchievements(
  * - 40 weapon limit breaks [total]
  * - 42 bounty clears [total]
  * - 76 coffees sold [total]
+ * - 109 stage clears with a helper [times]: any helper counts, no friend needed (offline)
  * - 137 furniture bought [total]: one per piece bought in the furniture shop
  */
 export function countedAchievementIncrement(
@@ -555,6 +556,8 @@ export function countedAchievementIncrement(
       return event.type === "bounty.cleared" ? 1 : 0;
     case 76:
       return event.type === "coffee.sold" ? event.count : 0;
+    case 109:
+      return event.type === "level.cleared" && !event.story && event.assisted ? 1 : 0;
     case 137:
       return event.type === "cafe.furniture_bought" ? event.count : 0;
     default:

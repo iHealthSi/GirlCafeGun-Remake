@@ -4553,6 +4553,7 @@ export function createGatewayServer({
                   awards,
                   masterExp,
                   promiseFight ?? undefined,
+                  Number(chapterCall.parameters.AssistId) > 0,
                 );
                 context.player = settlement.player;
                 completedStar =
