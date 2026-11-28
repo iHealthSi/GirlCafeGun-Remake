@@ -9,6 +9,7 @@ import patch_offline_links
 import patch_offline_web
 import patch_gacha_skip
 import patch_gameplay_fixes
+import patch_cosmetic_shop
 import patch_selectors
 import patch_title
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,6 +70,7 @@ def patch_script(name, data):
     if name in patch_club_boss.LUA_NAMES:result=patch_club_boss.lua_script(name,result)
     if name in patch_event_list.LUA_NAMES:result=patch_event_list.lua_script(name,result)
     if name in patch_gameplay_fixes.LUA_NAMES:result=patch_gameplay_fixes.lua_script(name,result)
+    if name in patch_cosmetic_shop.LUA_NAMES:result=patch_cosmetic_shop.lua_script(name,result)
     return result
 
 NAMES={'UI_Login.lua','GameManager.lua','Preload.lua','GM.lua','UI_GM.lua','LuaHotFixCSharp.lua','develop.lua','S2CCall.lua','LuaCall.lua','UI_User.lua','GMActivity.lua','GachaCommon.lua','UI_GachaHistory.lua'}
@@ -81,6 +83,7 @@ NAMES |= patch_gacha_skip.LUA_NAMES
 NAMES |= patch_club_boss.LUA_NAMES
 NAMES |= patch_event_list.LUA_NAMES
 NAMES |= patch_gameplay_fixes.LUA_NAMES
+NAMES |= patch_cosmetic_shop.LUA_NAMES
 
 def build(source):
     cipher,unity,builder=load_reviewed_parsers()
