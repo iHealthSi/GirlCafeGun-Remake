@@ -14,9 +14,18 @@ ActivitiesLogic.lua edits:
   check and show the vigour and the key of one clear.
 - JoinRsp keeps the count the server answered; Pass repeats it (the server needs it only after a reconnect);
   UseEventKeySuccess counts that many keys as used.
-"""
 
-LUA_NAMES = {'ActivitiesLogic.lua'}
+UI_ConFightBox.lua: bounty_multi_box.lua is appended. On a bounty level the box reads as a clear picker: title
+"Multi-Clear Fight", the header line "Energy <cost of the chosen clears> / <energy owned>", "Max: N clears" (the
+most the energy and keys allow, capped at the server's 99) or "Choose clears" with the count field, and the
+button "Fight xN". The line follows every change of choice, count or energy. A tower open puts the stock texts
+back (the box object is reused).
+"""
+from pathlib import Path
+
+BOX_NAME = 'UI_ConFightBox.lua'
+BOX_MODULE = Path(__file__).with_name('bounty_multi_box.lua')
+LUA_NAMES = {'ActivitiesLogic.lua', BOX_NAME}
 
 CAN_CON_FIGHT_OLD = (
     'function tbLogic:CanConFight(nType, levelConfig)\n'
@@ -64,6 +73,10 @@ def replace_one(text, old, new):
 def lua_script(name, source):
     assert name in LUA_NAMES, name
     text = source.decode('utf8').replace('\r\n', '\n')
+    if name == BOX_NAME:
+        assert 'BountyMulti' not in text, 'UI_ConFightBox.lua is already patched'
+        assert text.count('function tbClass.UpdateEnergy()') == 1 and text.count('function tbClass:OnOpen(') == 1
+        return (text.rstrip('\n') + '\n' + BOX_MODULE.read_text(encoding='utf8')).encode('utf8')
     text = replace_one(text, CAN_CON_FIGHT_OLD, CAN_CON_FIGHT_NEW)
     text = replace_one(text, KEY_USED_OLD, KEY_USED_NEW)
     text = replace_one(text, JOIN_FUNCTION, RUN_TIMES + JOIN_FUNCTION)
