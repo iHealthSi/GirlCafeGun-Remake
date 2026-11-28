@@ -124,9 +124,19 @@ export function isPhoneLetterOpen(letter: PhoneLetterState): boolean {
 // sends the award claim (nCmd 7) then, after the per-girl reply timer has stopped.
 // LetterInfoNew.txt names one column 插队触发 ("queue-jump trigger"), so the official
 // server held letters in a queue too [INFER: its server code is not available].
-function holdsNextLetter(letter: PhoneLetterState, acceptUnclaimed: boolean): boolean {
-  if (!getPhoneLetterDefinition(letter.topicId)) return false;
-  return isPhoneLetterOpen(letter) || (!acceptUnclaimed && !letter.awardClaimed);
+// Only the girl's last letter can still have closing lines playing, so only its claim counts.
+function busyGirls(phone: PhoneState, acceptUnclaimed: boolean): Set<number> {
+  const last = new Map<number, PhoneLetterState>();
+  const busy = new Set<number>();
+  for (const letter of phone.letters) {
+    if (!getPhoneLetterDefinition(letter.topicId)) continue;
+    last.set(letter.initiator, letter);
+    if (isPhoneLetterOpen(letter)) busy.add(letter.initiator);
+  }
+  if (!acceptUnclaimed)
+    for (const [initiator, letter] of last)
+      if (!letter.awardClaimed) busy.add(initiator);
+  return busy;
 }
 
 // House rule [INFER]: a girl's first letter comes first. LetterEvent.txt marks these
@@ -191,11 +201,7 @@ export function reconcilePhoneLetterQueue(
     present.add(topicId);
   }
 
-  const busy = new Set(
-    phone.letters
-      .filter((letter) => holdsNextLetter(letter, acceptUnclaimed))
-      .map(({ initiator }) => initiator),
-  );
+  const busy = busyGirls(phone, acceptUnclaimed);
   const waitsForArrival = (topicId: number, initiator: number) => {
     const arrival = ARRIVAL_LETTERS.get(initiator);
     return (
