@@ -284,6 +284,7 @@ import {
   refreshFee,
   rollShelf,
   shopEndTime,
+  shopNextRefreshTime,
   shopOpenNow,
   shopOperationalDate,
   shopOperationalWeek,
@@ -1026,6 +1027,8 @@ export interface ShopGoodsListResult {
   refreshCount: number;
   goodsList: ShopGoodsListEntry[];
   endTime: number;
+  /** Next automatic refresh (unix seconds); 0 = the shop does not refresh. */
+  nextRefreshTime: number;
 }
 
 export class ShopError extends Error {
@@ -6013,6 +6016,7 @@ function buildShopGoodsList(
       refreshCount: 0,
       goodsList: [],
       endTime: tab?.end ?? 0,
+      nextRefreshTime: 0,
     };
   }
   const shopState = reconcileShopState(player, catalog, tab, now);
@@ -6035,6 +6039,7 @@ function buildShopGoodsList(
     refreshCount: shopState.refreshCount,
     goodsList: sortByPos(goodsList),
     endTime: shopEndTime(tab, nowSeconds),
+    nextRefreshTime: shopNextRefreshTime(tab, nowSeconds),
   };
 }
 
