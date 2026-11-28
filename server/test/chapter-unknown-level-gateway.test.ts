@@ -211,15 +211,19 @@ describe("chapter calls for levels missing from the catalog", () => {
             },
           },
         }),
-        (packet) => callback(packet)?.method === "ChapterMsg",
+        (packet) => commandCallback(packet, 252),
       );
-      const settlementReplies = settlement.filter(
-        (packet) => callback(packet)?.method === "ChapterMsg",
+      // A result sent inside DoSettle is answered inside DoSettle (LuaCall.lua:3231-3240).
+      const settlementReplies = settlement.filter((packet) =>
+        commandCallback(packet, 252),
       );
       expect(settlementReplies).toHaveLength(1);
+      expect(
+        settlement.filter((packet) => callback(packet)?.method === "ChapterMsg"),
+      ).toEqual([]);
       expect(callback(settlementReplies.at(-1)!)!.parameters).toEqual({
-        nError: 1,
-        nState: 1,
+        sCmd: 252,
+        tbParam: { sCmd: "ChapterMsg", tbParam: { nError: 1, nState: 1 } },
       });
     } finally {
       await f.cleanup();
