@@ -16,7 +16,7 @@ ActivitiesLogic.lua edits:
   UseEventKeySuccess counts that many keys as used.
 
 UI_ConFightBox.lua: bounty_multi_box.lua is appended. On a bounty level the box reads as a clear picker: title
-"Multi-Clear Fight", the header line "Energy <cost of the chosen clears> / <energy owned>", "Max: N clears" (the
+"Multi-Clear Fight", the header line "Power <cost of the chosen clears> / <Power owned>", "Max: N clears" (the
 most the energy and keys allow, capped at the server's 99) or "Choose clears" with the count field, and the
 button "Fight xN". The line follows every change of choice, count or energy. A tower open puts the stock texts
 back (the box object is reused).

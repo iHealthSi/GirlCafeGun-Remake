@@ -1,8 +1,8 @@
 
 -- BountyMulti (card gcg2#123), appended to UI_ConFightBox.lua by patch_bounty_multi.py.
 -- On a bounty level this box sets how many clears ONE fight pays: the fight is played once and the server
--- charges and pays that many clears. The texts say so: title, the energy line (energy for the chosen clears /
--- energy owned), both choices and the button. The box is reused for the towers, so a tower open puts the stock
+-- charges and pays that many clears. The texts say so: title, the Power line (Power for the chosen clears /
+-- Power owned), both choices and the button. The box is reused for the towers, so a tower open puts the stock
 -- texts back.
 local BOUNTY_MULTI_MAX = 99 -- the server's cap (server/src/game-data/bounty-data.ts BOUNTY_MAX_RUNS)
 local BOUNTY_MULTI_TEXTS = {
@@ -68,7 +68,7 @@ function tbClass:BountyMultiRefresh()
     self.txtTg1.text = string.format('Max: %d clears', self.MaxCount or 0)
     if texts.title then texts.title.text = 'Multi-Clear Fight' end
     if texts.header then
-        texts.header.text = string.format('Energy %d / %d', cost * count, me.vigour or 0)
+        texts.header.text = string.format('Power %d / %d', cost * count, me.vigour or 0)
     end
     if texts.choose then texts.choose.text = 'Choose clears' end
     if texts.button then texts.button.text = string.format('Fight x%d', count) end
