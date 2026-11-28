@@ -129,9 +129,38 @@ function holdsNextLetter(letter: PhoneLetterState, acceptUnclaimed: boolean): bo
   return isPhoneLetterOpen(letter) || (!acceptUnclaimed && !letter.awardClaimed);
 }
 
+// House rule [INFER]: a girl's first letter comes first. LetterEvent.txt marks these
+// letters in its designer note (last column); no other column orders a girl's letters.
+// Without the rule a card or achievement trigger can bring a later letter first: Su
+// Xiaozhen 157 ("feels lost about her place in the team", two cards of other girls)
+// before 148 ("newly arrived", her card and stage 4-5-1). The other letters of a girl
+// wait only for the stage of her arrival letter, never for its card, so a missing card
+// cannot block them; girls whose arrival letter has no stage only get it first in line.
+const ARRIVAL_LETTERS: ReadonlyMap<number, { topicId: number; stage?: string }> =
+  new Map([
+    [5, { topicId: 148, stage: "4-5-1" }], // 苏小真初来乍到
+    [6, { topicId: 17, stage: "2-4-1" }], // 主线-千姬第一次入队
+    [8, { topicId: 67, stage: "3-6-1" }], // 主线-格兰妮入队
+    [13, { topicId: 220 }], // 卡萝来到咖啡馆
+    [16, { topicId: 214 }], // 唯私服报道
+  ]);
+
+export function phoneArrivalLetter(
+  initiator: number,
+): { topicId: number; stage?: string } | undefined {
+  return ARRIVAL_LETTERS.get(initiator);
+}
+
+function isArrivalLetter(topicId: number): boolean {
+  const definition = getPhoneLetterDefinition(topicId);
+  return !!definition && ARRIVAL_LETTERS.get(definition.initiator)?.topicId === topicId;
+}
+
 export interface PhoneLetterQueueOptions {
   /** At login no closing lines are playing, so an unclaimed finished letter does not hold the queue. */
   acceptUnclaimed?: boolean;
+  /** Cleared stages ("chapter-stage-level"); a girl's letters wait for the stage of her arrival letter. */
+  clearedStages?: ReadonlySet<string>;
 }
 
 /**
@@ -142,7 +171,7 @@ export function reconcilePhoneLetterQueue(
   phone: PhoneState,
   eligibleIds: readonly number[],
   now: number,
-  { acceptUnclaimed = false }: PhoneLetterQueueOptions = {},
+  { acceptUnclaimed = false, clearedStages }: PhoneLetterQueueOptions = {},
 ): { added: PhoneLetterState[]; queued: number[] } {
   const present = new Set([
     ...phone.letters.map((letter) => letter.topicId),
@@ -167,10 +196,27 @@ export function reconcilePhoneLetterQueue(
       .filter((letter) => holdsNextLetter(letter, acceptUnclaimed))
       .map(({ initiator }) => initiator),
   );
+  const waitsForArrival = (topicId: number, initiator: number) => {
+    const arrival = ARRIVAL_LETTERS.get(initiator);
+    return (
+      !!clearedStages &&
+      !!arrival?.stage &&
+      arrival.topicId !== topicId &&
+      !clearedStages.has(arrival.stage)
+    );
+  };
+  // Arrival letters first, then trigger order (the sort is stable).
+  const order = [...queue].sort(
+    (a, b) => Number(!isArrivalLetter(a)) - Number(!isArrivalLetter(b)),
+  );
   const added: PhoneLetterState[] = [];
-  for (const topicId of queue) {
+  for (const topicId of order) {
     const definition = getPhoneLetterDefinition(topicId)!;
-    if (busy.has(definition.initiator)) continue;
+    if (
+      busy.has(definition.initiator) ||
+      waitsForArrival(topicId, definition.initiator)
+    )
+      continue;
     const letter: PhoneLetterState = {
       topicId,
       initiator: definition.initiator,
@@ -221,13 +267,16 @@ export function queueSurplusOpenLetters(phone: PhoneState): number[] {
   return requeued;
 }
 
-/** Topic order of one contact in PHONE_MSG_NTF: delivery order, the open letter last. */
+/**
+ * Topic order of one contact in PHONE_MSG_NTF: the arrival letter first, then delivery
+ * order, the open letter last (the client answers only the last topic).
+ */
 export function orderPhoneLetterTopics(
   topics: readonly PhoneLetterState[],
 ): PhoneLetterState[] {
-  return [...topics].sort(
-    (a, b) => Number(isPhoneLetterOpen(a)) - Number(isPhoneLetterOpen(b)),
-  );
+  const rank = (letter: PhoneLetterState) =>
+    isPhoneLetterOpen(letter) ? 2 : isArrivalLetter(letter.topicId) ? 0 : 1;
+  return [...topics].sort((a, b) => rank(a) - rank(b));
 }
 
 export function phoneLetterAffection(
