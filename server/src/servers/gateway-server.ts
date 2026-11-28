@@ -5082,7 +5082,14 @@ export function createGatewayServer({
               runs: active.run.runs,
               dailyBonusCount: active.run.dailyBonusCount,
             });
-            await syncClubBattle(bountyCall.parameters);
+            // The kills of one fight count once per clear it paid (gcg2#123).
+            await syncClubBattle({
+              ...bountyCall.parameters,
+              totalkillMonster:
+                (Number(bountyCall.parameters.totalkillMonster) || 0) * active.run.runs,
+              killElite:
+                (Number(bountyCall.parameters.killElite) || 0) * active.run.runs,
+            });
           } catch (error) {
             if (error instanceof InsufficientVigourError) {
               sendBountyCallback({ nError: 5 });
