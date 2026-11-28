@@ -36,6 +36,20 @@ export interface BountyRun {
   maximumGold: number;
 }
 
+/**
+ * Several clears of one level paid by one fight (house rule of this build, card
+ * gcg2#123): the Continuous Fight box sets the count, the fight is played once,
+ * and the settlement costs and pays `runs` clears.
+ */
+export interface BountyMultiRun extends BountyRun {
+  runs: number;
+  /** How many of the runs carry the daily bonus (task 9/4000+type). */
+  dailyBonusCount: number;
+}
+
+/** [INFER] An upper bound for one request; energy and keys limit it first. */
+export const BOUNTY_MAX_RUNS = 99;
+
 interface ActivityDefinition {
   eventType: BountyEventType;
   label: string;
@@ -397,6 +411,59 @@ export function rollBountyRun(
     maximumGold: awards
       .filter(([genre, detail]) => genre === 15 && detail === 1)
       .reduce((total, award) => total + award[4], 0),
+  };
+}
+
+/** Adds an award to the list, raising the count of an equal entry (same GDPL and flag). */
+function addMergedAward(list: Award[], award: Award): void {
+  const same = list.find(
+    (entry) =>
+      entry[0] === award[0] &&
+      entry[1] === award[1] &&
+      entry[2] === award[2] &&
+      entry[3] === award[3] &&
+      entry[5] === award[5],
+  );
+  if (same) same[4] += award[4];
+  else list.push([...award] as Award);
+}
+
+/**
+ * Rolls `runs` clears exactly as `runs` single fights in a row would: run i uses
+ * `seedFor(i)` and the daily bonus that is left after the runs before it. The
+ * fight shows one thief, the one of run 0; the thieves of the other runs pay
+ * their drops directly, as if killed. Equal awards are merged into one entry,
+ * because the client drops one pile per entry (LevelManager:SetDropInfo).
+ * One run returns the single-run result unchanged.
+ */
+export function rollBountyRuns(
+  level: BountyLevelConfig,
+  seedFor: (index: number) => string,
+  dailyRewardRemaining: number,
+  runs: number,
+): BountyMultiRun {
+  const count = Math.max(1, Math.min(BOUNTY_MAX_RUNS, Math.floor(runs)));
+  const first = rollBountyRun(level, seedFor(0), dailyRewardRemaining);
+  let dailyBonusCount = first.dailyBonusApplied ? 1 : 0;
+  if (count === 1) return { ...first, runs: 1, dailyBonusCount };
+  const awards: Award[] = [];
+  for (const award of first.awards) addMergedAward(awards, award);
+  for (let index = 1; index < count; index += 1) {
+    const run = rollBountyRun(level, seedFor(index), dailyRewardRemaining - index);
+    if (run.dailyBonusApplied) dailyBonusCount += 1;
+    for (const award of run.awards) addMergedAward(awards, award);
+    for (const award of thiefAwards(run.thiefDrops)) addMergedAward(awards, award);
+  }
+  return {
+    level,
+    awards,
+    dailyBonusApplied: dailyBonusCount > 0,
+    thiefDrops: first.thiefDrops,
+    maximumGold: awards
+      .filter(([genre, detail]) => genre === 15 && detail === 1)
+      .reduce((total, award) => total + award[4], 0),
+    runs: count,
+    dailyBonusCount,
   };
 }
 

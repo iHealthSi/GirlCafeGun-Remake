@@ -47,6 +47,7 @@ import { dailySignUpOperationalDate } from "../game-data/daily-sign-up-data.js";
 import { getMomentDefinition } from "../game-data/moments-data.js";
 import { dailyPullMailAwards, type MailAction } from "../game-data/mail-data.js";
 import {
+  BOUNTY_MAX_RUNS,
   bountyKeyItem,
   bountyOperationalDate,
   effectiveBountyEnergyCost,
@@ -57,8 +58,9 @@ import {
   LUA_COMMAND_BOUNTY_PASS,
   makeBountyDailyTaskId,
   makeBountyPassTaskId,
-  rollBountyRun,
+  rollBountyRuns,
   thiefAwards,
+  type BountyMultiRun,
   type BountyRun,
 } from "../game-data/bounty-data.js";
 import {
@@ -324,7 +326,7 @@ interface ConnectionContext {
   } | null;
   activeBounty: {
     promiseFight: PromiseFightEvent | null;
-    run: BountyRun;
+    run: BountyMultiRun;
     formationId: number;
     keyItem: [number, number, number, number, number] | null;
   } | null;
@@ -754,6 +756,7 @@ type BountyCall =
       difficulty: number;
       formationId: number;
       keyType: number;
+      runs: number;
       parameters: Record<string, unknown>;
     }
   | {
@@ -762,6 +765,7 @@ type BountyCall =
       difficulty: number;
       formationId: number;
       keyType: number;
+      runs: number;
       parameters: Record<string, unknown>;
     };
 
@@ -799,6 +803,11 @@ export function parseBountyCall(call: LuaCall | null): BountyCall | null {
   );
   const formationId = Number(parameters.nFormationId);
   const keyType = Number(parameters.key) || 0;
+  // nTimes: the clears one fight pays (Continuous Fight box, card gcg2#123).
+  const requestedRuns = Number(parameters.nTimes);
+  const runs = Number.isSafeInteger(requestedRuns)
+    ? Math.max(1, Math.min(BOUNTY_MAX_RUNS, requestedRuns))
+    : 1;
   if (
     !Number.isSafeInteger(activityId) ||
     !Number.isSafeInteger(difficulty) ||
@@ -812,8 +821,40 @@ export function parseBountyCall(call: LuaCall | null): BountyCall | null {
     difficulty,
     formationId,
     keyType,
+    runs,
     parameters,
   };
+}
+
+/**
+ * The clears one fight may pay: the request, capped by the vigour for that many
+ * clears and, on a closed day, by the keys owned (one key per clear).
+ */
+function bountyRunLimit(
+  player: Player,
+  energyCost: number,
+  keyItem: readonly [number, number, number, number, number] | null,
+  requested: number,
+): number {
+  const vigour = player.money.find(({ id }) => id === MONEY_VIGOUR)?.count ?? 0;
+  let limit = Math.min(
+    requested,
+    energyCost > 0 ? Math.floor(vigour / energyCost) : requested,
+  );
+  if (keyItem) {
+    const [genre, detail, particular, templateLevel, perRun] = keyItem;
+    const owned = player.inventory
+      .filter(
+        (item) =>
+          item.genre === genre &&
+          item.detail === detail &&
+          item.particular === particular &&
+          item.templateLevel === templateLevel,
+      )
+      .reduce((total, item) => Math.max(total, item.count), 0);
+    limit = Math.min(limit, Math.floor(owned / Math.max(1, perRun)));
+  }
+  return limit;
 }
 
 function hasInventoryAward(
@@ -4786,10 +4827,9 @@ export function createGatewayServer({
                 return;
               }
             }
-            const vigour =
-              player.money.find(({ id }) => id === MONEY_VIGOUR)?.count ?? 0;
             const energyCost = effectiveBountyEnergyCost(level, player.level);
-            if (vigour < energyCost) {
+            const runs = bountyRunLimit(player, energyCost, keyItem, bountyCall.runs);
+            if (runs < 1) {
               sendBountyCallback({ nError: 5 });
               return;
             }
@@ -4800,16 +4840,19 @@ export function createGatewayServer({
               ] ?? 0;
             const dailyRewardRemaining =
               player.taskValues[String(makeBountyDailyTaskId(level.eventType))] ?? 0;
-            const run = rollBountyRun(
+            const operationalDate = bountyOperationalDate();
+            const run = rollBountyRuns(
               level,
-              [
-                context.account,
-                bountyOperationalDate(),
-                bountyCall.activityId,
-                bountyCall.difficulty,
-                completionCount,
-              ].join(":"),
+              (index) =>
+                [
+                  context.account,
+                  operationalDate,
+                  bountyCall.activityId,
+                  bountyCall.difficulty,
+                  completionCount + index,
+                ].join(":"),
               dailyRewardRemaining,
+              runs,
             );
             const cardGuids = promiseFightRoster(player, bountyCall.formationId);
             context.activeBounty = {
@@ -4835,6 +4878,7 @@ export function createGatewayServer({
               tbData: {
                 id: bountyCall.activityId,
                 diff: bountyCall.difficulty,
+                nTimes: run.runs,
               },
               tbDrop: [],
               tbDropItems: run.awards,
@@ -4846,8 +4890,10 @@ export function createGatewayServer({
               difficulty: bountyCall.difficulty,
               formationId: bountyCall.formationId,
               mapId: level.mapId,
-              energyCost,
-              dailyBonusApplied: run.dailyBonusApplied,
+              energyCost: energyCost * run.runs,
+              runs: run.runs,
+              requestedRuns: bountyCall.runs,
+              dailyBonusCount: run.dailyBonusCount,
               thiefAppeared: run.thiefDrops.length > 0,
             });
             return;
@@ -4911,17 +4957,29 @@ export function createGatewayServer({
               player.bounty?.completionCounts[
                 `${bountyCall.activityId}:${bountyCall.difficulty}`
               ] ?? 0;
+            const operationalDate = bountyOperationalDate();
             active = {
-              run: rollBountyRun(
+              run: rollBountyRuns(
                 level,
-                [
-                  context.account,
-                  bountyOperationalDate(),
-                  bountyCall.activityId,
-                  bountyCall.difficulty,
-                  completionCount,
-                ].join(":"),
+                (index) =>
+                  [
+                    context.account,
+                    operationalDate,
+                    bountyCall.activityId,
+                    bountyCall.difficulty,
+                    completionCount + index,
+                  ].join(":"),
                 player.taskValues[String(makeBountyDailyTaskId(level.eventType))] ?? 0,
+                // The Pass request repeats the count the Join reply gave.
+                Math.max(
+                  1,
+                  bountyRunLimit(
+                    player,
+                    effectiveBountyEnergyCost(level, player.level),
+                    keyItem,
+                    bountyCall.runs,
+                  ),
+                ),
               ),
               formationId: bountyCall.formationId,
               keyItem,
@@ -4974,6 +5032,7 @@ export function createGatewayServer({
               active.run.dailyBonusApplied,
               active.keyItem,
               active.promiseFight ?? undefined,
+              { runs: active.run.runs, dailyBonusCount: active.run.dailyBonusCount },
             );
             context.player = settlement.player;
             for (const money of settlement.updatedMoney) {
@@ -5005,7 +5064,7 @@ export function createGatewayServer({
             const response = {
               nError: 0,
               tbData: awards,
-              nMasterExp: active.run.level.masterExp,
+              nMasterExp: active.run.level.masterExp * active.run.runs,
               nCardExp: 0,
             };
             context.lastBountySettlement = {
@@ -5020,7 +5079,8 @@ export function createGatewayServer({
               difficulty: bountyCall.difficulty,
               awards,
               energyCost: settlement.energyCost,
-              dailyBonusApplied: active.run.dailyBonusApplied,
+              runs: active.run.runs,
+              dailyBonusCount: active.run.dailyBonusCount,
             });
             await syncClubBattle(bountyCall.parameters);
           } catch (error) {
