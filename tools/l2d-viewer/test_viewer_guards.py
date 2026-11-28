@@ -31,10 +31,9 @@ class ExportArgs(unittest.TestCase):
         self.assertEqual(flags, ["--seconds", "6.0", "--fps", "30", "--height", "1600", "--motion", "Mgirl04_stand",
                                  "--hide", "D_PSD_01,ArtMesh 2", "--no-auto-hide"])
 
-    def test_variant(self):
-        self.assertEqual(l2d_viewer.export_args({"key": "girl11/l2d00", "variant": "skin"}), ["--variant", "skin"])
-        with self.assertRaises(ValueError):
-            l2d_viewer.export_args({"key": "girl11/l2d00", "variant": "../x"})
+    def test_patches_are_not_an_export_flag(self):
+        # the export renders the model as its patches stand (POST /api/patch), so a body field changes nothing
+        self.assertEqual(l2d_viewer.export_args({"key": "girl11/l2d00", "variant": "skin"}), [])
 
     def test_many_hidden_layers(self):
         # the Layers panel can hide every mesh of a large model (girl05/l2d08: 874)
@@ -157,6 +156,25 @@ class LocalRequests(unittest.TestCase):
             r = c.getresponse()
             self.assertEqual(r.status, 400, value)
             c.close()
+
+    def test_patch_endpoints(self):
+        h = {"Host": "127.0.0.1:%d" % self.port}
+        code, body = self.req("GET", "/api/patches", h)
+        self.assertEqual(code, 200)
+        self.assertEqual([p["id"] for p in body["patches"]], ["base-body-clips", "skin-tone"])
+        self.assertEqual(body["errors"], [])
+        for bad in ({"key": "../x", "id": "skin-tone", "on": True}, {"key": "girl11/l2d00", "id": "nope", "on": True},
+                    {"key": "girl11/l2d00", "id": "skin-tone", "on": "yes"}):
+            self.assertEqual(self.req("POST", "/api/patch", h, bad)[0], 400, bad)
+        self.H.jobs["x"] = {"id": "x", "state": "running"}        # an export reads model folders without the lock
+        try:
+            code, body = self.req("POST", "/api/patch", h, {"key": "girl11/l2d00", "id": "skin-tone", "on": False})
+        finally:
+            del self.H.jobs["x"]
+        self.assertEqual(code, 409)
+        self.assertFalse(os.path.exists(os.path.join(self.H.args.cache, "patch-choices.json")))   # nothing stored
+        h2 = {"Host": "127.0.0.1:%d" % self.port, "Origin": "https://evil.example"}
+        self.assertEqual(self.req("POST", "/api/patch", h2, {"key": "girl11/l2d00", "id": "skin-tone"})[0], 403)
 
     def test_second_export_refused_while_one_runs(self):
         h = {"Host": "127.0.0.1:%d" % self.port}

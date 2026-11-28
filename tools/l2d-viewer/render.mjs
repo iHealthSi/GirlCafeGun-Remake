@@ -84,10 +84,13 @@ try {
   }, [job.warmupMaxLoops || 256, MAX_P]);
   const physicsPeriod = search.period, settleLoops = search.loops;
   const loopSteps = await A.page.evaluate(() => window.__r.N);
+  // whole cycles: round the requested loop count up; when that passes --max-seconds, down (at least one cycle)
   let frames = job.frames;
   if (physicsPeriod > 1 && (frames / loopSteps) % physicsPeriod) {
-    const whole = Math.ceil(frames / loopSteps / physicsPeriod) * physicsPeriod * loopSteps;
-    if (!job.maxSeconds || whole / job.fps <= job.maxSeconds) frames = whole;
+    const cycle = physicsPeriod * loopSteps;
+    const up = Math.ceil(frames / cycle) * cycle, down = Math.floor(frames / cycle) * cycle;
+    if (!job.maxSeconds || up / job.fps <= job.maxSeconds) frames = up;
+    else if (down > 0) frames = down;
   }
   log("PERIOD physics repeats every " + (physicsPeriod || "?") + " clip loop(s) after " + settleLoops +
       " warm-up loop(s); " + frames / loopSteps + " loops, " + frames + " frames" +

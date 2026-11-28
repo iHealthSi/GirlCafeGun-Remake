@@ -7,6 +7,8 @@ One entry point (Python 3.10+ with release/client/requirements.txt, for UnityPy)
     python tools/l2d-viewer/l2d_viewer.py extract --data DIR girl04/l2d8001 [--out DIR]  Cubism files (model3, physics3, motion3)
     python tools/l2d-viewer/l2d_viewer.py export  --data DIR girl04/l2d8001 [--out DIR]  loop video (.webm, alpha) + gate report
     python tools/l2d-viewer/l2d_viewer.py prepare --data DIR [--force] [--clear]        unpack every model once
+    python tools/l2d-viewer/l2d_viewer.py patches list | status KEY | apply KEY ID | revert KEY ID | default KEY
+                                                  | check ID --key KEY             asset fixes (PATCHES.md)
     python tools/l2d-viewer/l2d_viewer.py check   DIR                                  rerun the gates on an export folder
     python tools/l2d-viewer/l2d_viewer.py setup   --framework-src DIR                  build the Cubism framework modules
 
@@ -36,6 +38,7 @@ sys.path.insert(0, HERE)
 
 import catalog  # noqa: E402
 import game_data  # noqa: E402
+import patching  # noqa: E402
 
 WORK = os.environ.get("L2D_VIEWER_CACHE") or os.path.join(HERE, "work")
 VENDOR = os.path.join(HERE, "work", "vendor")
@@ -138,22 +141,37 @@ def model_keys(args):
     return [g + "/" + s for g, s, _ in catalog.scan(bundle_roots(args))]
 
 
-def is_current(args, key):
-    """True when the model's cache folder was written by this extractor version from the current bundle."""
+def stale_layout(rep):
+    """extract.json of an older viewer that fixed base bodies inside the extractor's files (before patches)."""
+    return any(k in rep for k in ("borrowed", "variants", "baseBody"))
+
+
+def extract_current(out, bundle):
+    """True when out holds this extractor version's output of the current bundle."""
     import unity_l2d
-    marker = os.path.join(model_dir(args, key), "extract.json")
-    bundle = catalog.find_bundle(bundle_roots(args), key)
+    marker = os.path.join(out, "extract.json")
     try:
         with open(marker, encoding="utf-8") as f:
             rep = json.load(f)
-        return bool(bundle) and rep.get("extractorVersion") == unity_l2d.EXTRACTOR_VERSION \
+        return rep.get("extractorVersion") == unity_l2d.EXTRACTOR_VERSION and not stale_layout(rep) \
             and os.path.getmtime(marker) >= os.path.getmtime(bundle)
     except (OSError, ValueError):
         return False
 
 
+def is_current(args, key, choices=None):
+    """True when the model's cache folder is current: extractor output of the current bundle, and the wanted
+    patches applied (patching.in_sync)."""
+    out = model_dir(args, key)
+    bundle = catalog.find_bundle(bundle_roots(args), key)
+    if not bundle or not extract_current(out, bundle):
+        return False
+    return patching.in_sync(out, key, patching.load_choices(args.cache) if choices is None else choices)
+
+
 def cache_status(args):
     keys = model_keys(args)
+    choices = patching.load_choices(args.cache)
     size = 0
     for sub in ("models", "thumbs"):
         for root, _, files in os.walk(os.path.join(args.cache, sub)):
@@ -162,7 +180,7 @@ def cache_status(args):
                     size += os.path.getsize(os.path.join(root, f))
                 except OSError:
                     pass
-    return {"models": len(keys), "unpacked": sum(1 for k in keys if is_current(args, k)), "bytes": size,
+    return {"models": len(keys), "unpacked": sum(1 for k in keys if is_current(args, k, choices)), "bytes": size,
             "cache": os.path.abspath(args.cache)}
 
 
@@ -219,34 +237,41 @@ def clear_cache(args):
 
 
 def ensure_extracted(args, key, force=False):
-    """Extract the bundle of key (girlNN/l2dSUIT) into the cache once; return the folder. A base body (l2d00)
-    also gets the clips of the girl's best-matching outfit model (base_models.py)."""
-    import base_models
+    """Extract the bundle of key (girlNN/l2dSUIT) into the cache once, then bring its patches to the wanted set
+    (patching.sync: base bodies get their outfit's clips, Lida's base body its skin tone; PATCHES.md). Returns the
+    folder; patching.model_record(folder) is what to show."""
     import unity_l2d
-    girl, suit = key.split("/")
     bundle = catalog.find_bundle(bundle_roots(args), key)
     if not bundle:
         raise FileNotFoundError("no bundle %s in %s" % (key, bundle_roots(args)))
     out = model_dir(args, key)
-    marker = os.path.join(out, "extract.json")
     with _extract_lock, _cache_lock(out):
-        if not force and os.path.isfile(marker):
-            try:
-                rep = json.load(open(marker, encoding="utf-8"))
-                if (rep.get("extractorVersion") == unity_l2d.EXTRACTOR_VERSION
-                        and os.path.getmtime(marker) >= os.path.getmtime(bundle)):
-                    return out
-            except Exception:
-                pass
-        tmp = out + ".tmp"
-        shutil.rmtree(tmp, ignore_errors=True)
-        unity_l2d.extract(bundle, tmp)
-        if base_models.is_base(suit):
-            base_models.give_clips(tmp, os.path.dirname(bundle), girl)
-        shutil.rmtree(out, ignore_errors=True)
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        os.replace(tmp, out)
+        if force or not extract_current(out, bundle):
+            tmp = out + ".tmp"
+            shutil.rmtree(tmp, ignore_errors=True)
+            unity_l2d.extract(bundle, tmp)
+            shutil.rmtree(out, ignore_errors=True)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            os.replace(tmp, out)
+        patching.sync(out, key, bundle, patching.load_choices(args.cache))
     return out
+
+
+def model_payload(args, key, d):
+    """What GET /api/model and POST /api/patch answer: the composed model record (extract.json + patches)."""
+    rep = patching.model_record(d)
+    rep.setdefault("patches", [])
+    anim = json.load(open(os.path.join(d, "animator.json"), encoding="utf-8"))
+    return {"key": key, "base": "/models/" + key + "/", "model3": rep["model3"], "extract": rep, "animator": anim,
+            "behaviour": catalog.behaviour(key, rep, anim, args.tables)}
+
+
+def busy_job(handler):
+    """The running job that reads model folders without the folder lock (an export or the bulk unpack), or None."""
+    if Prepare.state["state"] == "running":
+        return "the bulk unpack"
+    run = [j["id"] for j in handler.jobs.values() if j["state"] == "running"]
+    return ("export " + run[0]) if run else None
 
 
 # ------------------------------------------------------------------------------------------------ web server
@@ -285,10 +310,6 @@ def export_args(body):
         out += ["--hide", ",".join(hide)]
     if body.get("keepScenery") is True:
         out += ["--no-auto-hide"]
-    if body.get("variant") not in (None, "", "skin"):
-        raise ValueError("variant: only 'skin'")
-    if body.get("variant"):
-        out += ["--variant", body["variant"]]
     return out
 
 
@@ -381,11 +402,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not catalog.valid_key(key):
                     return self.send_json(400, {"error": "bad model key"})
                 d = ensure_extracted(a, key, force="force" in q)
-                rep = json.load(open(os.path.join(d, "extract.json"), encoding="utf-8"))
-                anim = json.load(open(os.path.join(d, "animator.json"), encoding="utf-8"))
-                return self.send_json(200, {"key": key, "base": "/models/" + key + "/", "model3": rep["model3"],
-                                            "extract": rep, "animator": anim,
-                                            "behaviour": catalog.behaviour(key, rep, anim, a.tables)})
+                return self.send_json(200, model_payload(a, key, d))
+            if path == "/api/patches":
+                return self.send_json(200, {"patches": [p.summary() for p in patching.all_patches()],
+                                            "errors": patching.discovery_errors()})
             if path.startswith("/models/"):
                 p = self.inside(os.path.join(a.cache, "models"), path[len("/models/"):])
                 return self.send_file(p) if p else self.send_json(403, {"error": "outside"})
@@ -433,15 +453,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         a = self.args
-        if not self.local_request():
-            return self.send_json(403, {"error": "not a local request"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             return self.send_json(400, {"error": "bad Content-Length"})
         if n < 0 or n > 20_000_000:
             return self.send_json(413 if n > 0 else 400, {"error": "bad body size"})
+        # read the body before any refusal: a socket closed with unread data is reset on Windows, and the client
+        # then sees a broken connection instead of the 403
         raw = self.rfile.read(n) or b""
+        if not self.local_request():
+            return self.send_json(403, {"error": "not a local request"})
         if self.path.startswith("/api/thumb/"):
             key = self.path[len("/api/thumb/"):].strip("/")
             head = b"data:image/png;base64,"
@@ -466,9 +488,20 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/prepare/stop":
             Prepare.stop = True
             return self.send_json(200, Prepare.state)
+        if self.path == "/api/patch":              # Patches panel: switch one patch of one model
+            key, pid, on = body.get("key"), body.get("id"), body.get("on")
+            if not isinstance(key, str) or not catalog.valid_key(key):
+                return self.send_json(400, {"error": "bad model key"})
+            if not isinstance(pid, str) or pid not in {p.id for p in patching.all_patches()}:
+                return self.send_json(400, {"error": "unknown patch"})
+            if on not in (True, False, None):
+                return self.send_json(400, {"error": "on: true, false or null (the default)"})
+            if busy_job(self):                         # an export or the bulk unpack reads model folders unlocked
+                return self.send_json(409, {"error": busy_job(self) + " is running"})
+            patching.set_choice(a.cache, key, pid, on)
+            return self.send_json(200, model_payload(a, key, ensure_extracted(a, key)))
         if self.path == "/api/clear":              # Settings: delete the unpacked models and thumbnails
-            busy = Prepare.state["state"] == "running" or any(j["state"] == "running" for j in self.jobs.values())
-            if busy:
+            if busy_job(self):
                 return self.send_json(409, {"error": "an unpack or export is running"})
             with _extract_lock:
                 clear_cache(a)
@@ -542,10 +575,10 @@ def cmd_list(args):
 
 
 def cmd_extract(args):
-    if args.own_clips_only:   # the bundle as it is: a base body without the borrowed clips
+    if args.no_patches:   # the bundle as it is: no patch (a base body without the borrowed clips)
         import unity_l2d
         if not args.out:
-            sys.exit("FAIL: --own-clips-only needs --out")
+            sys.exit("FAIL: --no-patches needs --out")
         if os.path.exists(args.out) and os.listdir(args.out):
             sys.exit("FAIL: --out %s is not empty" % args.out)
         bundle = catalog.find_bundle(bundle_roots(args), args.key)
@@ -561,9 +594,71 @@ def cmd_extract(args):
             sys.exit("FAIL: --out %s is not empty" % args.out)
         shutil.copytree(d, args.out, dirs_exist_ok=True)
         d = args.out
-    rep = json.load(open(os.path.join(d, "extract.json"), encoding="utf-8"))
-    print("EXTRACT OK %s -> %s (%d motions, %d physics settings, %d warnings)"
-          % (args.key, d, len(rep["motions"]), rep["physicsSettings"], len(rep["warnings"])))
+    rep = patching.model_record(d)
+    applied = [p["id"] for p in rep.get("patches", []) if p.get("state") == "applied"]
+    print("EXTRACT OK %s -> %s (%d motions, %d physics settings, %d warnings; model file %s; patches: %s)"
+          % (args.key, d, len(rep["motions"]), rep["physicsSettings"], len(rep["warnings"]), rep["model3"],
+             ", ".join(applied) or "none"))
+
+
+def print_patch_status(key, rep):
+    rows = rep.get("patches") or []
+    if not rows:
+        print("%s: no patch applies" % key)
+    for p in rows:
+        print("%-14s %-18s v%-3d %-11s %s%s" % (key, p["id"], p["version"], p["state"], p["title"],
+                                                (" (" + p["reason"] + ")") if p.get("reason") else ""))
+
+
+def cmd_patches(args):
+    """patches list | status KEY | apply KEY ID | revert KEY ID | default KEY [ID] | check ID --key KEY."""
+    plist = patching.all_patches()
+    if args.patch_cmd == "list":
+        for p in plist:
+            print("%-18s order %-4d %-11s v%-3d %s" % (p.id, p.order, "default on" if p.default else "default off",
+                                                       p.version, p.title))
+            print("%18s %s" % ("", p.description))
+        for e in patching.discovery_errors():
+            print("BROKEN " + e)
+        print("%d patches in %s" % (len(plist), patching.PATCH_DIR))
+        return 1 if patching.discovery_errors() else 0
+    if not catalog.valid_key(args.key):
+        sys.exit("bad model key " + args.key)
+    ids = {p.id: p for p in plist}
+    pid = getattr(args, "id", None)
+    if pid and pid not in ids:
+        sys.exit("unknown patch %s (patches list)" % pid)
+    if args.patch_cmd == "check":
+        bundle = catalog.find_bundle(bundle_roots(args), args.key)
+        if not bundle:
+            print("PATCH FAIL no bundle " + args.key)
+            return 1
+        if not ids[pid].applies(args.key):
+            print("PATCH FAIL %s does not apply to %s (applies())" % (pid, args.key))
+            return 1
+        import unity_l2d
+        tmp = os.path.join(args.cache, "patch-check")
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            unity_l2d.extract(bundle, tmp)
+            ok, msg = patching.check(ids[pid], args.key, tmp, bundle)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        print(("PATCH OK %s %s: " if ok else "PATCH FAIL %s %s: ") % (pid, args.key) + msg)
+        return 0 if ok else 1
+    if args.patch_cmd in ("apply", "revert", "default"):
+        targets = [pid] if pid else [p.id for p in plist]
+        for t in targets:
+            patching.set_choice(args.cache, args.key, t, {"apply": True, "revert": False}.get(args.patch_cmd))
+    rep = patching.model_record(ensure_extracted(args, args.key))
+    print_patch_status(args.key, rep)
+    if pid:
+        row = next((p for p in rep.get("patches", []) if p["id"] == pid), None)
+        if args.patch_cmd == "apply" and (not row or row["state"] != "applied"):
+            return 1
+        if args.patch_cmd == "revert" and row and row["state"] == "applied":
+            return 1
+    return 0
 
 
 def cmd_export(args):
@@ -668,9 +763,30 @@ def main():
     add_common(s)
     s.add_argument("key", help="girlNN/l2dSUIT, e.g. girl04/l2d8001")
     s.add_argument("--out", help="copy the model folder here (must be empty or new)")
-    s.add_argument("--own-clips-only", action="store_true",
-                   help="only the bundle's own clips (a base body l2d00 then keeps its single test clip)")
+    s.add_argument("--no-patches", action="store_true",
+                   help="the bundle as it is, without patches (a base body l2d00 then keeps its single test clip)")
     s.set_defaults(fn=cmd_extract)
+
+    s = sub.add_parser("patches", help="asset fixes applied after extraction (PATCHES.md)")
+    ps = s.add_subparsers(dest="patch_cmd", required=True)
+    t = ps.add_parser("list", help="every patch: id, order, default, version, title")
+    t.set_defaults(fn=cmd_patches)
+    for name, hlp in (("status", "the patches of one model"), ("apply", "switch a patch on for one model"),
+                      ("revert", "switch a patch off for one model (its files are removed)"),
+                      ("default", "back to the patch defaults for one model (one patch or all)")):
+        t = ps.add_parser(name, help=hlp)
+        add_common(t)
+        t.add_argument("key", help="girlNN/l2dSUIT")
+        if name in ("apply", "revert"):
+            t.add_argument("id", help="patch id (patches list)")
+        elif name == "default":
+            t.add_argument("id", nargs="?", help="patch id; all patches when left out")
+        t.set_defaults(fn=cmd_patches)
+    t = ps.add_parser("check", help="apply, compose and revert one patch on a fresh extraction: PATCH OK or FAIL")
+    add_common(t)
+    t.add_argument("id", help="patch id")
+    t.add_argument("--key", required=True, help="a model the patch applies to, e.g. girl11/l2d00")
+    t.set_defaults(fn=cmd_patches)
 
     s = sub.add_parser("export")
     add_common(s)
@@ -683,8 +799,6 @@ def main():
     s.add_argument("--height", type=int, default=1600)
     s.add_argument("--hide", default="", help="comma list of drawable ids to hide (scenery)")
     s.add_argument("--no-auto-hide", action="store_true", help="keep drawables the scenery rule would hide")
-    s.add_argument("--variant", choices=["skin"], default=None,
-                   help="skin: a base body's recoloured textures, when it has them (base_models.py)")
     s.add_argument("--keep-frames", action="store_true")
     s.add_argument("--warmup-periods", type=int, default=8,
                    help="minimum clip periods of physics warm-up; the warm-up then goes on until the physics repeats")

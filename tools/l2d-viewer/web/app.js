@@ -86,15 +86,10 @@ async function openModel(key, keepLayers = false) {
   if (state.key !== key) return;                       // another model was picked meanwhile
   if (!r.ok) { $("#empty").textContent = "Error: " + info.error; return; }
   resize();
-  // a base body whose skin differs from its outfits has a recoloured copy of its textures (base_models.py);
-  // "Skin" picks the copy (default) or the game file; the choice holds for the page session
-  const skin = info.extract.variants && info.extract.variants.skin;
-  const hasSkin = !!(skin && skin.applied);
-  $("#skinRow").style.display = hasSkin ? "" : "none";
-  state.variant = hasSkin && $("#optSkin").value === "skin" ? "skin" : "";
+  // info.model3 is the composed model file: the game's files plus the model's applied patches (patching.py)
   let model;
   try {
-    model = await L2DModel.load(gl, info.base, state.variant ? skin.model3 : info.model3, "/shaders/");
+    model = await L2DModel.load(gl, info.base, info.model3, "/shaders/");
   } catch (e) {
     if (state.key === key) $("#empty").textContent = "Error loading " + key + ": " + (e && e.message || e);
     return;
@@ -121,7 +116,7 @@ async function openModel(key, keepLayers = false) {
   model.update(0);
   const c = model.canvasInfo(), lim = 3 * Math.max(c.w, c.h);
   state.scenery = model.drawableBoxes().filter((b) => Math.max(Math.abs(b.x0), Math.abs(b.x1), Math.abs(b.y0), Math.abs(b.y1)) > lim).map((b) => b.i);
-  // the skin switch reloads the same model with other textures: the drawable ids stay, so the layer choices do
+  // a patch switch reloads the same model with other textures or clips: the drawable ids stay, so the layer choices do
   state.userHidden = keep ? keep.hidden : new Set();
   state.highlight = null;
   state.layerOpen = keep ? keep.open : new Set();
@@ -133,6 +128,7 @@ async function openModel(key, keepLayers = false) {
   const borLine = bor ? ` · clips of ${esc(donor ? donor.name : bor.from)} (${esc(bor.from.split("/")[1])})` : "";
   $("#info").innerHTML = `<h2>${esc(meta.name)}</h2><div>${esc(meta.girlName)} · ${meta.key}${meta.card ? " · card " + meta.card : ""}${meta.kind ? " · " + esc(meta.kind) : ""}${borLine}</div>`;
   $("#drivingRow").style.display = state.beh.idleR && state.beh.idleR.length ? "" : "none";
+  renderPatches(info.extract.patches || []);
   renderClips();
   state.idleIdx = 0;
   state.cur = null;
@@ -140,6 +136,37 @@ async function openModel(key, keepLayers = false) {
   fitView();
   $("#empty").style.display = "none";
   setTimeout(() => saveThumb(key), 1500);
+}
+
+// patches that apply to this model: tick = on. "not needed" = the patch looked and found nothing to fix.
+function renderPatches(list) {
+  const box = $("#patchList");
+  box.innerHTML = "";
+  $("#patchSec").hidden = !list.length;
+  $("#patchcount").textContent = list.length ? list.filter((p) => p.state === "applied").length + " of " + list.length : "";
+  for (const p of list) {
+    const row = document.createElement("label");
+    row.className = "tg pt";
+    row.title = p.description + "\n(" + p.id + " v" + p.version + ")";
+    const st = { applied: "applied", off: p.default ? "off (on by default)" : "off",
+                 "not needed": "not needed: " + p.reason, failed: "failed: " + p.reason }[p.state] || p.state;
+    row.innerHTML = `<span class="tx"><span>${esc(p.title)}</span><span class="st${p.state === "failed" ? " bad" : ""}">${esc(st)}</span></span>`;
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!p.on;
+    cb.disabled = p.state === "not needed";
+    cb.onchange = () => setPatch(p.id, cb.checked === p.default ? null : cb.checked);   // null: back to the default
+    row.appendChild(cb);
+    box.appendChild(row);
+  }
+}
+
+async function setPatch(id, on) {
+  const key = state.key;
+  document.querySelectorAll("#patchList input").forEach((i) => { i.disabled = true; });
+  const r = await postJson("/api/patch", { key, id, on });
+  if (!r.ok) alert(r.data.error);
+  if (state.key === key) openModel(key, true);
 }
 
 function renderClips() {
@@ -511,7 +538,6 @@ function applyOptions() {
   stage.style.background = bg === "checker" ? "" : bg;
 }
 for (const id of ["#optPhysics", "#optScenery", "#optBg"]) $(id).onchange = applyOptions;
-$("#optSkin").onchange = () => { if (state.key) openModel(state.key, true); };
 $("#optDriving").onchange = () => { state.idleIdx = 0; if (state.mode === "game") { state.next = null; startIdle(); } };
 $("#optScenery").addEventListener("change", fitView);
 document.querySelectorAll("#mode button").forEach((b) => b.onclick = () => {
@@ -568,13 +594,12 @@ $("#btnExport").onclick = async () => {
   const body = { key: state.key, seconds: Number($("#expSec").value), height: Number($("#expH").value) };
   if (state.mode === "clip" && state.cur) body.motion = state.cur;
   if ($("#optScenery").checked) body.keepScenery = true;
-  if (state.variant) body.variant = state.variant;
   if (state.userHidden.size) body.hide = [...state.userHidden].map((i) => state.model.drawableIds[i]);   // Layers panel
   const job = await (await fetch("/api/export", { method: "POST", body: JSON.stringify(body) })).json();
   if (job.error) { box.textContent += job.error; $("#btnExport").disabled = false; return; }
   const poll = async () => {
     const j = await (await fetch("/api/job/" + job.id)).json();
-    const lines = j.log.split("\n").filter((l) => /^(EXTRACT|MEASURE|HIDE|RENDER|ENCODE|GATE|EXPORT|FRAME)/.test(l));
+    const lines = j.log.split("\n").filter((l) => /^(PATCHES|EXTRACT|PERIOD|MEASURE|HIDE|RENDER|ENCODE|GATE|EXPORT|FRAME)/.test(l));
     box.innerHTML = lines.map((l) => esc(l).replace(/ PASS /, ' <span class="pass">PASS</span> ').replace(/ FAIL/, ' <span class="fail">FAIL</span>')).join("\n");
     if (j.state === "running") { setTimeout(poll, 1500); box.scrollTop = box.scrollHeight; return; }
     $("#btnExport").disabled = false;
@@ -641,7 +666,16 @@ async function startUnpack(force) {
   refreshSettings();
 }
 
-$("#btnSettings").onclick = () => { $("#settings").showModal(); refreshSettings(); };
+$("#btnSettings").onclick = () => { $("#settings").showModal(); refreshSettings(); listPatches(); };
+
+async function listPatches() {
+  let j;
+  try { j = await (await fetch("/api/patches")).json(); } catch (e) { return; }
+  $("#setPatches").innerHTML = j.patches.map((p) =>
+    `<div><b>${esc(p.title)}</b> <code>${esc(p.id)}</code> · ${p.default ? "on" : "off"} by default<br>${esc(p.description)}</div>`
+  ).join("") + j.errors.map((e) => `<div class="bad">Broken patch file: ${esc(e)}</div>`).join("")
+    || "No patches";
+}
 $("#setClose").onclick = () => $("#settings").close();
 $("#setUnpack").onclick = () => startUnpack(false);
 $("#setForce").onclick = () => {

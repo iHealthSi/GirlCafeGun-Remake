@@ -1,7 +1,7 @@
 """Loop-video export: model idle clip + hair physics -> PNG frames -> VP9 .webm with alpha -> gates.
 
 Called as `l2d_viewer.py export girlNN/l2dSUIT`. Steps, each printed as one line:
-  1. extract the bundle (cached)                        EXTRACT ...
+  1. extract the bundle (cached), with its patches      PATCHES ... / EXTRACT ...
   2. serve the viewer files on a private port           SERVE ...
   3. render.mjs: warm-up, measure, render frames        MEASURE / HIDE / FRAME / RENDER OK|FAIL
   4. ffmpeg: frames -> <name>.webm (+ <name>.png)       ENCODE OK|FAIL
@@ -71,22 +71,19 @@ def run(args, ensure_extracted):
     except FileNotFoundError as e:                       # unknown key: keep the last-line contract
         say("EXPORT FAIL %s" % e)
         return 2
-    rep = json.load(open(os.path.join(mdir, "extract.json"), encoding="utf-8"))
-    anim = json.load(open(os.path.join(mdir, "animator.json"), encoding="utf-8"))
     import catalog
+    import patching
+    rep = patching.model_record(mdir)             # extract.json + the model's applied patches
+    anim = json.load(open(os.path.join(mdir, "animator.json"), encoding="utf-8"))
     beh = catalog.behaviour(key, rep, anim, args.tables)
     motion = args.motion or beh.get("stand") or (beh["idle"][0][0]["clip"] if beh["idle"] else None)
     if not motion or motion not in rep["motions"]:
         say("EXPORT FAIL no idle clip (motions: %s)" % ", ".join(sorted(rep["motions"])[:10]))
         return 2
     model3 = rep["model3"]
-    variant = getattr(args, "variant", None)
-    if variant:
-        v = (rep.get("variants") or {}).get(variant) or {}
-        if not v.get("applied"):
-            say("EXPORT FAIL %s has no '%s' variant" % (key, variant))
-            return 2
-        model3 = v["model3"]
+    applied = [{"id": p["id"], "version": p["version"]} for p in rep.get("patches", []) if p.get("state") == "applied"]
+    say("PATCHES " + (", ".join("%s v%d" % (p["id"], p["version"]) for p in applied) or "none")
+        + (" (switch with: patches apply|revert %s <id>)" % key if rep.get("patches") else ""))
     period = float(rep["motions"][motion]["duration"])
     want = args.seconds or 6.0
     cycles = max(1, math.ceil(want / period - 1e-6))
@@ -160,7 +157,8 @@ def run(args, ensure_extracted):
         say("GATE %-10s %s %s" % (gname, verdict, json.dumps(detail, ensure_ascii=False)))
     report = {"key": key, "webm": webm, "png": png, "motion": motion, "period": period, "cycles": cycles,
               "frames": frames, "fps": args.fps, "warmup": render.get("warmup", warmup),
-              "physicsPeriod": render.get("physicsPeriod"), "width": render["width"],
+              "physicsPeriod": render.get("physicsPeriod"), "patches": applied, "model3": model3,
+              "width": render["width"],
               "height": render["height"], "hidden": render["hidden"], "sceneryRule": render["sceneryRule"],
               "gates": gates["gates"], "pass": gates["pass"]}
     json.dump(report, open(os.path.join(out, "report.json"), "w", encoding="utf-8"), indent=1, ensure_ascii=False)

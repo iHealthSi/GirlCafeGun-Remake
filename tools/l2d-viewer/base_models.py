@@ -5,9 +5,12 @@ and an outfit's rig holds every base parameter for 15 of 16 girls]. Their only c
 clip that jerks the hand between poses (girl04: 1.0 s; the outfits' stand clips run 2.0 s), and they have no
 reaction clips, so the viewer had nothing to play for the idle sequence or a touch.
 
+This module holds the measurements; the fixes themselves are patches (patching.py, PATCHES.md):
+patches/base_body_clips.py and patches/skin_tone.py.
+
 A Live2D clip drives parameters and parts by name, so the clips of another model of the same girl play on the
-base body where the names match. `give_clips` copies the clips of the girl's best-matching outfit model into an
-extracted base model:
+base body where the names match. The base-body-clips patch gives the base body the clips of the girl's
+best-matching outfit model:
 
   * donor: among the models of the same girl with at least MIN_CLIPS screen clips (controller *_ui_full), those
     whose prefab parameters cover the base parameters within COVER_TIE of the best; of these, the one with the
@@ -18,15 +21,15 @@ extracted base model:
   * a parameter or part a borrowed clip leaves alone keeps the value of the base body's own stand clip at time 0
     where that differs from the prefab start value (girl09: her own clip shows her bra through parameters her
     donor's clips never set; with the prefab start values it is gone);
-  * the base body's own clip of the same name is kept as <name>_own.
+  * the base body's own clip of the same name is kept as <name>_own (a copy in the patch's folder).
 
 Skin tone: girl11 (Lida)'s base texture is painted with light skin, her outfits with tan skin (Lab mean of the
 skin-hue pixels: base 89.6/7.8/13.3; swimsuit l2d08 78.1/13.4/18.6, casual l2d01 78.6/12.4/17.0, cheongsam l2d12
 75.3/14.0/18.6; girl04 for comparison: base 91.3/6.2/13.0, swimsuit 91.1/6.3/13.0). The girl's outfit skin is the
 median over her models with MIN_CLIPS clips (outfit_skin). When it differs from the base skin by more than SKIN_DE,
-`skin_variant` writes a recoloured copy of each texture (texture_NN.skin.png) and a second model file
-(<name>.skin.model3.json) that uses them; the original texture and model file stay as they are. The recolour maps
-the Lab mean and spread of the base's skin-hue pixels onto the outfit skin, blended by a soft mask.
+the skin-tone patch writes a recoloured copy of each texture into its folder; the original textures stay as they
+are. The recolour maps the Lab mean and spread of the base's skin-hue pixels onto the outfit skin, blended by a soft
+mask.
 """
 import glob
 import json
@@ -224,124 +227,16 @@ def outfit_skin(rows):
             "outfits": {r["model"]: r["skin"]["mean"] for r in rows if r.get("skin")}}
 
 
-def skin_variant(out_dir, rep, rows, girl):
-    """Write the recoloured textures and <name>.skin.model3.json when the base skin differs from the girl's outfit
-    skin (outfit_skin) by more than SKIN_DE. Returns the variant record for extract.json ("applied": False when
-    the skin matches)."""
-    from PIL import Image
-    tex = rep["textures"]
-    base_imgs = [Image.open(os.path.join(out_dir, t)) for t in tex]
-    src, dst = skin_stats(base_imgs), outfit_skin(rows)
-    if not src or not dst:
-        return {"applied": False, "reason": "no skin-hue texels"}
-    de = sum((a - b) ** 2 for a, b in zip(src["mean"], dst["mean"])) ** 0.5
-    rec = {"applied": de > SKIN_DE, "deltaE": round(de, 2), "base": src, "outfits": dst,
-           "from": "%s (median of %d outfits)" % (girl, len(dst["outfits"]))}
-    if not rec["applied"]:
-        return rec
-    files = []
-    for t, img in zip(tex, base_imgs):
-        rel = t[:-4] + ".skin.png"
-        recolour(img, src, dst).save(os.path.join(out_dir, rel))
-        files.append(rel)
-    with open(os.path.join(out_dir, rep["model3"]), encoding="utf-8") as f:
-        m3 = json.load(f)
-    m3["FileReferences"]["Textures"] = files
-    name = rep["model3"][:-len(".model3.json")] + ".skin.model3.json"
-    with open(os.path.join(out_dir, name), "w", encoding="utf-8") as f:
-        json.dump(m3, f, ensure_ascii=False, indent=1)
-    rec.update({"model3": name, "textures": files})
-    return rec
-
-
 def first_values(motion):
     """{(Target, Id): value at time 0} of a motion3 dict."""
     return {(c["Target"], c["Id"]): c["Segments"][1] for c in motion["Curves"]}
 
 
-def _write_model3(out_dir, rep):
-    base = rep["model3"]
-    p = os.path.join(out_dir, base)
-    with open(p, encoding="utf-8") as f:
-        m3 = json.load(f)
-    names = sorted(rep["motions"])
-    m3["FileReferences"]["Motions"] = {
-        "Idle": [{"File": rep["motions"][n]["file"]} for n in names if n.lower().endswith("_stand")],
-        "All": [{"File": rep["motions"][n]["file"]} for n in names],
-    }
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(m3, f, ensure_ascii=False, indent=1)
-
-
-def give_clips(out_dir, girl_dir, girl):
-    """Copy the donor's clips into the extracted base model in out_dir; update its model3.json and extract.json.
-    Returns the 'borrowed' summary (also stored in extract.json), or None when there is no donor."""
-    with open(os.path.join(out_dir, "extract.json"), encoding="utf-8") as f:
-        rep = json.load(f)
-    with open(os.path.join(out_dir, "start.json"), encoding="utf-8") as f:
-        start = json.load(f)
-    params, parts = set(start["Parameters"]), set(start["Parts"])
-    donor, rows = choose_donor(girl_dir, params, parts, skin=True)
-    if not donor:
-        rep["borrowed"] = None
-        rep.setdefault("warnings", []).append("base body: no donor model with %d clips" % MIN_CLIPS)
-    else:
-        # the base look: the base body's own stand clip at time 0, where it differs from the prefab start value
-        rest = {}
-        for name, mo in rep["motions"].items():
-            if name.lower().endswith("_stand"):
-                with open(os.path.join(out_dir, mo["file"]), encoding="utf-8") as f:
-                    for (target, cid), v in first_values(json.load(f)).items():
-                        sv = (start["Parameters"] if target == "Parameter" else start["Parts"]).get(cid)
-                        if sv is not None and abs(v - sv) > 1e-4:
-                            rest[(target, cid)] = v
-        b = unity_l2d.Bundle(os.path.join(girl_dir, donor + ".u"))
-        clips = b.clips(b.paths())
-        kept_total = dropped_total = rest_total = 0
-        renamed = []
-        for name, (_, m) in sorted(clips.items()):
-            m.pop("_unknownBindings", None)
-            curves = [c for c in m["Curves"] if (c["Target"] == "Parameter" and c["Id"] in params)
-                      or (c["Target"] == "PartOpacity" and c["Id"] in parts)]
-            dropped_total += len(m["Curves"]) - len(curves)
-            if not curves:
-                continue
-            kept_total += len(curves)
-            driven = {(c["Target"], c["Id"]) for c in curves}
-            dur = m["Meta"]["Duration"]
-            for (target, cid), v in sorted(rest.items()):
-                if (target, cid) not in driven:
-                    curves.append({"Target": target, "Id": cid, "Segments": [0.0, v, 0, dur, v]})
-                    rest_total += 1
-            m["Curves"] = unity_l2d.sort_curves(curves)   # the framework stops at the first curve out of order
-            m["Meta"]["CurveCount"] = len(curves)
-            m["Meta"]["TotalSegmentCount"] = sum(unity_l2d.Bundle.count_segments(c["Segments"]) for c in curves)
-            m["Meta"]["TotalPointCount"] = sum(unity_l2d.Bundle.count_points(c["Segments"]) for c in curves)
-            if name in rep["motions"] and not rep["motions"][name].get("borrowedFrom"):
-                own = rep["motions"].pop(name)
-                new_rel = "motions/%s.motion3.json" % unity_l2d.safe(name + OWN_SUFFIX)
-                os.replace(os.path.join(out_dir, own["file"]), os.path.join(out_dir, new_rel))
-                own["file"] = new_rel
-                rep["motions"][name + OWN_SUFFIX] = own
-                renamed.append(name)
-            rel = "motions/%s.motion3.json" % unity_l2d.safe(name)
-            with open(os.path.join(out_dir, rel), "w", encoding="utf-8") as f:
-                json.dump(m, f, ensure_ascii=False, separators=(",", ":"))
-            rep["motions"][name] = {"file": rel, "duration": m["Meta"]["Duration"], "loop": m["Meta"]["Loop"],
-                                    "curves": len(curves), "borrowedFrom": girl + "/" + donor}
-        rep["borrowed"] = {"from": girl + "/" + donor,
-                           "clips": sum(1 for v in rep["motions"].values() if v.get("borrowedFrom")),
-                           "curvesKept": kept_total, "curvesDropped": dropped_total, "restCurvesAdded": rest_total,
-                           "restValues": {"%s:%s" % k: v for k, v in sorted(rest.items())}, "ownClipsRenamed": renamed,
-                           "donorRig": next(r for r in rows if r["model"] == donor),
-                           "rule": "base parameters covered within %g of the best, then fewest extra parameters and "
-                                   "parts, >= %d clips" % (COVER_TIE, MIN_CLIPS)}
-        _write_model3(out_dir, rep)
-        # after the model file is final: the skin variant copies it with other textures
-        rep["variants"] = {"skin": skin_variant(out_dir, rep, rows, girl)}
-        for r in rows:
-            r.pop("skin", None)
-    rep["baseBody"] = True
-    with open(os.path.join(out_dir, "extract.json"), "w", encoding="utf-8") as f:
-        json.dump(rep, f, ensure_ascii=False, indent=1)
-    return rep["borrowed"]
+def candidates(ctx):
+    """(donor model name or None, score rows with skin stats) for a base body patch context: the girl's other
+    models scored by choose_donor. Kept in ctx.shared, so the patches of one sync read the girl's bundles once."""
+    k = ("base_models.candidates", ctx.girl_dir, ctx.suit)
+    if k not in ctx.shared:
+        st = ctx.start
+        ctx.shared[k] = choose_donor(ctx.girl_dir, set(st["Parameters"]), set(st["Parts"]), skin=True)
+    return ctx.shared[k]

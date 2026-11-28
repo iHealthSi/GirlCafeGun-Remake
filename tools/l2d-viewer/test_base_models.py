@@ -1,4 +1,4 @@
-"""Base bodies (l2d00) borrow the clips of a donor outfit: the donor rule, and the result on three real girls.
+"""Base bodies (l2d00): the donor rule, and the base-body-clips and skin-tone patches on three real girls.
 
     GCG_DATA=<game data folder> python -m unittest tools/l2d-viewer/test_base_models.py
 
@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import base_models  # noqa: E402
+import patching  # noqa: E402
 import unity_l2d  # noqa: E402
 
 DATA = os.environ.get("GCG_DATA", "")
@@ -40,15 +41,26 @@ class PickRule(unittest.TestCase):
         self.assertIsNone(base_models.pick([row("l2d05", 1.0, 0, clips=9)]))
 
 
-def extract_base(girl, tmp):
+def extract_base(girl, tmp, choices=None):
+    """Extract a base body and apply the patches (defaults: both on). Returns (folder, borrowed, composed record,
+    start values)."""
     out = os.path.join(tmp, girl)
-    unity_l2d.extract(os.path.join(L2D, girl, "l2d00.u"), out)
-    borrowed = base_models.give_clips(out, os.path.join(L2D, girl), girl)
-    with open(os.path.join(out, "extract.json"), encoding="utf-8") as f:
-        rep = json.load(f)
+    bundle = os.path.join(L2D, girl, "l2d00.u")
+    unity_l2d.extract(bundle, out)
+    rep = patching.sync(out, girl + "/l2d00", bundle, choices or {})
     with open(os.path.join(out, "start.json"), encoding="utf-8") as f:
         start = json.load(f)
-    return out, borrowed, rep, start
+    return out, rep.get("borrowed"), rep, start
+
+
+def skin_state(out):
+    """The skin-tone patch's result for a model folder."""
+    return patching.load_state(out)["skin-tone"]
+
+
+def original(out):
+    with open(os.path.join(out, "extract.json"), encoding="utf-8") as f:
+        return json.load(f)
 
 
 def motion(out, rep, name):
@@ -66,48 +78,56 @@ class RealBaseBodies(unittest.TestCase):
         cls.g09 = extract_base("girl09", cls.tmp.name)
         cls.g11 = extract_base("girl11", cls.tmp.name)
 
-    def test_skin_variant_only_where_the_skin_differs(self):
+    def test_skin_patch_only_where_the_skin_differs(self):
         out, borrowed, rep, start = self.g04
-        self.assertFalse(rep["variants"]["skin"]["applied"])            # same skin as the swimsuit
-        self.assertLess(rep["variants"]["skin"]["deltaE"], 1.0)
-        self.assertFalse(os.path.exists(os.path.join(out, "textures", "texture_00.skin.png")))
+        s = skin_state(out)
+        self.assertFalse(s["applied"])                                     # same skin as the swimsuit
+        self.assertLess(s["details"]["deltaE"], 1.0)
+        self.assertFalse(os.path.exists(os.path.join(out, "patches", "skin-tone")))
+        self.assertEqual(rep["textures"], original(out)["textures"])
         out, borrowed, rep, start = self.g11
-        v = rep["variants"]["skin"]
-        self.assertTrue(v["applied"])
+        s = skin_state(out)
+        v = s["details"]
+        self.assertTrue(s["applied"])
         self.assertGreater(v["deltaE"], 10)
         self.assertLess(v["outfits"]["mean"][0], v["base"]["mean"][0])    # her outfits' skin is darker
         self.assertGreaterEqual(len(v["outfits"]["outfits"]), 10)          # measured over her outfits, not one
 
-    def test_skin_variant_keeps_the_original(self):
+    def test_skin_patch_keeps_the_original(self):
         from PIL import Image, ImageChops
         out, borrowed, rep, start = self.g11
-        v = rep["variants"]["skin"]
-        with open(os.path.join(out, rep["model3"]), encoding="utf-8") as f:
+        s, orig = skin_state(out), original(out)
+        v = s["details"]
+        textures = [s["textures"][str(i)] for i in range(len(orig["textures"]))]
+        with open(os.path.join(out, orig["model3"]), encoding="utf-8") as f:
             m3 = json.load(f)
-        with open(os.path.join(out, v["model3"]), encoding="utf-8") as f:
-            m3s = json.load(f)
-        self.assertEqual(m3["FileReferences"]["Textures"], rep["textures"])        # the game file stays the default
-        self.assertEqual(m3s["FileReferences"]["Textures"], v["textures"])
-        self.assertEqual(m3s["FileReferences"]["Motions"], m3["FileReferences"]["Motions"])
+        with open(os.path.join(out, rep["model3"]), encoding="utf-8") as f:
+            m3p = json.load(f)
+        self.assertEqual(m3["FileReferences"]["Textures"], orig["textures"])   # the extractor's model file stays
+        self.assertEqual(m3p["FileReferences"]["Textures"], textures)          # the composed one uses the patch
+        self.assertEqual(rep["textures"], textures)
+        self.assertTrue(all(t.startswith("patches/skin-tone/") for t in textures))
         fresh = os.path.join(self.tmp.name, "girl11-own")
         unity_l2d.extract(os.path.join(L2D, "girl11", "l2d00.u"), fresh)
-        for t, ts in zip(rep["textures"], v["textures"]):
+        for t, ts in zip(orig["textures"], textures):
             with open(os.path.join(out, t), "rb") as a, open(os.path.join(fresh, t), "rb") as b:
                 self.assertEqual(a.read(), b.read())                                 # original texture untouched
             orig, skin = Image.open(os.path.join(out, t)), Image.open(os.path.join(out, ts))
             self.assertEqual(orig.size, skin.size)
             self.assertIsNone(ImageChops.difference(orig.getchannel("A"), skin.getchannel("A")).getbbox())
         # the recoloured skin measures closer to her outfits than the original did
-        after = base_models.skin_stats([Image.open(os.path.join(out, ts)) for ts in v["textures"]])
+        after = base_models.skin_stats([Image.open(os.path.join(out, ts)) for ts in textures])
         de = sum((a - b) ** 2 for a, b in zip(after["mean"], v["outfits"]["mean"])) ** 0.5
         self.assertLess(de, v["deltaE"] / 2, after)
 
-    def test_skin_variant_leaves_other_colours(self):
+    def test_skin_patch_leaves_other_colours(self):
         # texels far from skin (silver hair, blush, brown pieces: weight 0) keep their colour exactly
         from PIL import Image, ImageChops
         out, borrowed, rep, start = self.g11
-        v = rep["variants"]["skin"]
-        for t, ts in zip(rep["textures"], v["textures"]):
+        s, orig = skin_state(out), original(out)
+        v = s["details"]
+        for i, t in enumerate(orig["textures"]):
+            ts = s["textures"][str(i)]
             orig, skin = Image.open(os.path.join(out, t)).convert("RGBA"), Image.open(os.path.join(out, ts)).convert("RGBA")
             far = base_models.skin_weight(orig, v["base"]).point(lambda x: 255 if x == 0 else 0)
             far = ImageChops.multiply(far, orig.getchannel("A").point(lambda x: 255 if x else 0))
@@ -137,7 +157,8 @@ class RealBaseBodies(unittest.TestCase):
         self.assertGreaterEqual(borrowed["clips"], 15)
         with open(os.path.join(out, rep["model3"]), encoding="utf-8") as f:
             m3 = json.load(f)
-        self.assertEqual(m3["FileReferences"]["Motions"]["Idle"], [{"File": "motions/Mgirl04_stand.motion3.json"}])
+        self.assertEqual(m3["FileReferences"]["Motions"]["Idle"],
+                         [{"File": "patches/base-body-clips/motions/Mgirl04_stand.motion3.json"}])
         self.assertEqual(len(m3["FileReferences"]["Motions"]["All"]), len(rep["motions"]))
 
     def test_borrowed_curves_exist_on_the_base_and_counts_add_up(self):
@@ -153,6 +174,18 @@ class RealBaseBodies(unittest.TestCase):
                                  sum(unity_l2d.Bundle.count_segments(c["Segments"]) for c in m["Curves"]), name)
                 self.assertEqual(m["Meta"]["TotalPointCount"],
                                  sum(unity_l2d.Bundle.count_points(c["Segments"]) for c in m["Curves"]), name)
+
+    def test_switching_the_clips_off_shows_the_game_files_and_back(self):
+        out, borrowed, rep, start = self.g04
+        key, bundle = "girl04/l2d00", os.path.join(L2D, "girl04", "l2d00.u")
+        off = patching.sync(out, key, bundle, {key: {"base-body-clips": False}})
+        self.assertEqual(off["motions"], original(out)["motions"])
+        self.assertNotIn("borrowed", off)
+        self.assertFalse(os.path.exists(os.path.join(out, "patches", "base-body-clips")))
+        self.assertEqual(off["model3"], original(out)["model3"])       # skin-tone not needed: nothing composed
+        on = patching.sync(out, key, bundle, {})
+        self.assertEqual(on["motions"], rep["motions"])
+        self.assertEqual(on["borrowed"], borrowed)
 
     def test_girl09_keeps_her_own_look_where_the_donor_is_silent(self):
         out, borrowed, rep, start = self.g09

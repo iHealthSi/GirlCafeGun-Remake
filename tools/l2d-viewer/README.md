@@ -31,8 +31,9 @@ Other commands (same `--data` and `--apk`):
 |---|---|
 | `prepare [--force] [--clear]` | unpacks every model once (about 8 min for 344 models), so the page opens each one at once |
 | `list [--girl 04] [--find TEXT]` | the catalog, one model per line: key, girl, model name, kind |
-| `extract girl04/l2d8001 [--out DIR] [--own-clips-only]` | standard Cubism files: model3, moc3, physics3, motion3 per clip, textures |
-| `export girl04/l2d8001 [--out DIR] [--seconds 6] [--height 1600] [--variant skin]` | loop video (.webm, VP9 with alpha) and a gate report |
+| `extract girl04/l2d8001 [--out DIR] [--no-patches]` | standard Cubism files: model3, moc3, physics3, motion3 per clip, textures (with the model's patches: open the `.patched.model3.json` when there is one) |
+| `export girl04/l2d8001 [--out DIR] [--seconds 6] [--height 1600]` | loop video (.webm, VP9 with alpha) and a gate report |
+| `patches list \| status KEY \| apply KEY ID \| revert KEY ID \| default KEY \| check ID --key KEY` | asset fixes applied after unpacking ([PATCHES.md](PATCHES.md)) |
 | `check DIR` | files-only check of an export folder |
 | `setup --framework-src DIR` | builds the Live2D framework for the page (see Setup) |
 
@@ -43,6 +44,7 @@ models, thumbnails, exports. Delete it at any time. `work/` is in `.gitignore`.
 - **Unpack missing models** unpacks the rest in the background, with progress; the page stays usable.
 - **Re-extract all models** unpacks them again, for example after a game data update.
 - **Clear unpacked data** deletes the unpacked models and thumbnails.
+- The list at the bottom shows every patch.
 
 On the first visit, with nothing unpacked yet, the page offers the one-time unpack. A model that is not unpacked
 yet still opens: it is unpacked when you pick it (about 1 s; a base body about 8 s).
@@ -86,10 +88,13 @@ allow them in this repository, so put them in `work/vendor/` yourself, once:
   - Hidden layers stay hidden in screenshots and are left out of the export.
 - **Base bodies** (`l2d00`, one per girl 1 to 16): no screen of the game shows them, and their own clip is a short
   clip that jerks the hand between poses (kept as `<clip>_own`).
-  - They play the clips and table rows of the girl's outfit whose rig matches best (`base_models.py`).
-  - A parameter or part that those clips leave alone keeps the base clip's value at time 0.
-  - Lida (girl 11) has light skin in her base texture and tan skin in all her outfits. A recoloured copy
-    (`texture_00.skin.png`) sits next to the untouched original, and the Skin option picks either.
+  - Patch `base-body-clips`: they play the clips and table rows of the girl's outfit whose rig matches best. A
+    parameter or part that those clips leave alone keeps the base clip's value at time 0.
+  - Patch `skin-tone`: Lida (girl 11) has light skin in her base texture and tan skin in all her outfits; the
+    patch uses recoloured copies of her textures.
+- **Patches**: code that fixes a model after unpacking, never game files. The Patches section of the right panel
+  switches each one on or off for the open model; off shows the game's own files exactly. How patches work, how to
+  write and check one: [PATCHES.md](PATCHES.md).
 - **Save**: screenshot (tight, transparent PNG), model files as .zip, loop video.
 
 Not shown: voice audio (only the voice event name), the blink and breathing the game adds in C# (the clips already
@@ -102,7 +107,8 @@ blink), affection bands other than 26 to 55, the day/night loop switch.
 | `game_data.py` | the tables the catalog needs, written as text from `setting.u` and `lang.u` (card table: `asset_tools.typed_tables` with the APK) |
 | `unity_l2d.py` | bundle -> standard Cubism files. moc3 from the `CubismMoc` byte[] (unscrambled, see below); physics from `CubismPhysicsController`; every AnimationClip from Unity's streamed/dense/constant data to motion3 (each cubic key segment becomes one exact Bezier) |
 | `catalog.py` | names and kinds; the in-game behaviour resolved to clips that exist in the bundle |
-| `base_models.py` | base bodies: donor outfit, borrowed clips, rest values, skin-tone variant |
+| `patching.py`, `patches/` | the patch framework (find, apply, revert, compose, check) and the patches; `PATCHES.md` |
+| `base_models.py` | base-body measurements used by the two patches: donor outfit, rest values, skin stats and recolour |
 | `l2d_viewer.py` | the commands and the page server |
 | `web/` | the page; `runtime.js` drives the Cubism framework (exact-time clip evaluation for exports, look-at, picking), `core-shim.js` lets framework 5-r.5 run on Core 5.1 |
 | `export.py`, `render.mjs`, `gates.mjs` | export: headless Edge renders frames at exact clip times, ffmpeg encodes VP9 with alpha, the gates check the result |
