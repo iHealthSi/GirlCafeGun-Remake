@@ -11,6 +11,12 @@
  *   cosmetic id. Its GDPL is the row's GDPL in PurchaseIBShop (the client draws that item's
  *   small icon), and the owner task group comes from auto-use-item-data.ts.
  *
+ * Ids 3201 upward: the main-screen backgrounds 23-25 (nurse set, 3201-3203) and themes 6-11 (3204-3209). Sources checked in
+ * resources/item/itemboxinfo.txt, pledge/steps.txt and shop/goods.txt: backgrounds 2-13, 15, 16, 18 come with the
+ * costume packs of label 101, 14, 17, 19-22, 26 are oath step 7 rewards; nothing grants 23-25, and the only
+ * grant of a theme is goods 30801 of the closed battle pass shop 30008 (theme 11). The server test checks it.
+ * [INFER] Prices: background 80, theme 120 Diamonds (a costume pack that includes a background costs 138-200).
+ *
  * Ids 3001 upward: ID-card skins, head frames, list marks, chat bubbles, each by cosmetic
  * id. Id 0 (the default of every kind) and head frame 1 (granted at login) are not sold.
  *
@@ -28,10 +34,11 @@ export interface CosmeticShopConfig {
   readonly id: number;
   /** Diamonds. */
   readonly cost: number;
-  readonly kind: "visitingCard" | "headFrame" | "listMark" | "chatBubble";
-  /** Skin.txt, HeadFrame.txt, Board.txt or Babble.txt id. */
+  readonly kind:
+    "visitingCard" | "headFrame" | "listMark" | "chatBubble" | "theme" | "background";
+  /** Skin.txt, HeadFrame.txt, Board.txt, Babble.txt, MainOrnament.txt or MainSkinBg.txt id. */
   readonly cosmeticId: number;
-  /** Owner task group: 76, 11, 77 or 78. The task is (group << 16) | cosmeticId. */
+  /** Owner task group: 76, 11, 77, 78 or 87 (themes, backgrounds). See cosmeticOwnerTaskId. */
   readonly group: number;
   /** 1 = permanent, 2 = timed in the client table. */
   readonly type: 1 | 2;
@@ -228,7 +235,35 @@ export const COSMETIC_SHOP: readonly CosmeticShopConfig[] = Object.freeze([
   { id: 3179, cost: 40, kind: "chatBubble", cosmeticId: 109, group: 78, type: 1, limitTime: 0, item: [6, 23, 109, 4] },
   { id: 3180, cost: 40, kind: "chatBubble", cosmeticId: 110, group: 78, type: 2, limitTime: 2592001, item: [6, 23, 110, 4] },
   { id: 3181, cost: 40, kind: "chatBubble", cosmeticId: 112, group: 78, type: 1, limitTime: 0, item: [6, 23, 112, 4] },
+  // Main-screen backgrounds and themes that nothing in this server grants (see the header).
+  { id: 3201, cost: 80, kind: "background", cosmeticId: 23, group: 87, type: 1, limitTime: 0, item: [6, 25, 23, 3] },
+  { id: 3202, cost: 80, kind: "background", cosmeticId: 24, group: 87, type: 1, limitTime: 0, item: [6, 25, 24, 3] },
+  { id: 3203, cost: 80, kind: "background", cosmeticId: 25, group: 87, type: 1, limitTime: 0, item: [6, 25, 25, 3] },
+  { id: 3204, cost: 120, kind: "theme", cosmeticId: 6, group: 87, type: 1, limitTime: 0, item: [6, 24, 6, 3] },
+  { id: 3205, cost: 120, kind: "theme", cosmeticId: 7, group: 87, type: 1, limitTime: 0, item: [6, 24, 7, 3] },
+  { id: 3206, cost: 120, kind: "theme", cosmeticId: 8, group: 87, type: 1, limitTime: 0, item: [6, 24, 8, 3] },
+  { id: 3207, cost: 120, kind: "theme", cosmeticId: 9, group: 87, type: 1, limitTime: 0, item: [6, 24, 9, 3] },
+  { id: 3208, cost: 120, kind: "theme", cosmeticId: 10, group: 87, type: 1, limitTime: 0, item: [6, 24, 10, 3] },
+  { id: 3209, cost: 120, kind: "theme", cosmeticId: 11, group: 87, type: 1, limitTime: 0, item: [6, 24, 11, 3] },
 ]);
+
+/**
+ * Task that says the cosmetic is owned: (group << 16) | id, except a background, which MainOrnament:CheckSkin
+ * reads at task 87/(2000 + id) as a flag (main-ornament-data.ts). A theme is 87/id and holds the time of receipt.
+ */
+export function cosmeticOwnerTaskId(row: CosmeticShopConfig): number {
+  const offset = row.kind === "background" ? 2000 + row.cosmeticId : row.cosmeticId;
+  return (row.group << 16) | offset;
+}
+
+/** What a purchase writes to the owner task: 1 for a background flag, else the time or the timed-cosmetic value. */
+export function cosmeticOwnerValue(
+  row: CosmeticShopConfig,
+  nowSeconds: number,
+): number {
+  if (row.kind === "background") return 1;
+  return row.type === 2 ? COSMETIC_NEVER_EXPIRES - row.limitTime : nowSeconds;
+}
 
 const BY_ID = new Map(COSMETIC_SHOP.map((row) => [row.id, row]));
 
@@ -242,7 +277,7 @@ export function ownsCosmetic(
   taskValues: Record<string, number>,
   nowSeconds: number,
 ): boolean {
-  const value = taskValues[String((row.group << 16) | row.cosmeticId)] ?? 0;
+  const value = taskValues[String(cosmeticOwnerTaskId(row))] ?? 0;
   return value > 0 && (row.type !== 2 || value + row.limitTime > nowSeconds);
 }
 

@@ -14,7 +14,8 @@ import patch_cosmetic_shop as shop
 import patch_costume_shop as costume
 
 SERVER_DATA = Path(__file__).resolve().parents[2] / 'server/src/game-data/cosmetic-shop-data.ts'
-GROUPS = {'visitingCard': 76, 'headFrame': 11, 'listMark': 77, 'chatBubble': 78}
+GROUPS = {'visitingCard': 76, 'headFrame': 11, 'listMark': 77, 'chatBubble': 78, 'theme': 87, 'background': 87}
+SERVER_ROOT = Path(__file__).resolve().parents[2] / 'server'
 ROW = re.compile(r'\{ id: (\d+), cost: (\d+), kind: "(\w+)", cosmeticId: (\d+), group: (\d+), type: (\d), '
                  r'limitTime: (\d+), item: \[([\d, ]+)\] \}')
 
@@ -116,6 +117,75 @@ def run_lua(lua_u):
     return {'giftBoxTipsChanged': True}
 
 
+def served_sources():
+    """Background id -> the sources that grant it in the server data: costume packs of label 101 and the oath
+    step rewards (server/resources/pledge/steps.txt). Themes: none (only goods 30801 of the closed shop 30008)."""
+    packs, oath = {}, {}
+    text = (SERVER_ROOT / 'src/game-data/costume-shop-data.ts').read_text(encoding='utf8')
+    for m in re.finditer(r'\{ id: (\d+), cost: \d+, girlId: \d+, modelId: \d+, suit: \[([\d, ]+)\], '
+                         r'contents: (\[\[.*?\]\]) \}', text):
+        for bg in re.findall(r'\[6, 25, (\d+), 3, 1\]', m.group(3)):
+            packs.setdefault(int(bg), []).append(tuple(int(v) for v in m.group(2).split(',')))
+    for line in (SERVER_ROOT / 'resources/pledge/steps.txt').read_text(encoding='utf8').split('\n')[3:]:
+        f = line.split('\t')
+        if len(f) > 8 and f[0].isdigit():
+            for m in re.finditer(r'6-25-(\d+)-3', f[8]):
+                oath.setdefault(int(m.group(1)), []).append((int(f[0]), int(f[1])))
+    return packs, oath
+
+
+def run_hints(lua_u):
+    """Every lockable background (2-26) and theme (6-11) has exactly one hint, and the hint matches the server."""
+    packs, oath = served_sources()
+    shop_ids = {cid for kind, _, ids, _ in shop.EXTRA if kind == 'background' for cid in ids}
+    assert set(shop.THEME_HINT_PACK) == set(packs) and all(len(v) == 1 for v in packs.values())
+    assert {b: v[0] for b, v in packs.items()} == {b: g for b, g in shop.THEME_HINT_PACK.items()}
+    assert set(shop.THEME_HINT_OATH) == set(oath) and all(v[0][1] == 7 for v in oath.values())
+    assert {b: v[0][0] for b, v in oath.items()} == shop.THEME_HINT_OATH
+    sources = [set(shop.THEME_HINT_PACK), set(shop.THEME_HINT_OATH), shop_ids]
+    assert sum(len(s) for s in sources) == len(set().union(*sources)) == 25 and set().union(*sources) == set(range(2, 27))
+    assert {cid for kind, _, ids, _ in shop.EXTRA if kind == 'theme' for cid in ids} == set(range(6, 12))
+    cipher, unity, builder = shop_asset_parsers()
+    meta, raw = unity.unityfs(cipher.transform(lua_u))
+    _, objects = builder.serialized_objects(raw)
+    obj, = [o for o in objects if o.get('name') == 'UI_MainThemeTip.lua']
+    source = raw[obj['script_start']:obj['script_start'] + obj['script_length']]
+    text = shop.lua_script('UI_MainThemeTip.lua', source).decode('utf8')
+    assert 'UI_ThemeUnlockTip' not in text
+    lua = LuaRuntime()
+    lua.execute('assert(load(...))', text)
+    # run the picker's Confirm with a locked entry: it must show the hint and never open the unlock tip
+    probe = lua.eval('''function(text)
+        local shown, opened = {}, {}
+        local class = {}
+        UI = {Register = function() return class end, Open = function(name) opened[#opened + 1] = name end,
+              Close = function() end, Call = function() end}
+        Game = {MessageBox = {Simple = function(msg) shown[#shown + 1] = msg end}}
+        MainOrnament = {themeID = 1, isShowDecorate = false,
+            IsUseTheme = function() return -1 end, CheckSkin = function() return false end}
+        me = {GetTaskValue = function() return 0 end}
+        LuaCall = {CallServer = function() error('locked entry must not call the server') end}
+        GetItemBaseInfo = function(g, d, p, l) return {Name = 'Outfit ' .. g .. '-' .. d .. '-' .. p .. '-' .. l} end
+        UIText = function(key) return 'Girl<' .. key .. '>' end
+        local chunk = assert(load(text))
+        chunk()
+        local function confirm(showType, id)
+            local self = setmetatable({showType = showType, SelectedID = id, SelectedSkinID = id, IsShowDecorate = false}, {__index = class})
+            self:Confirm()
+        end
+        confirm('Skin', 2); confirm('Skin', 14); confirm('Skin', 23); confirm('Theme', 6); confirm('Theme', 11)
+        return shown, opened end''')
+    shown, opened = probe(text)
+    assert len(opened) == 0, list(opened.values())
+    assert [shown[i] for i in range(1, 6)] == [
+        'Buy the outfit "Outfit 19-1-1-4" in the Dress Up shop',
+        'Finish the final Oath stage of Girl<itemsort.girl7>',
+        'Buy it in the Dress Up shop (last tab) for 80 Earth Coin',
+        'Buy it in the Dress Up shop (last tab) for 120 Earth Coin',
+        'Buy it in the Dress Up shop (last tab) for 120 Earth Coin'], list(shown.values())
+    return {'hints': len(shop.THEME_HINT_PACK) + len(shop.THEME_HINT_OATH) + len(shop_ids) + 6}
+
+
 def shop_asset_parsers():
     from asset_tools import load_reviewed_parsers
     return load_reviewed_parsers()
@@ -154,5 +224,6 @@ if __name__ == '__main__':
     apk = zipfile.ZipFile(sys.argv[1])
     _, proof = run_bundle(apk.read('assets/setting.u'))
     lua_proof = run_lua(apk.read('assets/lua.u'))
+    lua_proof.update(run_hints(apk.read('assets/lua.u')))
     print('cosmetic shop OK', proof['total'], 'rows', proof['rows'], 'cost', proof['totalCost'],
           proof['onlyChangedObjectIds'], lua_proof)
