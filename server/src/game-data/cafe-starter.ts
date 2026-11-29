@@ -54,7 +54,10 @@ export function reconcileStarterCafe(
   for (const [key, value] of Object.entries(INITIAL_COFFEE_TASK_VALUES))
     player.taskValues[key] = (player.taskValues[key] ?? 0) | value;
   const level = catalog.level(cafe.level ?? 1)!;
-  const business = (cafe.business ??= makeCafeBusinessState(Math.floor(now / 1_000)));
+  const business = (cafe.business ??= makeCafeBusinessState(
+    Math.floor(now / 1_000),
+    player.serverZone ?? 8,
+  ));
   // These are actual stock layout biz points; the client can upload updated
   // reachable seats normally after the player edits the room.
   business.seats = added
