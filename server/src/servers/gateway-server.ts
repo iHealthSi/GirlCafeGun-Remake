@@ -65,6 +65,10 @@ import {
   rollChapterAwards,
 } from "../game-data/chapter-config.js";
 import { LUA_COMMAND_CAFE_FURNITURE_COUNT } from "../game-data/cafe-data.js";
+import {
+  LUA_COMMAND_GIRL_MISSION_FINISH,
+  LUA_COMMAND_GIRL_MISSION_REWARD,
+} from "../game-data/girl-mission-data.js";
 import { cafePetList, CafePetOperationError } from "../game-data/cafe-pets.js";
 import type { CafeNotification } from "../game-data/cafe-runtime.js";
 import {
@@ -123,6 +127,7 @@ import {
   EightDaySignUpError,
   GuideMissionError,
   GirlGiftError,
+  GirlMissionError,
   HeadpatError,
   MomentSelectionError,
   PromiseOperationError,
@@ -1602,6 +1607,93 @@ export function createGatewayServer({
           ...(call ? { method: call.method, json: call.json } : {}),
         });
         send(COMMAND.C2S_CALL_RSP, packet.serial);
+        if (luaCommand === LUA_COMMAND_GIRL_MISSION_FINISH) {
+          // GirlMissionManager sends 173 once the mission task reaches its
+          // target; the server counted it already. The client registers no
+          // client branch for 173 (LuaCall.lua:2814-2819), so the empty reply
+          // the original server sent (its tbRet was nil) only acknowledges it.
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: LUA_COMMAND_GIRL_MISSION_FINISH,
+              tbParam: {},
+            }),
+          );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            command: LUA_COMMAND_GIRL_MISSION_FINISH,
+            feature: "girl_mission.finish",
+          });
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_GIRL_MISSION_REWARD) {
+          const outer = (call?.parameters ?? {}) as Record<string, unknown>;
+          const parameters =
+            outer.tbParam && typeof outer.tbParam === "object"
+              ? (outer.tbParam as Record<string, unknown>)
+              : {};
+          const missionId = Number(parameters.nId);
+          try {
+            const result = await players.claimGirlMissionReward(
+              context.account,
+              missionId,
+            );
+            context.player = result.player;
+            // OnReward reads the girl (GirlCommon:IsMaxLevel) and redraws from
+            // the task values, so both go out before the reply.
+            send(
+              COMMAND.TASK_VALUE_RSP,
+              0,
+              makeTaskValueSync(result.player.taskValues),
+            );
+            if (result.updatedItems.length > 0)
+              send(
+                COMMAND.ITEM_UPDATE_NTF,
+                0,
+                makeItemUpdateNotification(result.updatedItems),
+              );
+            for (const money of result.updatedMoney)
+              send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+            sendGirlUpdates(result.updatedGirls);
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: LUA_COMMAND_GIRL_MISSION_REWARD,
+                tbParam: result.response,
+              }),
+            );
+            logger.info("lua.callback", {
+              peer,
+              account: context.account,
+              command: LUA_COMMAND_GIRL_MISSION_REWARD,
+              feature: "girl_mission.reward",
+              missionId,
+              girlId: result.response.love.girlID,
+              affection: result.response.love.nAdd,
+            });
+          } catch (error) {
+            if (!(error instanceof GirlMissionError)) throw error;
+            // OnReward returns at once without `reward`: no popup, no reward.
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: LUA_COMMAND_GIRL_MISSION_REWARD,
+                tbParam: { nError: 1 },
+              }),
+            );
+            logger.warn("girl_mission.reward_rejected", {
+              peer,
+              account: context.account,
+              missionId,
+              reason: error.reason,
+            });
+          }
+          return;
+        }
         if (luaCommand === 76) {
           const outer = call!.parameters as Record<string, unknown>;
           const parameters =
@@ -4895,7 +4987,8 @@ export function createGatewayServer({
                 result.unlockedSecretIds.length > 0 ||
                 result.fetterUnlocks.length > 0 ||
                 result.achievementsChanged ||
-                result.guideMissionsChanged
+                result.guideMissionsChanged ||
+                result.girlMissionChanged
               ) {
                 send(
                   COMMAND.TASK_VALUE_RSP,
