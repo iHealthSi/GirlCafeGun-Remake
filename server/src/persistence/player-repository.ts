@@ -7630,10 +7630,10 @@ export class PlayerRepository {
         convertDeadAutoUseStacks(player);
         reconcileRuneState(player);
         reconcileRuneSkills(player);
-        reconcileDailyMissions(player);
-        reconcileDailySignUp(player);
-        reconcileEightDaySignUp(player);
-        reconcileBounty(player);
+        reconcileDailyMissions(player, now);
+        reconcileDailySignUp(player, now);
+        reconcileEightDaySignUp(player, now);
+        reconcileBounty(player, now);
         reconcileChapterStarTaskValues(player);
         reconcileRikiCodex(player);
         reconcileMaximumFightPower(player);
@@ -7687,7 +7687,7 @@ export class PlayerRepository {
         gacha: makeInitialGachaState(),
         dailySignUp: makeInitialDailySignUpState(),
         eightDaySignUp: makeInitialEightDaySignUpState(),
-        bounty: makeInitialBountyState(),
+        bounty: makeInitialBountyState(now),
         headFrame: 0,
         ...makeStarterRoster(registerTime),
       };
@@ -7696,10 +7696,10 @@ export class PlayerRepository {
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
       reconcileInventoryLockState(player);
       reconcileRuneState(player);
-      reconcileDailyMissions(player);
+      reconcileDailyMissions(player, now);
       reconcileGirlAppearanceState(player);
       reconcileGirlFetterUnlocks(player);
-      reconcileBounty(player);
+      reconcileBounty(player, now);
       reconcileChapterStarTaskValues(player);
       reconcileRikiCodex(player);
       reconcileMaximumFightPower(player);
@@ -7724,18 +7724,24 @@ export class PlayerRepository {
   }
 
   getByRoleId(roleId: number): Player | null {
-    return (
-      Object.values(this.#store.snapshot().players).find(
-        (player) => player.roleId === roleId,
-      ) ?? null
-    );
+    return this.#store.read((state) => {
+      const player = Object.values(state.players).find(
+        (candidate) => candidate.roleId === roleId,
+      );
+      return player ? structuredClone(player) : null;
+    });
   }
   listLocalPlayers(): Player[] {
-    return Object.values(this.#store.snapshot().players);
+    return this.#store.read((state) =>
+      Object.values(state.players).map((player) => structuredClone(player)),
+    );
   }
 
   get(account: string): Player | null {
-    return this.#store.snapshot().players?.[account] ?? null;
+    return this.#store.read((state) => {
+      const player = state.players?.[account];
+      return player ? structuredClone(player) : null;
+    });
   }
 
   async syncPhoneEvents(account: string, storyPath?: string, now = Date.now()) {

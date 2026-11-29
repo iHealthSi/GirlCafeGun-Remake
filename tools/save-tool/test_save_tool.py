@@ -280,9 +280,18 @@ def test_store_folder():
     print('ok store: saves/ next to the script by default, $GCG_SAVES wins, a note for saves in the old folder')
 
 
+def test_package_name():
+    with tempfile.TemporaryDirectory() as tmp:
+        for bad in ('x"; touch /sdcard/pwn; echo "', 'com.example.app extra', 'nodots', 'com..app', '1com.app', ''):
+            message = stops(lambda: save_tool.main(['--store', tmp, '--package', bad, 'list'], FakePhone()))
+            assert message and 'not an Android package name' in message, bad
+    print('ok package name: shell characters and malformed names are refused before any adb call')
+
+
 if __name__ == '__main__':
     test_store_folder()
     test_save_tool()
+    test_package_name()
     test_manifest()
     test_failed_sign()
     print('all checks passed')
