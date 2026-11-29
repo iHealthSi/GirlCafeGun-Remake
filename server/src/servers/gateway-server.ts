@@ -1136,8 +1136,9 @@ export function createGatewayServer({
     }
 
     function sendGirlUpdates(girls: readonly GirlState[]): void {
-      if (girls.length === 0) return;
-      send(COMMAND.GIRL_UPDATE_NTF, 0, makeGirlUpdateNotification(girls));
+      // One packet per girl: the client message holds a single GirlInfo.
+      for (const girl of girls)
+        send(COMMAND.GIRL_UPDATE_NTF, 0, makeGirlUpdateNotification(girl));
     }
 
     /** Club missions 50008/50009: kill counts of a stage or bounty result. */
