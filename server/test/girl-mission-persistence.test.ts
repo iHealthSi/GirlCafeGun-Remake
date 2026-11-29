@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { getBountyLevel, rollBountyRun } from "../src/game-data/bounty-data.js";
 import { dailyMissionOperationalDate } from "../src/game-data/daily-mission-data.js";
 import type { Logger } from "../src/logger.js";
 import { JsonStore } from "../src/persistence/json-store.js";
@@ -349,5 +350,74 @@ describe("daily girl mission reward (LuaCall 174)", () => {
     await repository.claimGirlMissionReward("tester", 1);
     await expect(repository.claimGirlMissionReward("tester", 1)).rejects.toThrow();
     expect(taskValue(repository, key(5, 1))).toBe(11);
+  });
+});
+
+describe("daily girl mission edges", () => {
+  it("never asks a new save to set her main girl as main girl", async () => {
+    const { repository } = await createRepository();
+    // A new save gets girls[0] (girl 7) as main girl after the pick ran.
+    for (let index = 0; index < 60; index++) {
+      const player = await repository.getOrCreate(`fresh-${index}`);
+      const mainGirl = player.taskValues[MAIN_GIRL_KEY];
+      if (player.taskValues[MISSION_KEY] === 6)
+        expect(player.taskValues[GIRL_KEY]).not.toBe(mainGirl);
+    }
+  });
+
+  it("starts the new day in the mail refresh of a running session", async () => {
+    const { repository, store } = await createRepository();
+    await store.update((state) => {
+      const player = state.players.tester as Saved;
+      player.girlMission = { operationalDate: "2000-01-01" };
+      player.taskValues[GIRL_KEY] = 0;
+      player.taskValues[MISSION_KEY] = 0;
+    });
+    const result = await repository.updateMailbox("tester", { kind: "list" }, []);
+    expect(result.taskValuesChanged).toBe(true);
+    expect([7, 9, 2]).toContain(result.player.taskValues[GIRL_KEY]);
+    expect((result.player as Saved).girlMission?.operationalDate).toBe(
+      dailyMissionOperationalDate(),
+    );
+  });
+
+  it("refuses yesterday's claim after the day change and keeps the new day", async () => {
+    const { repository, store } = await createRepository();
+    await forceMission(store, 7, 1, 5);
+    const tomorrow = Date.now() + 86_400_000;
+    await expect(
+      repository.claimGirlMissionReward("tester", 1, tomorrow),
+    ).rejects.toThrow();
+    const player = repository.get("tester") as Saved;
+    expect(player.girlMission?.operationalDate).toBe(
+      dailyMissionOperationalDate(tomorrow),
+    );
+    expect(player.taskValues[key(5, 1)]).toBe(0);
+  });
+
+  it("counts a bounty win with the day's girl in the team (mission 4)", async () => {
+    const { repository, store } = await createRepository();
+    await forceMission(store, 7, 4);
+    const level = getBountyLevel(1, 1)!;
+    const run = rollBountyRun(level, "girl-mission", 2);
+    const fight = {
+      kind: "bounty" as const,
+      runId: "bounty-run",
+      formationId: 1,
+      cardGuids: [10_001],
+      activityId: 1,
+      eventType: level.eventType,
+      difficulty: 1,
+      mapId: level.mapId,
+    };
+    await repository.settleBounty(
+      "tester",
+      level,
+      run.awards,
+      run.dailyBonusApplied,
+      null,
+      fight,
+    );
+    expect(taskValue(repository, key(5, 4))).toBe(2);
   });
 });

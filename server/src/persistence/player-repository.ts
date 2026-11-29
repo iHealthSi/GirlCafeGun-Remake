@@ -2820,7 +2820,12 @@ function cafeWaiterIds(player: Player): Set<number> {
 function reconcileGirlMission(player: Player, now = Date.now()): boolean {
   const operationalDate = dailyMissionOperationalDate(now);
   if (player.girlMission?.operationalDate === operationalDate) return false;
-  const mainGirl = player.taskValues[String(MAIN_GIRL_TASK_ID)] ?? 0;
+  // A main girl the player does not own becomes girls[0] at the next
+  // reconcileGirlAppearanceState (a new save has none yet): count her as main.
+  const storedMainGirl = player.taskValues[String(MAIN_GIRL_TASK_ID)] ?? 0;
+  const mainGirl = player.girls.some(({ girlId }) => girlId === storedMainGirl)
+    ? storedMainGirl
+    : (player.girls[0]?.girlId ?? 0);
   const waiters = cafeWaiterIds(player);
   const pick = pickGirlMission(
     `${player.roleId}:${operationalDate}`,
@@ -4531,6 +4536,16 @@ export class PlayerRepository {
   ): Promise<GirlMissionRewardResult> {
     if (!Number.isSafeInteger(missionId) || missionId <= 0)
       throw new GirlMissionError("invalid_request");
+    // A day change is kept even when the claim below is refused, so the
+    // refusal can send the new day's task values.
+    if (
+      this.get(account)?.girlMission?.operationalDate !==
+      dailyMissionOperationalDate(now)
+    )
+      await this.#store.update((state) => {
+        const player = state.players[account];
+        if (player) reconcileGirlMission(player, now);
+      });
     let result: GirlMissionRewardResult | undefined;
     await this.#store.update((state) => {
       const player = state.players[account];

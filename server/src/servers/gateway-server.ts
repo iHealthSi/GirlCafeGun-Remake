@@ -1279,6 +1279,14 @@ export function createGatewayServer({
           context.player = result.player;
           if (action.kind === "list") {
             mailDate = dailySignUpOperationalDate(now);
+            // The list may start a new day (girl mission, roster, energy
+            // activity); the 04:00 refresh then skips, so sync here.
+            if (result.taskValuesChanged)
+              send(
+                COMMAND.TASK_VALUE_RSP,
+                0,
+                makeTaskValueSync(result.player.taskValues),
+              );
             send(
               mailResponse,
               packet.serial,
@@ -1676,7 +1684,11 @@ export function createGatewayServer({
             });
           } catch (error) {
             if (!(error instanceof GirlMissionError)) throw error;
-            // OnReward returns at once without `reward`: no popup, no reward.
+            // A stale client (a new day, a claimed mission) redraws from the
+            // stored values; OnReward then returns at once without `reward`.
+            const stored = players.get(context.account);
+            if (stored)
+              send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(stored.taskValues));
             send(
               COMMAND.NTF_S2C_CALL,
               0,
