@@ -290,19 +290,31 @@ describe("café pet care, food clock and collection history", () => {
     expect(f.player.cafe.pets!.pets[0]!.hot).toBe(100);
     expect(f.player.cafe.pets!.pets[0]!.exp).toBe(0);
   });
-  it("does not charge for overflow, and spends rarer food first without ticks", () => {
+  it("fills the store to its cap on a confirmed overflowing buy, refuses a full store, and spends rarer food first", () => {
     const f = fixture();
     f.own(pet(1));
     f.call("ChangePetCafeState", { nIndex: 1, uid: 1 });
     f.call("BuyCafeFood", { nFoodId: 1, nNum: 1 });
+    const beforeOne = new Map(f.money);
     f.call("BuyCafeFood", { nFoodId: 4, nNum: 1 });
-    const money = new Map(f.money),
-      low = f.task(102),
-      high = f.task(108);
-    expect(() => f.call("BuyCafeFood", { nFoodId: 4, nNum: 4 })).toThrow(
+    const unit = new Map([...beforeOne].map(([id, n]) => [id, n - f.money.get(id)!]));
+    const low = f.task(102),
+      before = new Map(f.money);
+    // UI_PetAddBuff asks "Food will overflow after replenishment, do you confirm
+    // replenishment?" and then sends the buy: it is charged in full, the store fills.
+    f.call("BuyCafeFood", { nFoodId: 4, nNum: 4 });
+    for (const [id, n] of before) expect(f.money.get(id)).toBe(n - unit.get(id)! * 4);
+    const total = Array.from({ length: 20 }, (_, i) => f.task(102 + i * 2)).reduce(
+      (sum, value) => sum + value,
+      0,
+    );
+    expect(total).toBe(120_000);
+    const high = f.task(108),
+      full = new Map(f.money);
+    expect(() => f.call("BuyCafeFood", { nFoodId: 1, nNum: 1 })).toThrow(
       "food_capacity",
     );
-    expect(f.money).toEqual(money);
+    expect(f.money).toEqual(full);
     f.call("GetCafeFoodNum", {}, NOW + 90_000);
     expect(f.task(102)).toBe(low);
     expect(f.task(108)).toBe(high - 90);
