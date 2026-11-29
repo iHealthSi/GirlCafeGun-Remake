@@ -242,7 +242,10 @@ it("restores progression-triggered chats and Moments, then delivers each story e
     });
 
     await withLogin(port, existing, async (topics, sendStory) => {
-      expect(topics.letters).toEqual(expect.arrayContaining([1, 2, 12, 54, 72]));
+      expect(topics.letters).toEqual(expect.arrayContaining([1, 2, 12, 54]));
+      // Grainne's card letter 72 triggers, but waits until she joins (stage 3-6-1).
+      expect(topics.letters).not.toContain(72);
+      expect(players.get(existingAccount)!.phone.queuedLetterTopicIds).toContain(72);
       expect(topics.moments).toEqual(expect.arrayContaining([1, 3, 64]));
       expect(topics.letters).not.toContain(4);
       expect(topics.moments).not.toContain(14);
@@ -268,8 +271,14 @@ it("restores progression-triggered chats and Moments, then delivers each story e
     await close();
     const reopened = await open();
     await withLogin(reopened.port, existing, async (topics, sendStory) => {
-      for (const id of [1, 2, 4, 12, 54, 72])
+      for (const id of [1, 2, 4, 12, 54])
         expect(topics.letters.filter((topic) => topic === id)).toHaveLength(1);
+      expect(topics.letters).not.toContain(72);
+      expect(
+        reopened.players
+          .get(existingAccount)!
+          .phone.queuedLetterTopicIds?.filter((topic) => topic === 72),
+      ).toHaveLength(1);
       for (const id of [1, 3, 14, 64])
         expect(topics.moments.filter((topic) => topic === id)).toHaveLength(1);
       for (const event of storyEvents) {

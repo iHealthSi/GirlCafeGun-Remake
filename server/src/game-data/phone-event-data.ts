@@ -157,6 +157,15 @@ function savedStoryRead(player: PhoneEventPlayer, storyPath: string): boolean {
   return !!saved && (((player.taskValues[saved.taskId] ?? 0) >>> saved.bit) & 1) === 1;
 }
 
+/** Cleared stages as "chapter-stage-level", the form of LetterEvent condition type 8. */
+export function clearedPhoneStages(player: Pick<Player, "levels">): Set<string> {
+  return new Set(
+    player.levels
+      .filter(({ star }) => star >>> 3 > 0 || (star & 7) > 0)
+      .map(({ id }) => [id >>> 16, (id >>> 8) & 0xff, id & 0xff].join("-")),
+  );
+}
+
 export function eligiblePhoneTopics(
   events: readonly PhoneEvent[],
   player: PhoneEventPlayer,
@@ -175,11 +184,7 @@ export function eligiblePhoneTopics(
         [genre, detail, particular, templateLevel].join("-"),
       ),
   );
-  const stages = new Set(
-    player.levels
-      .filter(({ star }) => star >>> 3 > 0 || (star & 7) > 0)
-      .map(({ id }) => [id >>> 16, (id >>> 8) & 0xff, id & 0xff].join("-")),
-  );
+  const stages = clearedPhoneStages(player);
   return events.flatMap(({ topicId, conditions }) => {
     if (previouslyDelivered.has(topicId)) return [];
     const npcId = npcForTopic(topicId);

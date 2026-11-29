@@ -352,6 +352,7 @@ import {
   type MailboxState,
 } from "../game-data/mail-data.js";
 import {
+  clearedPhoneStages,
   eligiblePhoneTopics,
   loadPhoneEvents,
   normalizePhoneStoryPath,
@@ -1230,7 +1231,7 @@ function reconcilePlayerPhoneEvents(
       ]),
     ),
     now,
-    { acceptUnclaimed: atLogin },
+    { acceptUnclaimed: atLogin, clearedStages: clearedPhoneStages(player) },
   );
   const currentMoments = phone.moments?.topics ?? [];
   const moments = reconcileMoments(

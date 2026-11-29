@@ -5,10 +5,12 @@ import path from "node:path";
 import { expect, it } from "vitest";
 
 import { loadConfig } from "../src/config.js";
+import { loadPhoneEvents } from "../src/game-data/phone-event-data.js";
 import {
   getPhoneLetterDefinition,
   isPhoneLetterComplete,
   makePhoneReplyId,
+  phoneArrivalLetter,
 } from "../src/game-data/phone-message-data.js";
 import type { Logger } from "../src/logger.js";
 import { JsonStore } from "../src/persistence/json-store.js";
@@ -243,6 +245,132 @@ it("waits only for the claim of a girl's last letter, not of an older one", asyn
     });
     const sync = await players.syncPhoneEvents(account, undefined, now);
     expect(ofGirl(sync.letters, 4)).toEqual([76]);
+  } finally {
+    await close();
+  }
+});
+
+function card(guid: number, gdpl: string) {
+  const [genre, detail, particular, templateLevel] = gdpl.split("-").map(Number);
+  return {
+    guid,
+    genre: genre!,
+    detail: detail!,
+    particular: particular!,
+    templateLevel: templateLevel!,
+    count: 1,
+    createTime: 1_795_000_000,
+    enhanceLevel: 0,
+    enhanceExp: 0,
+    breakLevel: 0,
+    lockOn: 0,
+  };
+}
+
+it("names arrival letters whose stage is part of their own LetterEvent trigger", () => {
+  const events = new Map(
+    loadPhoneEvents("letter").map(({ topicId, conditions }) => [topicId, conditions]),
+  );
+  for (const girl of [5, 6, 8, 13, 16]) {
+    const arrival = phoneArrivalLetter(girl)!;
+    expect(getPhoneLetterDefinition(arrival.topicId)?.initiator).toBe(girl);
+    const conditions = events.get(arrival.topicId)!;
+    expect(conditions).toBeDefined();
+    if (arrival.stage)
+      expect(conditions).toContainEqual({ type: 8, value: `[${arrival.stage}]` });
+    else expect(conditions.some(({ type }) => type === 8)).toBe(false);
+  }
+});
+
+it("delivers Su Xiaozhen's arrival letter before a letter her cards triggered earlier", async () => {
+  const { players, store, close } = await open();
+  try {
+    await store.update((state) => {
+      const player = state.players[account]!;
+      player.levels = [];
+      // Letter 157 triggers on these two cards of other girls.
+      player.inventory.push(card(900_001, "1-1-7-3"), card(900_002, "1-6-7-4"));
+    });
+    await players.markLogin(account, now);
+    expect(ofGirl(players.get(account)!.phone.letters, 5)).toEqual([]);
+    expect(players.get(account)!.phone.queuedLetterTopicIds).toContain(157);
+
+    // Letter 148: her own card and stage 4-5-1.
+    await store.update((state) => {
+      const player = state.players[account]!;
+      player.inventory.push(card(900_003, "1-5-1-1"));
+      player.levels = [{ id: makeLevelId(4, 5, 1), star: 15 }];
+    });
+    let sync = await players.syncPhoneEvents(account, undefined, now);
+    expect(ofGirl(sync.letters, 5)).toEqual([148]);
+    await finish(players, 148);
+    sync = await players.syncPhoneEvents(account, undefined, now);
+    expect(ofGirl(sync.letters, 5)).toEqual([157]);
+  } finally {
+    await close();
+  }
+});
+
+it("waits only for the arrival stage, so a missing arrival card blocks nothing", async () => {
+  const { players, store, close } = await open();
+  try {
+    await store.update((state) => {
+      const player = state.players[account]!;
+      player.levels = [];
+      // Later letters of Su Xiaozhen (5), Yuki (6) and Grainne (8), already triggered.
+      player.phone.queuedLetterTopicIds = [157, 18, 61];
+    });
+    await players.markLogin(account, now);
+    for (const girl of [5, 6, 8])
+      expect(ofGirl(players.get(account)!.phone.letters, girl)).toEqual([]);
+
+    await store.update((state) => {
+      state.players[account]!.levels = ["4-5-1", "2-4-1", "3-6-1"].map((stage) => {
+        const [chapter, index, level] = stage.split("-").map(Number);
+        return { id: makeLevelId(chapter!, index!, level!), star: 15 };
+      });
+    });
+    await players.markLogin(account, now);
+    const phone = players.get(account)!.phone;
+    // No card 1-5-1-1, so 148 never triggers and 157 comes; 17 and 67 need only the stage.
+    expect(ofGirl(phone.letters, 5)).toEqual([157]);
+    expect(ofGirl(phone.letters, 6)).toEqual([17]);
+    expect(ofGirl(phone.letters, 8)).toEqual([67]);
+    expect(phone.queuedLetterTopicIds).toEqual(expect.arrayContaining([18, 61]));
+  } finally {
+    await close();
+  }
+});
+
+it("lists a girl's arrival letter first even when it came later", async () => {
+  const { players, store, close } = await open();
+  try {
+    await store.update((state) => {
+      const player = state.players[account]!;
+      player.levels = [];
+      // Su Xiaozhen on the phone on 2026-11-28: 157 came on day 1, 148 on day 8.
+      player.phone.letters = [
+        letter(157, fullReplies(157), true),
+        letter(148, fullReplies(148), true),
+      ];
+    });
+    expect(wireTopics(players, 5)).toEqual([148, 157]);
+  } finally {
+    await close();
+  }
+});
+
+it("keeps the arrival letter open when an old save has two untouched letters of one girl", async () => {
+  const { players, store, close } = await open();
+  try {
+    await store.update((state) => {
+      const player = state.players[account]!;
+      player.levels = [{ id: makeLevelId(4, 5, 1), star: 15 }];
+      player.phone.letters = [letter(157), letter(148)];
+    });
+    await players.markLogin(account, now);
+    expect(ofGirl(players.get(account)!.phone.letters, 5)).toEqual([148]);
+    expect(players.get(account)!.phone.queuedLetterTopicIds).toContain(157);
   } finally {
     await close();
   }
