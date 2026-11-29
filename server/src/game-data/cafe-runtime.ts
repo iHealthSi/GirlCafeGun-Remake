@@ -157,7 +157,7 @@ export function validCafeSeat(
     );
   });
 }
-export function makeCafeBusinessState(now: number, zone: number): CafeBusinessState {
+export function makeCafeBusinessState(now: number, zone = 8): CafeBusinessState {
   return {
     version: 1,
     hot: 0,
