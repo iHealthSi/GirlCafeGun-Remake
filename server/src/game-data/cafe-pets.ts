@@ -702,16 +702,21 @@ export class CafePetRuntime {
         if (!food || id < 1 || id > FOOD_SLOT_COUNT || count <= 0 || count > 1_000_000)
           this.reject("invalid_food", request);
         this.settleFood();
-        const seconds = food.AddPoint * 12 * count;
-        if (
-          !Number.isSafeInteger(seconds) ||
-          seconds > MAX_FOOD_SECONDS - this.totalFood()
-        )
+        const seconds = food.AddPoint * 12 * count,
+          room = MAX_FOOD_SECONDS - this.totalFood();
+        // UI_PetAddBuff refuses a full store (Tip1) and asks before an overflowing
+        // buy (Tip2 "Food will overflow after replenishment, do you confirm
+        // replenishment?"), then sends it: the buy goes through and the store fills
+        // to its cap; the overflow is lost.
+        if (!Number.isSafeInteger(seconds) || room <= 0)
           this.reject("food_capacity", request);
         const cost = numbers(food.PriceGet);
         this.hooks.chargeMoney(cost[0] ?? 0, (cost[1] ?? 0) * count);
         this.setTask(foodIdKey(id), id);
-        this.setTask(foodTimeKey(id), this.task(foodTimeKey(id)) + seconds);
+        this.setTask(
+          foodTimeKey(id),
+          this.task(foodTimeKey(id)) + Math.min(seconds, room),
+        );
         this.setTask(200, Math.max(this.task(200), Math.min(this.now, 0x7fff_ffff)));
         return this.reply(command);
       }

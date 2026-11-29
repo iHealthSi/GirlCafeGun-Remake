@@ -242,9 +242,22 @@ describe("core café furniture commerce", () => {
     expect(p.cafe.furniture).toHaveLength(theme.poses.length);
     expect(p.inventory.every((i) => i.count === 0)).toBe(true);
   });
+  it("fills the coffee-coin wallet only to the café level's cap on a recycle", () => {
+    const p = player();
+    p.cafe.furniture = [stored(101, 10000), stored(102, 10001)];
+    const cap = catalog.level(30)!.CoffeeCoinMax;
+    // UI_CafeStore: "The excessive Coffee Coins will not be preserved. Confirm?"
+    p.money[0]!.count = cap - 10;
+    run(p, 137, { objIds: [10000] });
+    expect(p.money[0]!.count).toBe(cap);
+    run(p, 137, { objIds: [10001] });
+    expect(p.money[0]!.count).toBe(cap);
+    expect(p.cafe.furniture).toEqual([]);
+  });
   it("recycles only unused owned objects once, with the exact coffee-coin return", () => {
     const p = player();
     p.cafe.furniture = [stored(101, 10000), stored(102, 10001)];
+    p.money[0]!.count = 1_000;
     const before = p.money[0]!.count;
     expect(run(p, 137, { objIds: [10000] }).result?.response).toEqual({
       objId: [10000],

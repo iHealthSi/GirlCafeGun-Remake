@@ -80,7 +80,15 @@ const emptyReport = (): CafeBusinessReport => ({
   earnings_ex: { gold: 0, coffeecoin: 0, hot: 0 },
   outlist: {},
 });
-const dayAt = (time: number): number => Math.floor((time - 4 * 3_600) / 86_400);
+/**
+ * Café day, as the client counts it: lib.lua GetLocalDay4AM =
+ * floor((utc + 3600 * ServerStatus.Zone - 4h) / 86400). The zone is the
+ * player's serverZone that the server sends (8), so the day turns at 04:00
+ * UTC+8. UI_CafeInfo compares the daily sale task values (group 23,
+ * value % 1000) with that day.
+ */
+const dayAt = (time: number, zone: number): number =>
+  Math.floor((time + zone * 3_600 - 4 * 3_600) / 86_400);
 const taskKey = (offset: number): string => String((23 << 16) | offset);
 const unit = (seed: string): number =>
   createHash("sha256").update(seed).digest().readUInt32LE(0) / 0x1_0000_0000;
@@ -149,7 +157,7 @@ export function validCafeSeat(
     );
   });
 }
-export function makeCafeBusinessState(now: number): CafeBusinessState {
+export function makeCafeBusinessState(now: number, zone = 8): CafeBusinessState {
   return {
     version: 1,
     hot: 0,
@@ -160,7 +168,7 @@ export function makeCafeBusinessState(now: number): CafeBusinessState {
     weightDay: -1,
     weights: [],
     receipts: {},
-    daily: { day: dayAt(now), gold: 0, coffeecoin: 0, hot: 0 },
+    daily: { day: dayAt(now, zone), gold: 0, coffeecoin: 0, hot: 0 },
     fraction: [0, 0, 0],
     moodAt: {},
     moodCarry: {},
@@ -190,7 +198,10 @@ export class CafeRuntime {
     this.now = Math.floor(nowMs / 1_000);
     player.cafe.level ??= 1;
     syncCafeLevelTask(player);
-    this.business = player.cafe.business ??= makeCafeBusinessState(this.now);
+    this.business = player.cafe.business ??= makeCafeBusinessState(
+      this.now,
+      player.serverZone ?? 8,
+    );
     this.business.moodCarry ??= {};
     this.business.seats = this.business.seats.filter((seat) =>
       validCafeSeat(player, seat.position, catalog),
@@ -235,8 +246,12 @@ export class CafeRuntime {
         this.player.taskValues[taskKey(coffee.Id)] = value;
     }
   }
-  refreshWeights(): void {
-    const today = dayAt(this.now);
+  day(at: number): number {
+    return dayAt(at, this.player.serverZone ?? 8);
+  }
+  /** Guest roster of the café day of `at` (the offline catch-up passes each guest's time). */
+  refreshWeights(at = this.now): void {
+    const today = this.day(at);
     if (
       this.business.weightDay === today &&
       this.business.weights.every(
@@ -435,7 +450,7 @@ export class CafeRuntime {
         ? value
         : 0,
     ) as [number, number, number];
-    const day = dayAt(at);
+    const day = this.day(at);
     if (this.business.daily.day !== day)
       this.business.daily = { day, gold: 0, coffeecoin: 0, hot: 0 };
     const wallet = this.player.money.find((money) => money.id === 7)?.count ?? 0;
@@ -610,10 +625,13 @@ export class CafeRuntime {
       ))
         this.settle(seat.customeridx!, at);
       if (canSeat) {
+        // A guest who came before the day turned is drawn from that day's roster.
+        this.refreshWeights(at);
         this.generate(at);
         this.seatGuest(at);
       }
     }
+    this.refreshWeights();
     this.reconcileMood(this.now);
   }
   download(): unknown {
