@@ -226,6 +226,9 @@ class Prepare:
             st["errors"].append("%s: %s" % (type(e).__name__, e))
             st["state"] = "failed"
         finally:
+            if st["state"] == "running":   # a BaseException ended the thread: never leave the page waiting on it
+                st["errors"].append("the unpack stopped at %s" % (st["current"] or "start"))
+                st["state"] = "failed"
             st["current"] = ""
             st["seconds"] = round(time.time() - t0, 1)
 
@@ -249,7 +252,11 @@ def ensure_extracted(args, key, force=False):
         if force or not extract_current(out, bundle):
             tmp = out + ".tmp"
             shutil.rmtree(tmp, ignore_errors=True)
-            unity_l2d.extract(bundle, tmp)
+            try:
+                unity_l2d.extract(bundle, tmp)
+            except BaseException:
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise
             shutil.rmtree(out, ignore_errors=True)
             os.makedirs(os.path.dirname(out), exist_ok=True)
             os.replace(tmp, out)
@@ -591,11 +598,18 @@ def cmd_extract(args):
         bundle = catalog.find_bundle(bundle_roots(args), args.key)
         if not bundle:
             sys.exit("FAIL: no bundle " + args.key)
-        rep = unity_l2d.extract(bundle, args.out)
+        try:
+            rep = unity_l2d.extract(bundle, args.out)
+        except unity_l2d.NoModelError as e:
+            sys.exit("FAIL: %s" % e)
         print("EXTRACT OK %s -> %s (%d motions, %d physics settings, %d warnings)"
               % (args.key, args.out, len(rep["motions"]), rep["physicsSettings"], len(rep["warnings"])))
         return 0
-    d = ensure_extracted(args, args.key, force=True)
+    import unity_l2d
+    try:
+        d = ensure_extracted(args, args.key, force=True)
+    except (FileNotFoundError, unity_l2d.NoModelError) as e:
+        sys.exit("FAIL: %s" % e)
     if args.out:
         if os.path.exists(args.out) and os.listdir(args.out):
             sys.exit("FAIL: --out %s is not empty" % args.out)

@@ -71,6 +71,9 @@ def run(args, ensure_extracted):
     except FileNotFoundError as e:                       # unknown key: keep the last-line contract
         say("EXPORT FAIL %s" % e)
         return 2
+    except Exception as e:                               # e.g. unity_l2d.NoModelError: a bundle with no model
+        say("EXPORT FAIL %s: %s" % (type(e).__name__, e))
+        return 2
     import catalog
     import patching
     rep = patching.model_record(mdir)             # extract.json + the model's applied patches

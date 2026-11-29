@@ -640,12 +640,13 @@ async function refreshSettings() {
   $("#setStatus").textContent = `${s.unpacked} of ${s.models} models unpacked, ${mb(s.bytes)} on disk`;
   $("#setStatus").title = s.cache;
   $("#setUnpackMeta").textContent = missing ? `${missing} left, about ${minutes(missing * SECONDS_PER_MODEL)}` : "all done";
-  $("#setProg").hidden = !(running || p.state === "done" || p.state === "stopped");
+  $("#setProg").hidden = !(running || ["done", "stopped", "failed"].includes(p.state));
   if (p.total) {
     $("#setBar").style.width = (100 * p.done / p.total).toFixed(1) + "%";
+    const ended = { stopped: "stopped at", failed: "failed at" }[p.state] || "finished";
     $("#setNow").textContent = running
       ? `${p.done} / ${p.total}  ${p.current}  ${minutes(p.seconds)}`
-      : `${p.state === "stopped" ? "stopped at" : "finished"} ${p.done} / ${p.total} in ${minutes(p.seconds)}`;
+      : `${ended} ${p.done} / ${p.total} in ${minutes(p.seconds)}`;
   }
   $("#setErrs").hidden = !p.errors.length;
   $("#setErrs").textContent = p.errors.join("\n");

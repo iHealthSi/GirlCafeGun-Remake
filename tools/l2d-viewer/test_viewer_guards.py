@@ -15,6 +15,7 @@ import threading
 import time
 import types
 import unittest
+import unittest.mock
 from http.server import ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -217,14 +218,15 @@ class BundleRoots(unittest.TestCase):
     def test_apk_import_and_two_roots(self):
         import zipfile
         import catalog
+        pad = b"\0" * catalog.MIN_MODEL_BUNDLE      # scan() leaves out bundles too small to hold a model
         with tempfile.TemporaryDirectory() as tmp:
             main, extra, apk = os.path.join(tmp, "main"), os.path.join(tmp, "extra"), os.path.join(tmp, "r.apk")
             os.makedirs(os.path.join(main, "l2d", "girl04"))
             with open(os.path.join(main, "l2d", "girl04", "l2d01.u"), "wb") as f:
-                f.write(b"main")
+                f.write(b"main" + pad)
             with zipfile.ZipFile(apk, "w") as z:
-                z.writestr("assets/l2d/girl04/l2d01.u", b"apk copy of a bundle main has")
-                z.writestr("assets/l2d/girl27/l2d01.u", b"neptune")
+                z.writestr("assets/l2d/girl04/l2d01.u", b"apk copy of a bundle main has" + pad)
+                z.writestr("assets/l2d/girl27/l2d01.u", b"neptune" + pad)
                 z.writestr("assets/l2d/girl27/notes.txt", b"not a bundle")
                 z.writestr("assets/other/girl27/l2d02.u", b"not under l2d")
             args = types.SimpleNamespace(bundles=main, apk=apk, apk_bundles=extra)
@@ -237,6 +239,60 @@ class BundleRoots(unittest.TestCase):
             self.assertIsNone(catalog.find_bundle(roots, "girl27/l2d02"))
             args.apk = ""
             self.assertEqual(l2d_viewer.import_apk_bundles(args), [])                 # '' = off
+
+    def test_bundle_without_model_is_left_out(self):
+        """l2d/girl111/l2d999.u of the game data is 363 bytes with no model; it stopped the bulk unpack."""
+        import catalog
+        pad = b"\0" * catalog.MIN_MODEL_BUNDLE
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = os.path.join(tmp, "a"), os.path.join(tmp, "b")
+            for root, name, data in ((first, "l2d999.u", b"tiny"), (first, "l2d01.u", b"tiny"),
+                                     (second, "l2d01.u", pad), (first, "l2d02.u", pad)):
+                os.makedirs(os.path.join(root, "l2d", "girl111"), exist_ok=True)
+                with open(os.path.join(root, "l2d", "girl111", name), "wb") as f:
+                    f.write(data)
+            rows = catalog.scan([first, second])
+            self.assertEqual([(g, s) for g, s, _ in rows], [("girl111", "l2d01"), ("girl111", "l2d02")])
+            self.assertEqual(rows[0][2], os.path.join(second, "l2d", "girl111", "l2d01.u"))   # the real one wins
+
+
+class PrepareRun(unittest.TestCase):
+    """The bulk unpack (Settings) must end in a final state and go on after a model that fails."""
+
+    def run_prepare(self, fail):
+        args = types.SimpleNamespace()
+        done = []
+
+        def fake_extract(a, key, force=False):
+            if key == "girl111/l2d999":
+                raise fail
+            done.append(key)
+
+        with unittest.mock.patch.object(l2d_viewer, "model_keys", lambda a: ["girl01/l2d01", "girl111/l2d999",
+                                                                             "girl113/l2d01"]), \
+                unittest.mock.patch.object(l2d_viewer, "is_current", lambda a, k, c=None: False), \
+                unittest.mock.patch.object(l2d_viewer, "ensure_extracted", fake_extract):
+            l2d_viewer.Prepare.state = {"state": "idle"}
+            self.assertTrue(l2d_viewer.Prepare.start(args))
+            for _ in range(100):
+                if l2d_viewer.Prepare.state["state"] != "running":
+                    break
+                time.sleep(0.05)
+        return l2d_viewer.Prepare.state, done
+
+    def test_model_error_is_recorded_and_the_rest_unpacked(self):
+        import unity_l2d
+        st, done = self.run_prepare(unity_l2d.NoModelError("no CubismMoc in l2d999.u"))
+        self.assertEqual(st["state"], "done")
+        self.assertEqual(done, ["girl01/l2d01", "girl113/l2d01"])
+        self.assertEqual(st["done"], 3)
+        self.assertIn("girl111/l2d999: NoModelError", st["errors"][0])
+
+    def test_system_exit_never_leaves_it_running(self):
+        st, done = self.run_prepare(SystemExit("from a library"))
+        self.assertEqual(st["state"], "failed")
+        self.assertIn("girl111/l2d999", st["errors"][-1])
+        self.assertEqual(st["current"], "")
 
 
 FF = shutil.which("ffmpeg")

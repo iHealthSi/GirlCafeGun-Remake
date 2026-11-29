@@ -262,6 +262,22 @@ class StopKeyInGameClip(unittest.TestCase):
             self.assertEqual(curves[pid][-2:], [4.333, 1.0], pid)
 
 
+GIRL111_L2D999 = os.path.join(DATA, "l2d", "girl111", "l2d999.u") if DATA else ""
+
+
+@unittest.skipUnless(GIRL111_L2D999 and os.path.isfile(GIRL111_L2D999), "GCG_DATA without l2d/girl111/l2d999.u")
+class BundleWithoutModel(unittest.TestCase):
+    def test_raises_an_ordinary_error(self):
+        # 363 bytes: an AssetBundle and a TextAsset "encrypt". SystemExit here ended the bulk unpack thread at model
+        # 331 of 344 and left the Settings page on "running" (2026-11-29)
+        import unity_l2d
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(unity_l2d.NoModelError) as cm:
+                unity_l2d.extract(GIRL111_L2D999, os.path.join(tmp, "out"))
+            self.assertIsInstance(cm.exception, Exception)
+            self.assertIn("no CubismMoc", str(cm.exception))
+
+
 def _eval(s, t):
     px, py, i = s[0], s[1], 2
     while i < len(s):

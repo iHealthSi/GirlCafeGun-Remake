@@ -166,6 +166,12 @@ def roots_of(bundles):
     return [bundles] if isinstance(bundles, str) else [b for b in bundles if b]
 
 
+# A Live2D bundle holds a moc3 and textures. Measured 2026-11-29 on the EN 1.0.9 data and the Remake 0.1.3 APK: the
+# smallest model bundle is girl119/l2d02.u, 519,842 bytes; l2d/girl111/l2d999.u is 363 bytes and holds only an
+# AssetBundle and a TextAsset "encrypt", no model. scan() leaves out bundles smaller than this.
+MIN_MODEL_BUNDLE = 16 * 1024
+
+
 def scan(bundles):
     """(girl, suit, path) of every l2d/girlNN/l2d*.u under the bundle roots (one path or a list; the first root
     that has a model wins), girls by number, models by id."""
@@ -180,6 +186,8 @@ def scan(bundles):
                 continue
             for f in os.listdir(gd):
                 if f.startswith("l2d") and f.endswith(".u") and (g, f[:-2]) not in seen:
+                    if os.path.getsize(os.path.join(gd, f)) < MIN_MODEL_BUNDLE:
+                        continue   # holds no model; a later root may still have the real one
                     seen.add((g, f[:-2]))
                     out.append((g, f[:-2], os.path.join(gd, f)))
     out.sort(key=lambda r: (girl_id(r[0]), model_id(r[1]), r[1]))
