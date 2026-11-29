@@ -1,5 +1,5 @@
 {
- "note": "Keys for patch_stage_talk_placeholders.py. story: Game_ShowStoryMessage keys with no StoryMsg row -> avatar of the GirlMsg row of the same key ('' = none). girlText: GirlMsg text keys with no text. girlNew: Game_ShowMessage keys with no GirlMsg and no StoryMsg row. Source: tools/remake/stage_message_calls.py of the offline checkout on the phone's map/*.u, setting.u and lang.u (release 0.1.3 data, 2026-11-29).",
+ "note": "Keys for patch_stage_talk_placeholders.py. story: Game_ShowStoryMessage keys with no StoryMsg row -> avatar of the GirlMsg row of the same key ('' = none). girlText: GirlMsg text keys with no text. girlNew: Game_ShowMessage keys with no GirlMsg and no StoryMsg row. girlFromStory: Game_ShowMessage keys with no GirlMsg row whose line is the StoryMsg row of the same key. A key is a call only when its parameter name is the one of its action (key, msgId). Source: tools/remake/stage_message_calls.py of the offline checkout on the phone's map/*.u, setting.u and lang.u (release 0.1.3 data, 2026-11-29).",
  "story": {
   "Level10_10_1": "",
   "Level10_10_3": "",
@@ -147,8 +147,7 @@
   "Level9_6_1": "",
   "Level9_7_2": "",
   "Level9_8_3": "",
-  "Level9_9_3": "",
-  "LevelHd_Last": ""
+  "Level9_9_3": ""
  },
  "girlText": [
   "_GirlMsg.Level1_0_19.Msg",
@@ -315,5 +314,9 @@
   "LevelBoss01_npc2wind01",
   "LevelExp_3",
   "LevelExp_4"
+ ],
+ "girlFromStory": [
+  "Levelconcertsp01_2",
+  "Levelconcertsp01_3"
  ]
 }
