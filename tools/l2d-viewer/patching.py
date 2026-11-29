@@ -39,6 +39,7 @@ RESERVED = {"bundle", "model3", "originalModel3", "moc3Bytes", "mocVersion", "te
 RESULT_KEYS = {"applied", "reason", "textures", "motions", "info", "details"}
 
 _choices_lock = threading.Lock()
+RUNTIME_ERRORS = []      # applies() failures, shown with the load errors (discovery_errors)
 
 
 class PatchError(Exception):
@@ -67,8 +68,18 @@ class Patch:
             raise PatchError("apply(ctx) is missing")
 
     def applies(self, key):
+        """applies(key) of the module; a patch whose applies() raises applies to no model (and is reported), so
+        one broken patch cannot stop every model from loading."""
         f = getattr(self.mod, "applies", None)
-        return True if f is None else bool(f(key))
+        if f is None:
+            return True
+        try:
+            return bool(f(key))
+        except Exception as e:
+            msg = "%s: applies() raised %s: %s" % (os.path.basename(self.path), type(e).__name__, e)
+            if msg not in RUNTIME_ERRORS:
+                RUNTIME_ERRORS.append(msg)
+            return False
 
     def summary(self):
         return {"id": self.id, "title": self.title, "description": self.description, "order": self.order,
@@ -110,8 +121,9 @@ def all_patches():
 
 
 def discovery_errors():
+    """Patch files that did not load, and patches whose applies() raised (since the process started)."""
     all_patches()
-    return _cache["p"][1]
+    return _cache["p"][1] + RUNTIME_ERRORS
 
 
 # ------------------------------------------------------------------------------------------------ choices
@@ -219,6 +231,10 @@ def check_result(res, ctx):
     extra = set(res) - RESULT_KEYS
     if extra:
         raise PatchError("unknown result fields: " + ", ".join(sorted(extra)))
+    try:                                   # the result is stored in patch-state.json and model.json
+        json.dumps(res, allow_nan=False)
+    except (TypeError, ValueError) as e:
+        raise PatchError("the result must be plain JSON (dict, list, text, number, bool, null): %s" % e)
     if not res["applied"]:
         if not isinstance(res.get("reason"), str) or not res["reason"]:
             raise PatchError('"applied": false needs a "reason"')
@@ -232,16 +248,18 @@ def check_result(res, ctx):
     def ok_file(rel, what):
         if not isinstance(rel, str):
             raise PatchError("%s: file must be text" % what)
+        if "\\" in rel or ":" in rel or ".." in rel.split("/"):
+            raise PatchError("%s: %s: use the path ctx.rel() gives (forward slashes, no '..')" % (what, rel))
         if not (rel.startswith(own) or rel in originals):
             raise PatchError("%s: %s is neither in %s nor an extractor file" % (what, rel, own))
-        if ".." in rel.split("/") or not os.path.isfile(os.path.join(ctx.out, *rel.split("/"))):
+        if not os.path.isfile(os.path.join(ctx.out, *rel.split("/"))):
             raise PatchError("%s: no file %s" % (what, rel))
 
     tex = res.get("textures") or {}
     if not isinstance(tex, dict):
         raise PatchError('"textures" must be {index: file}')
     for i, rel in tex.items():
-        if not str(i).isdigit() or int(i) >= len(ctx.rep["textures"]):
+        if not isinstance(i, str) or not i.isdigit() or int(i) >= len(ctx.rep["textures"]):
             raise PatchError("textures: no texture %s (model has %d)" % (i, len(ctx.rep["textures"])))
         ok_file(rel, "texture %s" % i)
     mot = res.get("motions") or {}
@@ -252,8 +270,9 @@ def check_result(res, ctx):
             raise PatchError("motions: bad clip name %r" % (name,))
         if e is None:
             continue
-        if not isinstance(e, dict) or not isinstance(e.get("duration"), (int, float)):
-            raise PatchError("motion %s: entry needs file and duration" % name)
+        if not isinstance(e, dict) or isinstance(e.get("duration"), bool) \
+                or not isinstance(e.get("duration"), (int, float)) or not isinstance(e.get("loop", True), bool):
+            raise PatchError('motion %s: entry needs "file", "duration" (seconds) and "loop" (bool)' % name)
         ok_file(e.get("file"), "motion " + name)
         base = e["file"].rsplit("/", 1)[-1]
         if base != safe(name) + ".motion3.json":
@@ -284,8 +303,10 @@ def run_patch(p, key, out, rep, bundle, shared):
         check_result(res, ctx)
     except Exception as e:
         shutil.rmtree(d, ignore_errors=True)
-        return {"version": p.version, "applied": False, "failed": "%s: %s" % (type(e).__name__, e),
-                "seconds": round(time.time() - t0, 2)}
+        msg = "%s: %s" % (type(e).__name__, e)
+        if os.path.exists(d):              # Windows keeps a file the patch left open; the next run clears it
+            msg += " (files left in %s/%s: close every file you open, use 'with open(...)')" % (SUBDIR, p.id)
+        return {"version": p.version, "applied": False, "failed": msg, "seconds": round(time.time() - t0, 2)}
     if not res["applied"]:
         shutil.rmtree(d, ignore_errors=True)
     entry = {"version": p.version, "seconds": round(time.time() - t0, 2)}
@@ -309,6 +330,28 @@ def desired(key, choices, plist):
     return [(p, wanted(p, key, choices)) for p in plist if p.applies(key)]
 
 
+LISTED = ("id", "title", "description", "version", "default", "on")
+
+
+def listing(p, on):
+    return {"id": p.id, "title": p.title, "description": p.description, "version": p.version, "default": p.default,
+            "on": on}
+
+
+def listing_current(out, rows):
+    """True when model.json lists exactly these patches, with today's texts, versions and on/off (a patch added,
+    removed or renamed since the model was composed makes it stale). A model no patch applies to has no
+    model.json: model_record falls back to extract.json."""
+    p = os.path.join(out, COMPOSED)
+    if not rows:
+        return not os.path.isfile(p)
+    try:
+        rec = read_json(p)
+    except (OSError, ValueError):
+        return False
+    return [listing(q, on) for q, on in rows] == [{k: x.get(k) for k in LISTED} for x in rec.get("patches", [])]
+
+
 def in_sync(out, key, choices, plist=None):
     """True when the model folder holds exactly the wanted patches at their current versions, composed."""
     plist = all_patches() if plist is None else plist
@@ -316,8 +359,7 @@ def in_sync(out, key, choices, plist=None):
     rows = desired(key, choices, plist)
     want = {p.id: p.version for p, on in rows if on}
     have = {pid: e.get("version") for pid, e in st.items()}
-    # a model no patch applies to needs no model.json (model_record falls back to extract.json)
-    return want == have and (not rows or os.path.isfile(os.path.join(out, COMPOSED)))
+    return want == have and listing_current(out, rows)
 
 
 def sync(out, key, bundle, choices, plist=None):
@@ -340,7 +382,7 @@ def sync(out, key, bundle, choices, plist=None):
             st[pid] = run_patch(p, key, out, rep, bundle, shared)
             changed = True
     composed = os.path.join(out, COMPOSED)
-    if changed or (rows and not os.path.isfile(composed)) or (not rows and os.path.isfile(composed)):
+    if changed or not listing_current(out, rows):
         write_json(os.path.join(out, STATE), st)
         if not rows:                                   # no patch applies (any more): show the extractor output
             for f in (composed, os.path.join(out, rep["model3"][:-len(".model3.json")] + ".patched.model3.json")):
@@ -358,11 +400,10 @@ def compose(out, rep, st, rows):
     textures = list(rep["textures"])
     motions = dict(rep["motions"])
     touched = False
-    listing = []
+    items = []
     for p, on in rows:
         e = st.get(p.id) if on else None
-        item = {"id": p.id, "title": p.title, "description": p.description, "version": p.version,
-                "default": p.default, "on": on}
+        item = listing(p, on)
         if not on:
             item["state"] = "off"
         elif e is None:
@@ -382,8 +423,8 @@ def compose(out, rep, st, rows):
                     motions[name] = m
             rec.update(e.get("info") or {})
             touched = True
-        listing.append(item)
-    rec["textures"], rec["motions"], rec["patches"] = textures, motions, listing
+        items.append(item)
+    rec["textures"], rec["motions"], rec["patches"] = textures, motions, items
     rec["originalModel3"] = rep["model3"]
     patched = rep["model3"][:-len(".model3.json")] + ".patched.model3.json"
     pp = os.path.join(out, patched)

@@ -164,9 +164,13 @@ function renderPatches(list) {
 async function setPatch(id, on) {
   const key = state.key;
   document.querySelectorAll("#patchList input").forEach((i) => { i.disabled = true; });
-  const r = await postJson("/api/patch", { key, id, on });
-  if (!r.ok) alert(r.data.error);
-  if (state.key === key) openModel(key, true);
+  try {
+    const r = await postJson("/api/patch", { key, id, on });
+    if (!r.ok) alert(r.data.error);
+  } catch (e) {
+    alert("The viewer did not answer: " + (e && e.message || e));
+  }
+  if (state.key === key) openModel(key, true);         // redraws the list from the server's state either way
 }
 
 function renderClips() {

@@ -46,8 +46,8 @@ States a patch shows for a model:
 
 | Command | Result |
 |---|---|
-| `l2d_viewer.py patches list` | every patch: id, order, default, version, title, description. `BROKEN ...` lines name patch files that do not load |
-| `l2d_viewer.py patches status <key>` | the patches of one model and their state |
+| `l2d_viewer.py patches list` | every patch: id, order, default, version, title, description. `BROKEN ...` lines name patch files that do not load; exit code 1 when there is one |
+| `l2d_viewer.py patches status <key>` | the patches of one model, their state, and each patch's `details` |
 | `l2d_viewer.py patches apply <key> <id>` | switch a patch on for one model; exit code 1 when it ends up not applied |
 | `l2d_viewer.py patches revert <key> <id>` | switch a patch off for one model; its files are deleted |
 | `l2d_viewer.py patches default <key> [<id>]` | forget your choice (one patch, or all): the patch default applies again |
@@ -72,6 +72,12 @@ States a patch shows for a model:
 7. `DEFAULT = True` only for a fix that makes the model look or move the way the game shows it (or would, for
    models no screen shows). A change of taste is `DEFAULT = False`.
 8. No game files in the repository: the patch computes everything from the game data at run time.
+9. Close every file you open (`with open(...)`). On Windows an open file stops the cleanup of a failed patch.
+10. `applies(key)` must not raise. A patch whose `applies` raises applies to no model and is listed as broken.
+11. Return plain JSON only (dict, list, text, number, bool, null): the result is stored in `patch-state.json`.
+
+The viewer reads the patch files once, when it starts: restart `serve` after you add or change a patch. Do not
+switch patches from the command line while an export of the same model runs.
 
 ### Template
 
@@ -112,7 +118,7 @@ def apply(ctx):
 |---|---|---|
 | `applied` | bool, required | true = the patch changed something |
 | `reason` | text, required when `applied` is false | why nothing was needed, with the measured number |
-| `textures` | `{index: path}` | texture `index` (0-based, as `ctx.rep["textures"]`) is replaced by `path` |
+| `textures` | `{"index": path}` | texture `index` (text, 0-based, as `ctx.rep["textures"]`) is replaced by `path` |
 | `motions` | `{clip name: entry or null}` | a clip is added or replaced; `null` removes it. Entry: `{"file": ctx.clip_rel(name), "duration": seconds, "loop": bool}` and any other fields |
 | `info` | dict | fields added to the composed model record (`model.json`). Fields of `extract.json` and `patches` are reserved |
 | `details` | dict | measurements, kept in `patch-state.json` and shown by `patches status`; not used by the viewer |

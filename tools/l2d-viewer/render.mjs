@@ -84,7 +84,8 @@ try {
   }, [job.warmupMaxLoops || 256, MAX_P]);
   const physicsPeriod = search.period, settleLoops = search.loops;
   const loopSteps = await A.page.evaluate(() => window.__r.N);
-  // whole cycles: round the requested loop count up; when that passes --max-seconds, down (at least one cycle)
+  // whole cycles: round the requested loop count up; when that passes --max-seconds, down. When not even one cycle
+  // fits in --max-seconds, the requested length stays and the seam gate fails (the PERIOD line says so)
   let frames = job.frames;
   if (physicsPeriod > 1 && (frames / loopSteps) % physicsPeriod) {
     const cycle = physicsPeriod * loopSteps;

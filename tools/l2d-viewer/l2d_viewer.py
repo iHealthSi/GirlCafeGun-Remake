@@ -496,12 +496,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(400, {"error": "unknown patch"})
             if on not in (True, False, None):
                 return self.send_json(400, {"error": "on: true, false or null (the default)"})
-            if busy_job(self):                         # an export or the bulk unpack reads model folders unlocked
-                return self.send_json(409, {"error": busy_job(self) + " is running"})
-            patching.set_choice(a.cache, key, pid, on)
-            return self.send_json(200, model_payload(a, key, ensure_extracted(a, key)))
+            job = busy_job(self)                   # an export or the bulk unpack reads model folders unlocked
+            if job:
+                return self.send_json(409, {"error": job + " is running"})
+            if not catalog.find_bundle(bundle_roots(a), key):
+                return self.send_json(404, {"error": "no bundle " + key})
+            try:
+                patching.set_choice(a.cache, key, pid, on)
+                return self.send_json(200, model_payload(a, key, ensure_extracted(a, key)))
+            except Exception as e:                 # e.g. the model folder lock timed out
+                traceback.print_exc()
+                return self.send_json(500, {"error": "%s: %s" % (type(e).__name__, e)})
         if self.path == "/api/clear":              # Settings: delete the unpacked models and thumbnails
-            if busy_job(self):
+            if busy_job(self) is not None:
                 return self.send_json(409, {"error": "an unpack or export is running"})
             with _extract_lock:
                 clear_cache(a)
@@ -601,13 +608,17 @@ def cmd_extract(args):
              ", ".join(applied) or "none"))
 
 
-def print_patch_status(key, rep):
+def print_patch_status(key, rep, state=None):
     rows = rep.get("patches") or []
     if not rows:
         print("%s: no patch applies" % key)
     for p in rows:
         print("%-14s %-18s v%-3d %-11s %s%s" % (key, p["id"], p["version"], p["state"], p["title"],
                                                 (" (" + p["reason"] + ")") if p.get("reason") else ""))
+        det = ((state or {}).get(p["id"]) or {}).get("details")
+        if det:
+            text = json.dumps(det, ensure_ascii=False)
+            print("%14s details: %s" % ("", text if len(text) <= 300 else text[:297] + "..."))
 
 
 def cmd_patches(args):
@@ -650,8 +661,9 @@ def cmd_patches(args):
         targets = [pid] if pid else [p.id for p in plist]
         for t in targets:
             patching.set_choice(args.cache, args.key, t, {"apply": True, "revert": False}.get(args.patch_cmd))
-    rep = patching.model_record(ensure_extracted(args, args.key))
-    print_patch_status(args.key, rep)
+    out = ensure_extracted(args, args.key)
+    rep = patching.model_record(out)
+    print_patch_status(args.key, rep, patching.load_state(out))
     if pid:
         row = next((p for p in rep.get("patches", []) if p["id"] == pid), None)
         if args.patch_cmd == "apply" and (not row or row["state"] != "applied"):

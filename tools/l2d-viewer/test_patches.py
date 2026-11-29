@@ -228,6 +228,82 @@ class Framework(unittest.TestCase):
         ok, msg = patching.check(self.ids["sneaky"], KEY, self.out, self.bundle)
         self.assertFalse(ok)
 
+    def extra(self, name, src):
+        """Discover the shared test patches plus one more file."""
+        with open(os.path.join(self.pdir, name), "w") as f:
+            f.write(textwrap.dedent(src))
+        plist, errors = patching.discover(self.pdir)
+        return plist, {p.id: p for p in plist}
+
+    def test_a_raising_applies_breaks_no_model(self):
+        del patching.RUNTIME_ERRORS[:]
+        plist, ids = self.extra("raises.py", '''
+            ID = "raises"
+            TITLE = "applies() raises"
+            DESCRIPTION = "x"
+            def applies(key):
+                return undefined_name
+            def apply(ctx):
+                return {"applied": False, "reason": "x"}
+        ''')
+        rec = self.sync(plist=plist)
+        self.assertNotIn("raises", [p["id"] for p in rec["patches"]])
+        self.assertEqual(self.state(rec, "good")["state"], "applied")
+        self.assertTrue(patching.in_sync(self.out, KEY, {}, plist))
+        self.assertTrue(any("applies() raised NameError" in e for e in patching.RUNTIME_ERRORS))
+        del patching.RUNTIME_ERRORS[:]
+
+    def test_a_result_that_is_not_json_fails_cleanly(self):
+        plist, ids = self.extra("notjson.py", '''
+            ID = "notjson"
+            TITLE = "Returns a set"
+            DESCRIPTION = "x"
+            def apply(ctx):
+                open(ctx.path("x.txt"), "w").close()
+                return {"applied": True, "info": {"s": {1, 2}}}
+        ''')
+        rec = self.sync(plist=plist)
+        st = self.state(rec, "notjson")
+        self.assertEqual(st["state"], "failed")
+        self.assertIn("plain JSON", st["reason"])
+        self.assertFalse(os.path.exists(os.path.join(self.out, "patches", "notjson")))
+        self.assertIn("notjson", patching.load_state(self.out))           # stored: not run again on every request
+        ok, msg = patching.check(ids["notjson"], KEY, self.out, self.bundle)
+        self.assertFalse(ok)
+        self.assertIn("plain JSON", msg)
+
+    def test_a_new_patch_shows_up_on_a_composed_model(self):
+        self.sync()
+        plist, ids = self.extra("later.py", '''
+            ID = "later"
+            TITLE = "Added later, off by default"
+            DESCRIPTION = "x"
+            DEFAULT = False
+            def apply(ctx):
+                return {"applied": False, "reason": "x"}
+        ''')
+        self.assertFalse(patching.in_sync(self.out, KEY, {}, plist))     # the listing lacks it
+        rec = self.sync(plist=plist)
+        self.assertEqual(self.state(rec, "later")["state"], "off")
+        self.assertTrue(patching.in_sync(self.out, KEY, {}, plist))
+        rec = self.sync(plist=self.plist)                                  # and goes again when it is removed
+        self.assertNotIn("later", [p["id"] for p in rec["patches"]])
+
+    def test_backslash_paths_are_refused(self):
+        plist, ids = self.extra("backslash.py", '''
+            import shutil
+            ID = "backslash"
+            TITLE = "Windows path"
+            DESCRIPTION = "x"
+            def apply(ctx):
+                shutil.copyfile(ctx.original(ctx.rep["textures"][0]), ctx.path("t.png"))
+                return {"applied": True, "textures": {"0": "patches/backslash/..\\\\..\\\\outside.png"}}
+        ''')
+        rec = self.sync({KEY: {"good": False}}, plist=plist)
+        st = self.state(rec, "backslash")
+        self.assertEqual(st["state"], "failed")
+        self.assertIn("forward slashes", st["reason"])
+
     def test_choices_survive_and_reset(self):
         cache = os.path.join(self.tmp, "cache")
         patching.set_choice(cache, KEY, "good", False)
