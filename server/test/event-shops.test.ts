@@ -91,6 +91,12 @@ describe("event shops kept open (OPEN_EVENT_SHOPS)", () => {
     });
     const common = () => [2, 3, 12, 17].map((id) => money(current(repository), id));
     const commonBefore = common();
+    const canonicalFurniture = new Map([
+      ["30003/30310", 4022],
+      ["30031/33132", 4112],
+      ["30023/32231", 2084],
+      ["30025/32518", 2014],
+    ]);
     const failures: string[] = [];
     let bought = 0;
     for (const shopId of OPEN_EVENT_SHOPS) {
@@ -104,7 +110,7 @@ describe("event shops kept open (OPEN_EVENT_SHOPS)", () => {
             ? 0
             : money(current(repository), config.moneyType2);
         try {
-          await repository.buyShopGoods(
+          const purchase = await repository.buyShopGoods(
             account,
             catalog,
             shopId,
@@ -113,6 +119,12 @@ describe("event shops kept open (OPEN_EVENT_SHOPS)", () => {
             NOW,
           );
           bought += 1;
+          const templateId = canonicalFurniture.get(`${shopId}/${config.goodsId}`);
+          if (
+            templateId !== undefined &&
+            !purchase.updatedFurniture.some((row) => row.templateId === templateId)
+          )
+            failures.push(`${shopId}/${config.goodsId}: furniture ${templateId}`);
           if (money(current(repository), config.moneyType) >= before)
             failures.push(`${config.goodsId}: not charged`);
           if (
@@ -125,18 +137,12 @@ describe("event shops kept open (OPEN_EVENT_SHOPS)", () => {
         }
       }
     }
-    // Known gap of the shop module, not of the event shops: these furniture items each match two furniture rows
-    // (a wall pair, Type 81/82, or a counter and its part, Type 58/59), and a shop buy grants an item that matches
-    // exactly one, so the buy is refused (unknown_goods) and charges nothing.
-    const pairs = ["30003/30310", "30031/33132", "30023/32231", "30025/32518"].map(
-      (goods) => `${goods}: ShopError: shop error: unknown_goods`,
-    );
-    expect(failures.sort()).toEqual(pairs.sort());
+    expect(failures).toEqual([]);
     expect(bought).toBe(
       [...OPEN_EVENT_SHOPS].reduce(
         (sum, id) => sum + catalog.goodsForShop(id).length,
         0,
-      ) - pairs.length,
+      ),
     );
     // Diamonds and gold were never spent (some goods give them).
     common().forEach((count, index) =>
