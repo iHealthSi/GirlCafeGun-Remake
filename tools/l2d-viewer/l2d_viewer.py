@@ -1,0 +1,866 @@
+"""GCG Live2D viewer: browse every girl's Live2D model as the game plays it, extract models, export loop videos.
+
+One entry point (Python 3.10+ with release/client/requirements.txt, for UnityPy):
+
+    python tools/l2d-viewer/l2d_viewer.py serve   --data DIR [--apk APK] [--open]  web UI at http://127.0.0.1:4330
+    python tools/l2d-viewer/l2d_viewer.py list    --data DIR [--girl 04] [--find TEXT]  catalog, one model per line
+    python tools/l2d-viewer/l2d_viewer.py extract --data DIR girl04/l2d8001 [--out DIR]  Cubism files (model3, physics3, motion3)
+    python tools/l2d-viewer/l2d_viewer.py export  --data DIR girl04/l2d8001 [--out DIR]  loop video (.webm, alpha) + gate report
+    python tools/l2d-viewer/l2d_viewer.py prepare --data DIR [--force] [--clear]        unpack every model once
+    python tools/l2d-viewer/l2d_viewer.py patches list | status KEY | apply KEY ID | revert KEY ID | default KEY
+                                                  | check ID --key KEY             asset fixes (PATCHES.md)
+    python tools/l2d-viewer/l2d_viewer.py check   DIR                                  rerun the gates on an export folder
+    python tools/l2d-viewer/l2d_viewer.py setup   --framework-src DIR                  build the Cubism framework modules
+
+--data is the game data folder (the app's files/ folder or the unpacked data packs: setting.u, lang.u, l2d/);
+GCG_DATA can replace it. --apk is the release APK (GCG_APK): it gives the card names and the Live2D bundles that
+only the APK holds. Everything the tool writes goes to tools/l2d-viewer/work/ (--cache, L2D_VIEWER_CACHE); the
+Live2D runtime files go to work/vendor/ (see README.md).
+"""
+import argparse
+import json
+import math
+import mimetypes
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+
+import catalog  # noqa: E402
+import game_data  # noqa: E402
+import patching  # noqa: E402
+
+WORK = os.environ.get("L2D_VIEWER_CACHE") or os.path.join(HERE, "work")
+VENDOR = os.path.join(HERE, "work", "vendor")
+DEFAULTS = {
+    "data": os.environ.get("GCG_DATA") or None,
+    "apk": os.environ.get("GCG_APK") or "",
+    "cache": WORK,
+    "core": os.path.join(VENDOR, "live2dcubismcore.min.js"),
+    "framework": os.path.join(VENDOR, "framework"),
+    "shaders": os.path.join(VENDOR, "shaders"),
+    "ffmpeg": shutil.which("ffmpeg") or "ffmpeg",
+    "node": shutil.which("node") or "node",
+}
+
+_extract_lock = threading.Lock()
+
+
+def add_common(ap):
+    ap.add_argument("--data", "--bundles", dest="bundles", default=DEFAULTS["data"],
+                    help="game data folder: the app's files/ folder or the unpacked data packs (setting.u, lang.u, "
+                         "l2d/girlNN/*.u); default $GCG_DATA")
+    ap.add_argument("--apk", default=DEFAULTS["apk"],
+                    help="release APK (default $GCG_APK): card names, and the Live2D bundles only the APK holds "
+                         "(custom girl Neptune, girl27; outfit girl07/l2d9101), copied to --apk-bundles on start")
+    ap.add_argument("--apk-bundles", default=None, help="where those bundles go (default <cache>/bundles-apk)")
+    ap.add_argument("--cache", default=DEFAULTS["cache"], help="where tables, extracted models and exports go")
+    ap.add_argument("--tables", default=None,
+                    help="folder of plain-text game tables (default: <cache>/tables, written from --data and --apk)")
+
+
+def bundle_roots(args):
+    return [args.bundles] + ([args.apk_bundles] if getattr(args, "apk_bundles", "") else [])
+
+
+APK_L2D = re.compile(r"assets/l2d/(girl\d+)/(l2d\w+\.u)$")
+
+
+def import_apk_bundles(args):
+    """Copy the Live2D bundles of the release APK that --data lacks into --apk-bundles (once; again when the
+    APK entry's size differs). Returns the keys copied now."""
+    if not getattr(args, "apk", "") or not os.path.isfile(args.apk) or not getattr(args, "apk_bundles", ""):
+        return []
+    import zipfile
+    done = []
+    with zipfile.ZipFile(args.apk) as z:
+        for info in z.infolist():
+            m = APK_L2D.match(info.filename)
+            if not m or not catalog.valid_key(m.group(1) + "/" + m.group(2)[:-2]) \
+                    or os.path.isfile(os.path.join(args.bundles, "l2d", m.group(1), m.group(2))):
+                continue
+            dst = os.path.join(args.apk_bundles, "l2d", m.group(1), m.group(2))
+            if os.path.isfile(dst) and os.path.getsize(dst) == info.file_size:
+                continue
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with z.open(info) as src, open(dst + ".tmp", "wb") as out:
+                shutil.copyfileobj(src, out)
+            os.replace(dst + ".tmp", dst)
+            done.append(m.group(1) + "/" + m.group(2)[:-2])
+    return done
+
+
+def model_dir(args, key):
+    return os.path.join(args.cache, "models", key)
+
+
+class _cache_lock:
+    """Cross-process lock for one model folder: the viewer, an export subprocess and the CLI may extract the same
+    model at once (the threading lock covers one process only). Exclusive-create of <folder>.lock; a lock older
+    than 10 minutes is left over from a killed process and is taken over."""
+
+    def __init__(self, folder, wait=300.0):
+        self.path, self.wait = folder + ".lock", wait
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        t0 = time.time()
+        while True:
+            try:
+                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - os.path.getmtime(self.path) > 600:
+                        os.remove(self.path)
+                        continue
+                except OSError:
+                    continue
+                if time.time() - t0 > self.wait:
+                    raise TimeoutError("model folder locked: " + self.path)
+                time.sleep(0.2)
+
+    def __exit__(self, *exc):
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+
+
+def model_keys(args):
+    return [g + "/" + s for g, s, _ in catalog.scan(bundle_roots(args))]
+
+
+def stale_layout(rep):
+    """extract.json of an older viewer that fixed base bodies inside the extractor's files (before patches)."""
+    return any(k in rep for k in ("borrowed", "variants", "baseBody"))
+
+
+def extract_current(out, bundle):
+    """True when out holds this extractor version's output of the current bundle."""
+    import unity_l2d
+    marker = os.path.join(out, "extract.json")
+    try:
+        with open(marker, encoding="utf-8") as f:
+            rep = json.load(f)
+        return rep.get("extractorVersion") == unity_l2d.EXTRACTOR_VERSION and not stale_layout(rep) \
+            and os.path.getmtime(marker) >= os.path.getmtime(bundle)
+    except (OSError, ValueError):
+        return False
+
+
+def is_current(args, key, choices=None):
+    """True when the model's cache folder is current: extractor output of the current bundle, and the wanted
+    patches applied (patching.in_sync)."""
+    out = model_dir(args, key)
+    bundle = catalog.find_bundle(bundle_roots(args), key)
+    if not bundle or not extract_current(out, bundle):
+        return False
+    return patching.in_sync(out, key, patching.load_choices(args.cache) if choices is None else choices)
+
+
+def cache_status(args):
+    keys = model_keys(args)
+    choices = patching.load_choices(args.cache)
+    size = 0
+    for sub in ("models", "thumbs"):
+        for root, _, files in os.walk(os.path.join(args.cache, sub)):
+            for f in files:
+                try:
+                    size += os.path.getsize(os.path.join(root, f))
+                except OSError:
+                    pass
+    return {"models": len(keys), "unpacked": sum(1 for k in keys if is_current(args, k, choices)), "bytes": size,
+            "cache": os.path.abspath(args.cache)}
+
+
+class Prepare:
+    """Unpack every model once, in the background (the Settings menu, or the first-run offer). One run at a time;
+    a model opened meanwhile waits only for the model being unpacked (the extract lock)."""
+    lock = threading.Lock()
+    state = {"state": "idle", "done": 0, "total": 0, "current": "", "errors": [], "force": False, "seconds": 0}
+    stop = False
+
+    @classmethod
+    def start(cls, args, force=False):
+        with cls.lock:
+            if cls.state["state"] == "running":
+                return False
+            cls.stop = False
+            cls.state = {"state": "running", "done": 0, "total": 0, "current": "", "errors": [], "force": force,
+                         "seconds": 0}
+        threading.Thread(target=cls.run, args=(args, force), daemon=True).start()
+        return True
+
+    @classmethod
+    def run(cls, args, force):
+        t0 = time.time()
+        st = cls.state
+        try:
+            keys = model_keys(args)
+            st["total"] = len(keys)
+            for k in keys:
+                if cls.stop:
+                    st["state"] = "stopped"
+                    return
+                st["current"] = k
+                try:
+                    if force or not is_current(args, k):
+                        ensure_extracted(args, k, force=force)
+                except Exception as e:   # one broken bundle must not stop the rest
+                    st["errors"].append("%s: %s: %s" % (k, type(e).__name__, e))
+                st["done"] += 1
+                st["seconds"] = round(time.time() - t0, 1)
+            st["state"] = "done"
+        except Exception as e:
+            st["errors"].append("%s: %s" % (type(e).__name__, e))
+            st["state"] = "failed"
+        finally:
+            st["current"] = ""
+            st["seconds"] = round(time.time() - t0, 1)
+
+
+def clear_cache(args):
+    """Delete the unpacked models and thumbnails (not the tables, the APK bundles or the exports)."""
+    for sub in ("models", "thumbs"):
+        shutil.rmtree(os.path.join(args.cache, sub), ignore_errors=True)
+
+
+def ensure_extracted(args, key, force=False):
+    """Extract the bundle of key (girlNN/l2dSUIT) into the cache once, then bring its patches to the wanted set
+    (patching.sync: base bodies get their outfit's clips, Lida's base body its skin tone; PATCHES.md). Returns the
+    folder; patching.model_record(folder) is what to show."""
+    import unity_l2d
+    bundle = catalog.find_bundle(bundle_roots(args), key)
+    if not bundle:
+        raise FileNotFoundError("no bundle %s in %s" % (key, bundle_roots(args)))
+    out = model_dir(args, key)
+    with _extract_lock, _cache_lock(out):
+        if force or not extract_current(out, bundle):
+            tmp = out + ".tmp"
+            shutil.rmtree(tmp, ignore_errors=True)
+            unity_l2d.extract(bundle, tmp)
+            shutil.rmtree(out, ignore_errors=True)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            os.replace(tmp, out)
+        patching.sync(out, key, bundle, patching.load_choices(args.cache))
+    return out
+
+
+def model_payload(args, key, d):
+    """What GET /api/model and POST /api/patch answer: the composed model record (extract.json + patches)."""
+    rep = patching.model_record(d)
+    rep.setdefault("patches", [])
+    anim = json.load(open(os.path.join(d, "animator.json"), encoding="utf-8"))
+    return {"key": key, "base": "/models/" + key + "/", "model3": rep["model3"], "extract": rep, "animator": anim,
+            "behaviour": catalog.behaviour(key, rep, anim, args.tables)}
+
+
+def busy_job(handler):
+    """The running job that reads model folders without the folder lock (an export or the bulk unpack), or None."""
+    if Prepare.state["state"] == "running":
+        return "the bulk unpack"
+    run = [j["id"] for j in handler.jobs.values() if j["state"] == "running"]
+    return ("export " + run[0]) if run else None
+
+
+# ------------------------------------------------------------------------------------------------ web server
+# POST /api/export limits (the page offers 1-60 s and 256-4096 px). 0 or absent = the export default.
+EXPORT_LIMITS = {"seconds": (0.5, 60, float), "fps": (1, 60, int), "width": (64, 4096, int), "height": (64, 4096, int)}
+# clip names and drawable ids from a request: no leading "-" (would read as a flag), no control characters,
+# no comma (the --hide list separator), no path separators
+SAFE_NAME = re.compile(r"[^\-\x00-\x1f,/\\][^\x00-\x1f,/\\]{0,127}\Z")
+
+
+def export_args(body):
+    """Checked export flags from a POST /api/export body; raises ValueError with the reason."""
+    key = body.get("key")
+    if not isinstance(key, str) or not catalog.valid_key(key):
+        raise ValueError("bad model key")
+    out = []
+    for k, (lo, hi, typ) in EXPORT_LIMITS.items():
+        v = body.get(k)
+        if v is None or v == 0:
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or (isinstance(v, float) and not math.isfinite(v)):
+            raise ValueError("%s: not a number" % k)
+        if not lo <= v <= hi or (typ is int and v != int(v)):
+            raise ValueError("%s: %s outside %s..%s" % (k, v, lo, hi) + (" (whole number)" if typ is int else ""))
+        out += ["--" + k, str(typ(v))]
+    motion = body.get("motion")
+    if motion:
+        if not isinstance(motion, str) or not SAFE_NAME.match(motion):
+            raise ValueError("motion: bad clip name")
+        out += ["--motion", motion]
+    hide = body.get("hide") or []
+    # the Layers panel sends every hidden mesh; models have up to ~900 meshes (girl05/l2d08: 874)
+    if not isinstance(hide, list) or len(hide) > 4096 or not all(isinstance(h, str) and SAFE_NAME.match(h) for h in hide):
+        raise ValueError("hide: list of at most 4096 drawable ids")
+    if hide:
+        out += ["--hide", ",".join(hide)]
+    if body.get("keepScenery") is True:
+        out += ["--no-auto-hide"]
+    return out
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "gcg-l2d/1"
+    args = None
+    jobs = {}
+    jobs_lock = threading.Lock()
+
+    def local_request(self):
+        """Host must name this server, and a browser Origin, when sent, too: a page on another site (or a DNS name
+        rebound to 127.0.0.1) cannot read the API or start exports."""
+        port = self.server.server_address[1]
+        hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
+        if port == 80:   # browsers leave the default port out of Host and Origin
+            hosts |= {"127.0.0.1", "localhost"}
+        if (self.headers.get("Host") or "") not in hosts:
+            return False
+        origin = self.headers.get("Origin")
+        return origin is None or origin in {"http://" + h for h in hosts}
+
+    def log_message(self, fmt, *a):
+        if "/api/" in (self.path or ""):
+            sys.stderr.write("%s %s\n" % (self.address_string(), fmt % a))
+
+    def send_json(self, code, obj):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_file(self, path, cache=False):
+        if not os.path.isfile(path):
+            return self.send_json(404, {"error": "not found", "path": self.path})
+        ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        if path.endswith((".js", ".mjs")):
+            ctype = "text/javascript; charset=utf-8"
+        elif path.endswith(".moc3"):
+            ctype = "application/octet-stream"
+        elif path.endswith((".vert", ".frag")):
+            ctype = "text/plain; charset=utf-8"
+        with open(path, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "max-age=3600" if cache else "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
+
+    @staticmethod
+    def inside(root, rel):
+        p = os.path.abspath(os.path.join(root, rel))
+        return p if p.startswith(os.path.abspath(root) + os.sep) else None
+
+    def do_GET(self):
+        a = self.args
+        u = urllib.parse.urlparse(self.path)
+        path = urllib.parse.unquote(u.path)
+        q = urllib.parse.parse_qs(u.query)
+        if not self.local_request():
+            return self.send_json(403, {"error": "not a local request"})
+        try:
+            if path == "/favicon.ico":
+                self.send_response(204)
+                self.end_headers()
+                return
+            if path in ("/", "/index.html"):
+                return self.send_file(os.path.join(HERE, "web", "index.html"))
+            if path.startswith("/web/"):
+                p = self.inside(os.path.join(HERE, "web"), path[5:])
+                return self.send_file(p) if p else self.send_json(403, {"error": "outside"})
+            if path == "/core/live2dcubismcore.min.js":
+                if not os.path.isfile(a.core):
+                    return self.send_json(404, {"error": "Cubism core missing", "file": a.core})
+                return self.send_file(a.core, cache=True)
+            if path.startswith("/fw/"):
+                p = self.inside(a.framework, path[4:])
+                return self.send_file(p, cache=True) if p else self.send_json(403, {"error": "outside"})
+            if path.startswith("/shaders/"):
+                p = self.inside(a.shaders, path[9:])
+                return self.send_file(p, cache=True) if p else self.send_json(403, {"error": "outside"})
+            if path == "/api/catalog":
+                return self.send_json(200, catalog.build(bundle_roots(a), a.cache, a.tables))
+            if path.startswith("/api/model/"):
+                key = path[len("/api/model/"):].strip("/")
+                if not catalog.valid_key(key):
+                    return self.send_json(400, {"error": "bad model key"})
+                d = ensure_extracted(a, key, force="force" in q)
+                return self.send_json(200, model_payload(a, key, d))
+            if path == "/api/patches":
+                return self.send_json(200, {"patches": [p.summary() for p in patching.all_patches()],
+                                            "errors": patching.discovery_errors()})
+            if path.startswith("/models/"):
+                p = self.inside(os.path.join(a.cache, "models"), path[len("/models/"):])
+                return self.send_file(p) if p else self.send_json(403, {"error": "outside"})
+            if path.startswith("/api/thumb/"):
+                key = path[len("/api/thumb/"):].strip("/")
+                if not catalog.valid_key(key):
+                    return self.send_json(400, {"error": "bad model key"})
+                p = catalog.thumbnail(a.bundles, a.cache, key)
+                return self.send_file(p, cache=True) if p else self.send_json(404, {"error": "no thumbnail"})
+            if path.startswith("/api/zip/"):
+                key = path[len("/api/zip/"):].strip("/")
+                if not catalog.valid_key(key):
+                    return self.send_json(400, {"error": "bad model key"})
+                import io
+                import zipfile
+                d = ensure_extracted(a, key)
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                    for root, _, files in os.walk(d):
+                        for fn in files:
+                            full = os.path.join(root, fn)
+                            z.write(full, os.path.join(key.replace("/", "-"), os.path.relpath(full, d)))
+                data = buf.getvalue()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", 'attachment; filename="%s.zip"' % key.replace("/", "-"))
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if path == "/api/cache":
+                return self.send_json(200, dict(cache_status(a), prepare=Prepare.state))
+            if path.startswith("/api/job/"):
+                j = self.jobs.get(path[len("/api/job/"):])
+                return self.send_json(200, j) if j else self.send_json(404, {"error": "no such job"})
+            if path.startswith("/exports/"):
+                p = self.inside(os.path.join(a.cache, "exports"), path[len("/exports/"):])
+                return self.send_file(p) if p else self.send_json(403, {"error": "outside"})
+            return self.send_json(404, {"error": "not found"})
+        except FileNotFoundError as e:
+            return self.send_json(404, {"error": str(e)})
+        except Exception as e:
+            traceback.print_exc()
+            return self.send_json(500, {"error": "%s: %s" % (type(e).__name__, e)})
+
+    def do_POST(self):
+        a = self.args
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self.send_json(400, {"error": "bad Content-Length"})
+        if n < 0 or n > 20_000_000:
+            return self.send_json(413 if n > 0 else 400, {"error": "bad body size"})
+        # read the body before any refusal: a socket closed with unread data is reset on Windows, and the client
+        # then sees a broken connection instead of the 403
+        raw = self.rfile.read(n) or b""
+        if not self.local_request():
+            return self.send_json(403, {"error": "not a local request"})
+        if self.path.startswith("/api/thumb/"):
+            key = self.path[len("/api/thumb/"):].strip("/")
+            head = b"data:image/png;base64,"
+            if not catalog.valid_key(key) or not raw.startswith(head):
+                return self.send_json(400, {"error": "bad thumbnail"})
+            import base64
+            p = os.path.join(a.cache, "thumbs", key + ".png")
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(base64.b64decode(raw[len(head):]))
+            return self.send_json(200, {"ok": True})
+        try:
+            body = json.loads(raw or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("not an object")
+        except ValueError as e:
+            return self.send_json(400, {"error": "bad JSON: %s" % e})
+        if self.path == "/api/prepare":            # Settings: unpack every model (force: again)
+            if not Prepare.start(a, force=body.get("force") is True):
+                return self.send_json(409, {"error": "already unpacking"})
+            return self.send_json(200, Prepare.state)
+        if self.path == "/api/prepare/stop":
+            Prepare.stop = True
+            return self.send_json(200, Prepare.state)
+        if self.path == "/api/patch":              # Patches panel: switch one patch of one model
+            key, pid, on = body.get("key"), body.get("id"), body.get("on")
+            if not isinstance(key, str) or not catalog.valid_key(key):
+                return self.send_json(400, {"error": "bad model key"})
+            if not isinstance(pid, str) or pid not in {p.id for p in patching.all_patches()}:
+                return self.send_json(400, {"error": "unknown patch"})
+            if on not in (True, False, None):
+                return self.send_json(400, {"error": "on: true, false or null (the default)"})
+            job = busy_job(self)                   # an export or the bulk unpack reads model folders unlocked
+            if job:
+                return self.send_json(409, {"error": job + " is running"})
+            if not catalog.find_bundle(bundle_roots(a), key):
+                return self.send_json(404, {"error": "no bundle " + key})
+            try:
+                patching.set_choice(a.cache, key, pid, on)
+                return self.send_json(200, model_payload(a, key, ensure_extracted(a, key)))
+            except Exception as e:                 # e.g. the model folder lock timed out
+                traceback.print_exc()
+                return self.send_json(500, {"error": "%s: %s" % (type(e).__name__, e)})
+        if self.path == "/api/clear":              # Settings: delete the unpacked models and thumbnails
+            if busy_job(self) is not None:
+                return self.send_json(409, {"error": "an unpack or export is running"})
+            with _extract_lock:
+                clear_cache(a)
+            return self.send_json(200, cache_status(a))
+        if self.path == "/api/export":
+            try:
+                flags = export_args(body)
+            except (ValueError, TypeError, OverflowError) as e:
+                return self.send_json(400, {"error": str(e)})
+            key = body["key"]
+            with self.jobs_lock:   # one export at a time: each one runs a browser and ffmpeg
+                busy = [j["id"] for j in self.jobs.values() if j["state"] == "running"]
+                if busy:
+                    return self.send_json(409, {"error": "an export is running: " + busy[0]})
+                jid = "%s-%d" % (key.replace("/", "-"), int(time.time()))
+                out = os.path.join(a.cache, "exports", jid)
+                cmd = ([sys.executable, os.path.abspath(__file__), "export", key, "--out", out,
+                       "--data", a.bundles, "--apk", a.apk or "", "--apk-bundles", a.apk_bundles,
+                       "--cache", a.cache, "--core", a.core, "--framework", a.framework, "--shaders", a.shaders]
+                       + (["--tables", a.tables] if a.tables else []) + flags)
+                job = {"id": jid, "key": key, "state": "running", "log": "", "out": "/exports/" + jid + "/"}
+                self.jobs[jid] = job
+
+            def run():
+                state = "failed"
+                try:
+                    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                         encoding="utf-8", errors="replace")
+                    for line in p.stdout:
+                        job["log"] += line
+                    p.wait()
+                    state = "done" if p.returncode == 0 else "failed"
+                    rp = os.path.join(out, "report.json")
+                    if os.path.isfile(rp):
+                        job["report"] = json.load(open(rp, encoding="utf-8"))
+                except Exception as e:
+                    job["log"] += "\n%s: %s\n" % (type(e).__name__, e)
+                finally:
+                    job["state"] = state   # never left "running": that would block every later export
+
+            threading.Thread(target=run, daemon=True).start()
+            return self.send_json(200, job)
+        return self.send_json(404, {"error": "not found"})
+
+
+def cmd_serve(args):
+    Handler.args = args
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print("GCG Live2D viewer: http://127.0.0.1:%d  (Ctrl+C to stop)" % args.port, flush=True)
+    if args.open:
+        import webbrowser
+        webbrowser.open("http://127.0.0.1:%d/" % args.port)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+def cmd_list(args):
+    cat = catalog.build(bundle_roots(args), args.cache, args.tables)
+    rows = cat["models"]
+    if args.girl:
+        g = args.girl if args.girl.startswith("girl") else "girl%02d" % int(args.girl)
+        rows = [r for r in rows if r["girl"] == g]
+    if args.find:
+        t = args.find.lower()
+        rows = [r for r in rows if t in json.dumps(r, ensure_ascii=False).lower()]
+    for r in rows:
+        print("%-16s %-24s %-28s %s" % (r["key"], r.get("girlName", ""), r.get("name", ""), r.get("kind", "")))
+    print("%d models" % len(rows))
+
+
+def cmd_extract(args):
+    if args.no_patches:   # the bundle as it is: no patch (a base body without the borrowed clips)
+        import unity_l2d
+        if not args.out:
+            sys.exit("FAIL: --no-patches needs --out")
+        if os.path.exists(args.out) and os.listdir(args.out):
+            sys.exit("FAIL: --out %s is not empty" % args.out)
+        bundle = catalog.find_bundle(bundle_roots(args), args.key)
+        if not bundle:
+            sys.exit("FAIL: no bundle " + args.key)
+        rep = unity_l2d.extract(bundle, args.out)
+        print("EXTRACT OK %s -> %s (%d motions, %d physics settings, %d warnings)"
+              % (args.key, args.out, len(rep["motions"]), rep["physicsSettings"], len(rep["warnings"])))
+        return 0
+    d = ensure_extracted(args, args.key, force=True)
+    if args.out:
+        if os.path.exists(args.out) and os.listdir(args.out):
+            sys.exit("FAIL: --out %s is not empty" % args.out)
+        shutil.copytree(d, args.out, dirs_exist_ok=True)
+        d = args.out
+    rep = patching.model_record(d)
+    applied = [p["id"] for p in rep.get("patches", []) if p.get("state") == "applied"]
+    print("EXTRACT OK %s -> %s (%d motions, %d physics settings, %d warnings; model file %s; patches: %s)"
+          % (args.key, d, len(rep["motions"]), rep["physicsSettings"], len(rep["warnings"]), rep["model3"],
+             ", ".join(applied) or "none"))
+
+
+def print_patch_status(key, rep, state=None):
+    rows = rep.get("patches") or []
+    if not rows:
+        print("%s: no patch applies" % key)
+    for p in rows:
+        print("%-14s %-18s v%-3d %-11s %s%s" % (key, p["id"], p["version"], p["state"], p["title"],
+                                                (" (" + p["reason"] + ")") if p.get("reason") else ""))
+        det = ((state or {}).get(p["id"]) or {}).get("details")
+        if det:
+            text = json.dumps(det, ensure_ascii=False)
+            print("%14s details: %s" % ("", text if len(text) <= 300 else text[:297] + "..."))
+
+
+def cmd_patches(args):
+    """patches list | status KEY | apply KEY ID | revert KEY ID | default KEY [ID] | check ID --key KEY."""
+    plist = patching.all_patches()
+    if args.patch_cmd == "list":
+        for p in plist:
+            print("%-18s order %-4d %-11s v%-3d %s" % (p.id, p.order, "default on" if p.default else "default off",
+                                                       p.version, p.title))
+            print("%18s %s" % ("", p.description))
+        for e in patching.discovery_errors():
+            print("BROKEN " + e)
+        print("%d patches in %s" % (len(plist), patching.PATCH_DIR))
+        return 1 if patching.discovery_errors() else 0
+    if not catalog.valid_key(args.key):
+        sys.exit("bad model key " + args.key)
+    ids = {p.id: p for p in plist}
+    pid = getattr(args, "id", None)
+    if pid and pid not in ids:
+        sys.exit("unknown patch %s (patches list)" % pid)
+    if args.patch_cmd == "check":
+        bundle = catalog.find_bundle(bundle_roots(args), args.key)
+        if not bundle:
+            print("PATCH FAIL no bundle " + args.key)
+            return 1
+        if not ids[pid].applies(args.key):
+            print("PATCH FAIL %s does not apply to %s (applies())" % (pid, args.key))
+            return 1
+        import unity_l2d
+        tmp = os.path.join(args.cache, "patch-check")
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            unity_l2d.extract(bundle, tmp)
+            ok, msg = patching.check(ids[pid], args.key, tmp, bundle)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        print(("PATCH OK %s %s: " if ok else "PATCH FAIL %s %s: ") % (pid, args.key) + msg)
+        return 0 if ok else 1
+    if args.patch_cmd in ("apply", "revert", "default"):
+        targets = [pid] if pid else [p.id for p in plist]
+        for t in targets:
+            patching.set_choice(args.cache, args.key, t, {"apply": True, "revert": False}.get(args.patch_cmd))
+    out = ensure_extracted(args, args.key)
+    rep = patching.model_record(out)
+    print_patch_status(args.key, rep, patching.load_state(out))
+    if pid:
+        row = next((p for p in rep.get("patches", []) if p["id"] == pid), None)
+        if args.patch_cmd == "apply" and (not row or row["state"] != "applied"):
+            return 1
+        if args.patch_cmd == "revert" and row and row["state"] == "applied":
+            return 1
+    return 0
+
+
+def cmd_export(args):
+    import export
+    return export.run(args, ensure_extracted)
+
+
+def cmd_prepare(args):
+    """Unpack every model once (--force: again), so the page opens each model at once. Last line: PREPARE OK."""
+    if args.clear:
+        clear_cache(args)
+        print("CLEARED " + os.path.join(args.cache, "models"))
+    keys = model_keys(args)
+    t0, errors = time.time(), []
+    for n, k in enumerate(keys, 1):
+        try:
+            if args.force or not is_current(args, k):
+                ensure_extracted(args, k, force=args.force)
+                print("[%d/%d] %s (%.0f s)" % (n, len(keys), k, time.time() - t0), flush=True)
+        except Exception as e:
+            errors.append(k)
+            print("[%d/%d] %s FAILED %s: %s" % (n, len(keys), k, type(e).__name__, e), flush=True)
+    st = cache_status(args)
+    print("PREPARE %s %d of %d models unpacked, %.0f MB, %.0f s%s" % (
+        "OK" if not errors else "DONE WITH ERRORS", st["unpacked"], st["models"], st["bytes"] / 1e6,
+        time.time() - t0, (": " + ", ".join(errors)) if errors else ""))
+    return 1 if errors else 0
+
+
+def cmd_check(args):
+    """Files-only check of an export folder: report says pass, the .webm decodes as VP9 with alpha and has the
+    reported frame count, the .png exists. Last line: CHECK OK ... or CHECK FAIL <why>."""
+    rp = os.path.join(args.dir, "report.json")
+    if not os.path.isfile(rp):
+        print("CHECK FAIL no report.json in " + args.dir)
+        return 1
+    rep = json.load(open(rp, encoding="utf-8"))
+    bad = [k for k, v in rep.get("gates", {}).items() if not v.get("pass")]
+    for f in (rep.get("webm"), rep.get("png")):
+        if not f or not os.path.isfile(f):
+            print("CHECK FAIL missing file " + str(f))
+            return 1
+    probe = shutil.which("ffprobe") or "ffprobe"
+    r = subprocess.run([probe, "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
+                        "stream=codec_name,width,height,nb_read_frames:stream_tags", "-of", "json", rep["webm"]],
+                       capture_output=True, text=True)
+    try:
+        st = json.loads(r.stdout)["streams"][0]
+    except Exception:
+        print("CHECK FAIL ffprobe could not read " + rep["webm"])
+        return 1
+    tags = {k.lower(): v for k, v in (st.get("tags") or {}).items()}
+    if st.get("codec_name") != "vp9" or str(tags.get("alpha_mode")) != "1":
+        print("CHECK FAIL not VP9 with alpha: %s alpha_mode=%s" % (st.get("codec_name"), tags.get("alpha_mode")))
+        return 1
+    if int(st.get("nb_read_frames", 0)) != rep["frames"]:
+        print("CHECK FAIL frames %s, report says %s" % (st.get("nb_read_frames"), rep["frames"]))
+        return 1
+    if bad or not rep.get("pass"):
+        print("CHECK FAIL gates: " + ", ".join(bad))
+        return 1
+    print("CHECK OK %s %dx%d %d frames %.2f s" % (rep["webm"].replace("\\", "/"), st["width"], st["height"],
+                                                  rep["frames"], rep["frames"] / rep["fps"]))
+    return 0
+
+
+def cmd_setup(args):
+    node = args.node
+    r = subprocess.run([node, os.path.join(HERE, "build_framework.mjs"), "--src", args.framework_src,
+                        "--out", args.framework])
+    if r.returncode:
+        sys.exit("FAIL: framework build")
+    # the WebGL shaders sit next to src/ in the framework repository (Shaders/WebGL)
+    shaders = os.path.join(os.path.dirname(os.path.abspath(args.framework_src)), "Shaders", "WebGL")
+    if not os.path.isdir(shaders):
+        sys.exit("FAIL: no Shaders/WebGL next to " + args.framework_src)
+    shutil.copytree(shaders, args.shaders, dirs_exist_ok=True)
+    if not os.path.isfile(DEFAULTS["core"]):
+        print("note: put live2dcubismcore.min.js (Cubism Core for Web) at " + DEFAULTS["core"])
+    print("SETUP OK")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("serve")
+    add_common(s)
+    s.add_argument("--port", type=int, default=4330)
+    s.add_argument("--open", action="store_true", help="open the page in the default browser")
+    for k in ("core", "framework", "shaders"):
+        s.add_argument("--" + k, default=DEFAULTS[k])
+    s.set_defaults(fn=cmd_serve)
+
+    s = sub.add_parser("list")
+    add_common(s)
+    s.add_argument("--girl")
+    s.add_argument("--find")
+    s.set_defaults(fn=cmd_list)
+
+    s = sub.add_parser("extract")
+    add_common(s)
+    s.add_argument("key", help="girlNN/l2dSUIT, e.g. girl04/l2d8001")
+    s.add_argument("--out", help="copy the model folder here (must be empty or new)")
+    s.add_argument("--no-patches", action="store_true",
+                   help="the bundle as it is, without patches (a base body l2d00 then keeps its single test clip)")
+    s.set_defaults(fn=cmd_extract)
+
+    s = sub.add_parser("patches", help="asset fixes applied after extraction (PATCHES.md)")
+    ps = s.add_subparsers(dest="patch_cmd", required=True)
+    t = ps.add_parser("list", help="every patch: id, order, default, version, title")
+    t.set_defaults(fn=cmd_patches)
+    for name, hlp in (("status", "the patches of one model"), ("apply", "switch a patch on for one model"),
+                      ("revert", "switch a patch off for one model (its files are removed)"),
+                      ("default", "back to the patch defaults for one model (one patch or all)")):
+        t = ps.add_parser(name, help=hlp)
+        add_common(t)
+        t.add_argument("key", help="girlNN/l2dSUIT")
+        if name in ("apply", "revert"):
+            t.add_argument("id", help="patch id (patches list)")
+        elif name == "default":
+            t.add_argument("id", nargs="?", help="patch id; all patches when left out")
+        t.set_defaults(fn=cmd_patches)
+    t = ps.add_parser("check", help="apply, compose and revert one patch on a fresh extraction: PATCH OK or FAIL")
+    add_common(t)
+    t.add_argument("id", help="patch id")
+    t.add_argument("--key", required=True, help="a model the patch applies to, e.g. girl11/l2d00")
+    t.set_defaults(fn=cmd_patches)
+
+    s = sub.add_parser("export")
+    add_common(s)
+    s.add_argument("key", help="girlNN/l2dSUIT, e.g. girl04/l2d8001")
+    s.add_argument("--out", help="output folder (default <cache>/exports/<girl>-<suit>)")
+    s.add_argument("--motion", help="clip to loop (default: the model's idle clip)")
+    s.add_argument("--seconds", type=float, default=0, help="loop length (default: whole idle cycles, ~6 s)")
+    s.add_argument("--fps", type=int, default=60)
+    s.add_argument("--width", type=int, default=0, help="output width (default: fit 1600 px height)")
+    s.add_argument("--height", type=int, default=1600)
+    s.add_argument("--hide", default="", help="comma list of drawable ids to hide (scenery)")
+    s.add_argument("--no-auto-hide", action="store_true", help="keep drawables the scenery rule would hide")
+    s.add_argument("--keep-frames", action="store_true")
+    s.add_argument("--warmup-periods", type=int, default=8,
+                   help="minimum clip periods of physics warm-up; the warm-up then goes on until the physics repeats")
+    s.add_argument("--warmup-max-loops", type=int, default=256,
+                   help="give up waiting for the physics to repeat after this many clip loops")
+    s.add_argument("--max-seconds", type=float, default=30,
+                   help="longest video when the physics cycle spans several clip loops")
+    s.add_argument("--seam-max-diff", type=int, default=0,
+                   help="seam gate: largest RGBA difference allowed between the extra frame and frame 0 (default 0)")
+    s.add_argument("--port", type=int, default=0, help="port of the private render server (0 = any)")
+    for k in ("core", "framework", "shaders", "ffmpeg", "node"):
+        s.add_argument("--" + k, default=DEFAULTS[k])
+    s.set_defaults(fn=cmd_export)
+
+    s = sub.add_parser("prepare", help="unpack every model once")
+    add_common(s)
+    s.add_argument("--force", action="store_true", help="unpack again even when the cache is current")
+    s.add_argument("--clear", action="store_true", help="delete the unpacked models and thumbnails first")
+    s.set_defaults(fn=cmd_prepare)
+
+    s = sub.add_parser("check")
+    s.add_argument("dir")
+    s.set_defaults(fn=cmd_check)
+
+    s = sub.add_parser("setup")
+    s.add_argument("--framework-src", required=True, help="the src folder of CubismWebFramework")
+    s.add_argument("--framework", default=DEFAULTS["framework"])
+    s.add_argument("--shaders", default=DEFAULTS["shaders"])
+    s.add_argument("--node", default=DEFAULTS["node"])
+    s.set_defaults(fn=cmd_setup)
+
+    args = ap.parse_args()
+    if hasattr(args, "bundles"):                     # the commands that read game data
+        if not args.bundles or not os.path.isdir(os.path.join(args.bundles, "l2d")):
+            sys.exit("Give the game data folder: --data <folder with setting.u, lang.u and l2d/> (or set GCG_DATA)."
+                     + ("" if not args.bundles else " No l2d/ in " + args.bundles))
+        if args.apk and not os.path.isfile(args.apk):
+            sys.exit("--apk: no file " + args.apk)
+        args.apk_bundles = args.apk_bundles or os.path.join(args.cache, "bundles-apk")
+        if args.tables is None:
+            args.tables = game_data.materialize(args.bundles, os.path.join(args.cache, "tables"), args.apk or None,
+                                                log=lambda s: print("tables: " + s, file=sys.stderr))
+        try:
+            for k in import_apk_bundles(args):
+                print("APK bundle copied: " + k, file=sys.stderr)
+        except Exception as e:   # a broken APK must not stop the viewer: the data folder's bundles still work
+            print("APK bundles skipped (%s): %s" % (args.apk, e), file=sys.stderr)
+    rc = args.fn(args)
+    sys.exit(rc or 0)
+
+
+if __name__ == "__main__":
+    main()
