@@ -91,6 +91,14 @@ it("persists player and task changes atomically", async () => {
           DAILY_MISSION_ACTIVE_AWARD_TASK_ID,
         ].map((id) => [String(makeDailyMissionTaskId(id)), 0]),
       ),
+      // Daily girl mission: today's girl (5, 20000) and mission (5, 20001),
+      // mission rows 1-7 and the start cartoon flag (29, 100) cleared.
+      ...Object.fromEntries(
+        [1, 2, 3, 4, 5, 6, 7].map((id) => [String(makeDailyMissionTaskId(id)), 0]),
+      ),
+      [String(makeDailyMissionTaskId(20_000))]: expect.any(Number),
+      [String(makeDailyMissionTaskId(20_001))]: expect.any(Number),
+      [String((29 << 16) | 100)]: 0,
       // Event page achievements a new player already has progress 1 on:
       // card level (10-12), girl affection (45-48), cafe level (95) and
       // commander level (100).
