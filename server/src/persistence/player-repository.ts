@@ -2275,8 +2275,8 @@ function awardMoneyId(genre: number, detail: number): number | null {
               : genre === 15 && detail === CLUB_COIN_ITEM_DETAIL
                 ? MONEY_CLUB_COIN
                 : genre === 15 && detail === YEN_ITEM_DETAIL
-                ? MONEY_YEN
-                : null;
+                  ? MONEY_YEN
+                  : null;
 }
 
 /**
