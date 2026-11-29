@@ -7965,10 +7965,18 @@ export class PlayerRepository {
     dailyBonusApplied: boolean,
     keyItem: BaseAward | null,
     promiseFight?: PromiseFightEvent,
+    options: { runs?: number; dailyBonusCount?: number } = {},
   ): Promise<BountySettlement> {
     let player: Player | undefined;
     let experienceUpdate: PlayerExperienceUpdate | undefined;
     let energyCost = 0;
+    // One fight can pay several clears (bounty-data.ts rollBountyRuns): every
+    // cost and every counter below is the sum of `runs` single clears.
+    const runs = Math.max(1, Math.floor(options.runs ?? 1));
+    const dailyBonusCount = Math.min(
+      runs,
+      Math.max(0, Math.floor(options.dailyBonusCount ?? (dailyBonusApplied ? 1 : 0))),
+    );
     const updatedItemGuids = new Set<number>();
     const updatedMoneyIds = new Set<number>();
     const updatedGirlIds = new Set<number>();
@@ -7979,21 +7987,47 @@ export class PlayerRepository {
       const now = Date.now();
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
 
-      energyCost = effectiveBountyEnergyCost(level, player.level);
-      let vigour = player.money.find(({ id }) => id === MONEY_VIGOUR);
-      const available = vigour?.count ?? 0;
-      if (available < energyCost) {
-        throw new InsufficientVigourError(energyCost, available);
+      // Clear by clear, as single fights in a row: each clear costs the vigour of
+      // the level the player has then (half below 35) and then pays its exp,
+      // whose level-ups refill vigour. Awards and counters do not touch either.
+      const experienceUpdates: PlayerExperienceUpdate[] = [];
+      for (let run = 0; run < runs; run += 1) {
+        const runCost = effectiveBountyEnergyCost(level, player.level);
+        let vigour = player.money.find(({ id }) => id === MONEY_VIGOUR);
+        const available = vigour?.count ?? 0;
+        if (available < runCost) {
+          throw new InsufficientVigourError(
+            energyCost + runCost,
+            available + energyCost,
+          );
+        }
+        if (!vigour) {
+          vigour = { id: MONEY_VIGOUR, count: 0 };
+          player.money.push(vigour);
+        }
+        vigour.count -= runCost;
+        energyCost += runCost;
+        experienceUpdates.push(applyPlayerExperience(player, level.masterExp));
       }
-      if (!vigour) {
-        vigour = { id: MONEY_VIGOUR, count: 0 };
-        player.money.push(vigour);
-      }
-      vigour.count -= energyCost;
       updatedMoneyIds.add(MONEY_VIGOUR);
+      const firstUpdate = experienceUpdates[0]!;
+      const lastUpdate = experienceUpdates.at(-1)!;
+      const runExperience: PlayerExperienceUpdate = {
+        previousLevel: firstUpdate.previousLevel,
+        previousExperience: firstUpdate.previousExperience,
+        addedExperience: experienceUpdates.reduce(
+          (sum, u) => sum + u.addedExperience,
+          0,
+        ),
+        level: lastUpdate.level,
+        experience: lastUpdate.experience,
+        levelsGained: experienceUpdates.reduce((sum, u) => sum + u.levelsGained, 0),
+        vigourRecovery: experienceUpdates.reduce((sum, u) => sum + u.vigourRecovery, 0),
+      };
 
       if (keyItem) {
-        const [genre, detail, particular, templateLevel, count] = keyItem;
+        const [genre, detail, particular, templateLevel, keyCount] = keyItem;
+        const count = keyCount * runs;
         const item = player.inventory.find(
           (candidate) =>
             !isInventoryInstance(candidate) &&
@@ -8026,38 +8060,39 @@ export class PlayerRepository {
         level.difficulty,
       );
       const dailyTaskId = String(makeBountyDailyTaskId(level.eventType));
-      if (dailyBonusApplied) {
+      if (dailyBonusCount > 0) {
         player.taskValues[dailyTaskId] = Math.max(
           0,
-          (player.taskValues[dailyTaskId] ?? 0) - 1,
+          (player.taskValues[dailyTaskId] ?? 0) - dailyBonusCount,
         );
       }
       const completionKey = `${level.activityId}:${level.difficulty}`;
       player.bounty!.completionCounts[completionKey] =
-        (player.bounty!.completionCounts[completionKey] ?? 0) + 1;
+        (player.bounty!.completionCounts[completionKey] ?? 0) + runs;
       if (promiseFight)
-        promiseFightProgress(
-          player,
-          promiseFight,
-          Date.now(),
-          PromiseCatalog.loadDefault(),
-        );
-      incrementDailyMissionProgress(player, 101);
-      incrementDailyMissionProgress(player, 103);
+        for (let run = 0; run < runs; run += 1)
+          promiseFightProgress(
+            player,
+            run === 0
+              ? promiseFight
+              : { ...promiseFight, runId: `${promiseFight.runId}:${run}` },
+            Date.now(),
+            PromiseCatalog.loadDefault(),
+          );
+      incrementDailyMissionProgress(player, 101, runs);
+      incrementDailyMissionProgress(player, 103, runs);
       incrementDailyMissionProgress(player, 109, energyCost);
 
-      experienceUpdate = applyPlayerExperience(player, level.masterExp);
+      experienceUpdate = runExperience;
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
       if (experienceUpdate.vigourRecovery > 0) {
         updatedMoneyIds.add(MONEY_VIGOUR);
       }
-      const bountyEvents: DomainEvent[] = [
-        {
-          type: "bounty.cleared",
-          activityId: level.activityId,
-          difficulty: level.difficulty,
-        },
-      ];
+      const bountyEvents: DomainEvent[] = Array.from({ length: runs }, () => ({
+        type: "bounty.cleared" as const,
+        activityId: level.activityId,
+        difficulty: level.difficulty,
+      }));
       if (energyCost > 0)
         bountyEvents.push({ type: "vigour.spent", amount: energyCost });
       if (experienceUpdate.levelsGained > 0)
@@ -8078,8 +8113,10 @@ export class PlayerRepository {
       difficulty: level.difficulty,
       energyCost,
       dailyBonusApplied,
+      runs,
+      dailyBonusCount,
       awards,
-      masterExp: level.masterExp,
+      masterExp: level.masterExp * runs,
     });
     const snapshot = structuredClone(player);
     return {
