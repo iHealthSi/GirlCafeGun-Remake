@@ -43,7 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
 CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "label": "data"}   # set by configure()
 SEED = 0x166920ED
-CACHE_VERSION = 10
+CACHE_VERSION = 11
 SOURCE_MEMBERS = ("assets/_lang_bundle.bin", "assets/lang.u")   # Chinese table of the Remake APK first
 
 CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]")
@@ -512,10 +512,14 @@ def icon_speaker(icon, contacts, head_zh):
     m = re.search(r"icon_n_girl(\d+)(?:_\d+)?\.png$", low)
     if m:
         return m.group(1), None
+    zh = head_zh.get(low)
+    if zh == "主角":                                    # HeadIconName.txt: "the protagonist", the player's manager
+        return "playername", None
+    same = [i for i, n in head_zh.items() if zh and n == zh] or [low]   # another icon of the same person
     for name, head in contacts.values():
-        if head and head.lower() == low and name:
+        if head and head.lower() in same and name:
             return name, None
-    return "-1", head_zh.get(low)
+    return "-1", zh
 
 
 def talk_family(key):
@@ -1253,7 +1257,8 @@ def scene_payload(store, sid):
 def search(store, q, limit=200):
     q = q.lower()
     out = []
-    for sid, s in store.data["scenes"].items():
+    rank = {"cutscene": 0, "talk": 1}                  # story scenes first, then stage talk, then the phone
+    for sid, s in sorted(store.data["scenes"].items(), key=lambda x: rank.get(x[1].get("kind", "cutscene"), 2)):
         for k in s["keys"]:
             i = store.info(k)
             if q in k.lower() or (i["text"] and q in i["text"].lower()) or (i["source"] and q in i["source"].lower()):
