@@ -42,9 +42,17 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
 - **Stage talk** ("During the stage" under a stage): the lines with an avatar that the game shows while a stage is
   played. Source: `language/ignore/storymsg.asset` (`_StoryMsg` keys) and `language/ignore/girlmsg.txt` (`_GirlMsg`
   keys) of `setting.u`. A key `Level<chapter>_<stage>_<n>` belongs to main stage chapter-stage; `n` is the trigger
-  number in the stage (taken from the key names and the text; the stage files that fire them are not read). Stage talk
-  of other stages (events, bosses, modes, and chapter 2 stages that the stage map no longer has) is in **Event
-  stories**, group "Stage talk of other stages". `girlmsg.txt` rows whose key is in no text table are left out.
+  number in the stage (taken from the key names and the text). In the game the stage state machines (PlayMaker, in
+  `map/level*.u`) show them: action `Game_ShowStoryMessage` for StoryMsg, `Game_ShowMessage` for GirlMsg. Stage talk
+  of other stages (events, bosses, modes, and stages that the stage map no longer has) is in **Event stories**,
+  group "Stage talk of other stages".
+  - Some stage 1-0 (tutorial) GirlMsg rows have a second text, `<key>.Msg_new`; both are shown.
+  - GirlMsg rows with text in no table and no released version (EN 1.0.2 to 1.0.9, JP 1.1.14, CN 0.1.3) are shown
+    as "(tip, no text in any version)", tag "No text".
+  - The speaker is known only by the avatar. Its name is, in this order: the girl of a girl icon; the player
+    (HeadIconName.txt "主角"); the phone contact with that face; the `ui.*` text whose Chinese is the HeadIconName name;
+    the boss name of that icon (`BossIcon_small` + `Name` of a boss table); "Unknown" (the phone's name for a
+    contact with no face) for the rest.
 - **Phone**: the private chats (`phonemsg/letterinfo.txt` and `letterinfonew.txt`) and the moments
   (`phonemsg/bbsinfo.txt`), by contact. The list shows the first line and, when the trigger table says so, when the
   game sends it (after a stage, at an affection level, after another chat). **View** shows the whole conversation:
@@ -127,7 +135,7 @@ file the tool works, and the characters checkbox does nothing.
 - The `setting.u` and `lang.u` of the 0.1.3 APK together with the English `com.u`: the same 818 scenes load and the
   export holds 117,545 entries.
 - Stage talk and phone (2026-11-29), English 1.0.9 data with the Chinese table of the 0.1.3 APK: 793 StoryMsg rows
-  and 82 GirlMsg rows with text (159 GirlMsg rows have text in no table), 163 main stages with stage talk, 683
+  and 89 GirlMsg rows with text (152 have text in no table), every speaker named, 163 main stages with stage talk, 683
   private chats (every branch row follows its reply, every chat ends), 281 moments, stickers, EN / CN, edit,
   revert, search. The `setting.u` of the 0.1.3 APK: 793 StoryMsg rows, 241 GirlMsg rows, 683 chats, 287 moments.
 - Not tested: the `com.u` and the data packs of 0.1.3, and the 162 less used character models.

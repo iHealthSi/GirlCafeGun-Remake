@@ -43,7 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
 CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "label": "data"}   # set by configure()
 SEED = 0x166920ED
-CACHE_VERSION = 11
+CACHE_VERSION = 12
 SOURCE_MEMBERS = ("assets/_lang_bundle.bin", "assets/lang.u")   # Chinese table of the Remake APK first
 
 CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]")
@@ -506,12 +506,18 @@ def contact_sp(contacts, nid):
     return contacts[nid][0] if nid in contacts and contacts[nid][0] else str(nid)
 
 
-def icon_speaker(icon, contacts, head_zh):
-    """The speaker of a stage message, from its avatar -> (speaker value, Chinese name when no text key names it)."""
+def icon_speaker(icon, contacts, names):
+    """The speaker of a stage message, from its avatar -> (speaker value, Chinese name when no text key names it).
+    names: {"head_zh": icon -> Chinese name (HeadIconName.txt), "zh_ui": Chinese name -> ui.* text key,
+    "boss": icon -> name text key (boss tables), "npc": "npcN" -> contact name key, "unknown": name key or None}.
+    The game names a stage message speaker only by the avatar; the name comes from the first of: girl icon, the
+    protagonist, a phone contact with that face, a ui.* text whose Chinese is the HeadIconName name, the boss name of
+    that icon, "Unknown" (the name the phone gives a speaker with no face) [INFER: the game shows no name]."""
     low = icon.strip().lower()
     m = re.search(r"icon_n_girl(\d+)(?:_\d+)?\.png$", low)
     if m:
         return m.group(1), None
+    head_zh = names["head_zh"]
     zh = head_zh.get(low)
     if zh == "主角":                                    # HeadIconName.txt: "the protagonist", the player's manager
         return "playername", None
@@ -519,7 +525,17 @@ def icon_speaker(icon, contacts, head_zh):
     for name, head in contacts.values():
         if head and head.lower() in same and name:
             return name, None
-    return "-1", zh
+    m = re.search(r"icon_n_(npc\d+)\.png$", low)
+    if m and m.group(1) in names["npc"]:
+        return names["npc"][m.group(1)], None
+    if zh and zh in names["zh_ui"]:
+        return names["zh_ui"][zh], None
+    if low in names["boss"]:
+        return names["boss"][low], None
+    base = re.sub(r"[（(].*$", "", zh or "")              # "Bearer (Jumping Spider)" -> "Bearer"
+    if base and base in names["zh_ui"]:
+        return names["zh_ui"][base], None
+    return names["unknown"] or "-1", zh
 
 
 def talk_family(key):
@@ -530,19 +546,47 @@ def talk_family(key):
     return "concert" if f.startswith("concert") else f
 
 
-def stage_talk(tables, env, has_text, contacts, log=print):
-    """Stage messages (StoryMsg and GirlMsg) -> ({(chapter, stage) or family: [section]}, statistics).
-    A section is one trigger key: {"name", "steps": [{"t": "msg", "sp", "k", "icon"}]}.
-    Level<chapter>_<stage>_<n> names the main stage chapter-stage, n = the trigger number in that stage [INFER from
-    the key names and the text; the stage files that fire them are not read]."""
-    head_zh = {}
+def speaker_names(tables, chinese, has_text):
+    """The tables icon_speaker reads (see there)."""
+    names = {"head_zh": {}, "zh_ui": {}, "boss": {}, "npc": {}, "unknown": None}
     hix, hrows = rows_of(tables.get("language/ignore/headiconname.txt", ""))
     if "icon" in hix and "name" in hix:
         for r in hrows:
-            head_zh[r[hix["icon"]].strip().lower()] = r[hix["name"]].strip()
+            names["head_zh"][r[hix["icon"]].strip().lower()] = r[hix["name"]].strip()
+    for k in sorted((k for k in chinese if k.startswith("ui.")), key=lambda k: (k.count("."), len(k), k)):
+        names["zh_ui"].setdefault(chinese[k].strip(), k)
+    for path, text in sorted(tables.items()):            # boss tables: BossIcon_small + Name (a text key)
+        if "BossIcon_small" not in text[:4000]:
+            continue
+        ix, rows = rows_of(text)
+        if "BossIcon_small" not in ix or "Name" not in ix:
+            continue
+        for r in rows:
+            icon, n = r[ix["BossIcon_small"]].strip().lower(), r[ix["Name"]].strip()
+            key = next((k for k in (n, "tower." + n) if n and has_text(k)), None)
+            if icon and key:
+                names["boss"].setdefault(icon, key)
+    ix, rows = rows_of(tables.get("phonemsg/npcidlist.txt", ""))
+    if {"DESC", "Name", "Head"} <= set(ix):
+        for r in rows:
+            desc, name, head = r[ix["DESC"]].strip(), r[ix["Name"]].strip(), r[ix["Head"]].strip()
+            if desc and name:
+                names["npc"].setdefault(desc, name)
+            if NO_ICON in head.lower() and name and not names["unknown"]:
+                names["unknown"] = name               # the phone's name for a contact with no face: "Unknown"
+    return names
+
+
+def stage_talk(tables, env, has_text, contacts, chinese=None, log=print):
+    """Stage messages (StoryMsg and GirlMsg) -> ({(chapter, stage) or family: [section]}, statistics).
+    A section is one trigger key: {"name", "steps": [{"t": "msg", "sp", "k", "icon"}]}.
+    Level<chapter>_<stage>_<n> names the main stage chapter-stage, n = the trigger number in that stage [INFER from
+    the key names and the text]. The stage state machines (PlayMaker, map/level*.u) show them with the actions
+    Game_ShowStoryMessage (StoryMsg) and Game_ShowMessage (GirlMsg)."""
+    names = speaker_names(tables, chinese or {}, has_text)
 
     def step(tkey, pic):
-        sp, zh = icon_speaker(pic, contacts, head_zh)
+        sp, zh = icon_speaker(pic, contacts, names)
         st = {"t": "msg", "sp": sp, "k": tkey}
         if pic and NO_ICON not in pic.lower():
             st["icon"] = pic
@@ -562,12 +606,16 @@ def stage_talk(tables, env, has_text, contacts, log=print):
             key = r[gix["key"]].strip()
             if not key:
                 continue
-            tkey = "_GirlMsg." + r[gix["Msg"]].strip()
-            if not has_text(tkey):
-                dead += 1                           # a row whose text is in no table: the game shows nothing either
-                continue
-            girl += 1
-            sections.append((key, key + " (tip)", [step(tkey, r[gix["IconPath"]].strip())]))
+            tkey, pic = "_GirlMsg." + r[gix["Msg"]].strip(), r[gix["IconPath"]].strip()
+            # stage 1-0 (the tutorial) has a second text for some rows: <key>.Msg_new
+            keys = [k for k in (tkey, tkey + "_new") if has_text(k)]
+            if keys:
+                girl += 1
+            else:
+                dead += 1                           # no text in any table or version: shown as "no text"
+                keys = [tkey]
+            sections.append((key, key + (" (tip)" if has_text(keys[0]) else " (tip, no text in any version)"),
+                             [step(k, pic) for k in keys]))
     groups = collections.OrderedDict()
     for n, (key, name, steps) in enumerate(sections):
         m = STAGE_KEY.match(key)
@@ -882,9 +930,9 @@ def build(setname, log=print):
         return None
 
     contacts = phone_contacts(tables)
-    talk, talk_stats = stage_talk(tables, setting_env, has_text, contacts, log)
+    talk, talk_stats = stage_talk(tables, setting_env, has_text, contacts, chinese, log)
     del setting_env
-    log("stage talk: %(storyRows)d StoryMsg rows, %(girlRows)d GirlMsg rows (%(girlNoText)d GirlMsg rows have no text)" % talk_stats)
+    log("stage talk: %(storyRows)d StoryMsg rows, %(girlRows)d GirlMsg rows with text, %(girlNoText)d without" % talk_stats)
     phone, phone_nav = phone_scenes(tables, contacts, image_of)
     scenes.update(phone)
 
