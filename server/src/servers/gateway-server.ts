@@ -36,7 +36,6 @@ import {
 import {
   CLUB_BOSS_COMMANDS,
   LUA_COMMAND_CLUB_BOSS_END,
-  LUA_COMMAND_DO_SETTLE,
 } from "../game-data/club-boss-data.js";
 import {
   CLUB_COMMANDS,
@@ -74,6 +73,30 @@ import {
   type BountyMultiRun,
   type BountyRun,
 } from "../game-data/bounty-data.js";
+import {
+  EventTowerCatalog,
+  LUA_COMMAND_DO_SETTLE,
+  LUA_COMMAND_SWIMWEAR_SERVER_SCORE,
+  LUA_COMMAND_TOWER_GET,
+  TOWER_ERROR,
+  eventTowerErrorReply,
+  parseEventTowerCall,
+} from "../game-data/event-tower-data.js";
+import {
+  AnniversaryCatalog,
+  anniversaryErrorReply,
+  anniversaryReadOnly,
+  gameRankReply,
+  parseAnniversaryCall,
+  parseGameRankCall,
+} from "../game-data/anniversary-data.js";
+import {
+  NAMED_LOG_COMMANDS,
+  NamedTowerCatalog,
+  namedTowerErrorReply,
+  namedTowerReadOnly,
+  parseNamedTowerCall,
+} from "../game-data/named-tower-data.js";
 import {
   CARD_ERROR_GENERIC,
   CardEnhancementError,
@@ -925,6 +948,18 @@ export function createGatewayServer({
   players,
   pvpSessions: sharedPvpSessions,
 }: GatewayServerOptions): Server {
+  if (!EventTowerCatalog.tryLoadDefault())
+    logger.warn("event_tower.tables_unavailable", {
+      message: String(EventTowerCatalog.loadError),
+    });
+  if (!NamedTowerCatalog.tryLoadDefault())
+    logger.warn("named_tower.tables_unavailable", {
+      message: String(NamedTowerCatalog.loadError),
+    });
+  if (!AnniversaryCatalog.tryLoadDefault())
+    logger.warn("anniversary.tables_unavailable", {
+      message: String(AnniversaryCatalog.loadError),
+    });
   const chapterCatalog = ChapterCatalog.loadDefault();
   const gachaCatalog = GachaCatalog.loadDefault();
   const weaponGachaCatalog = GachaCatalog.loadDefault(0);
@@ -1119,10 +1154,12 @@ export function createGatewayServer({
     async function claimAchievementAward(
       activityId: number | null,
       achievementId: number,
+      other = false,
     ): Promise<void> {
       try {
-        const result =
-          activityId === null
+        const result = other
+          ? await players.claimOtherAchievementAward(context.account, achievementId)
+          : activityId === null
             ? await players.claimAchievementAward(context.account, achievementId)
             : await players.claimActivityAchievementAward(
                 context.account,
@@ -2284,6 +2321,14 @@ export function createGatewayServer({
             await claimAchievementAward(activityId, achievementId);
             return;
           }
+        }
+        if (call?.method === "GetConverAchieveAward") {
+          const parameters =
+            call.parameters && typeof call.parameters === "object"
+              ? (call.parameters as Record<string, unknown>)
+              : {};
+          await claimAchievementAward(null, Number(parameters.nId), true);
+          return;
         }
         if (call?.method === "AchievementGetAward") {
           const parameters =
@@ -4637,6 +4682,270 @@ export function createGatewayServer({
             logger.warn("cafe.pet.rejected", { reason: error.reason });
           }
           return;
+        }
+        const eventTower =
+          call?.method === "LuaCall" ? parseEventTowerCall(call.parameters) : null;
+        if (eventTower) {
+          const { request, settled } = eventTower;
+          // 55 and 56 are resent at every reconnect until a reply clears them, so an
+          // unexpected error is logged and answered like a refusal instead of dropped.
+          let result: Awaited<ReturnType<typeof players.handleEventTowerRequest>>;
+          try {
+            result = await players.handleEventTowerRequest(context.account, request);
+          } catch (error) {
+            logger.error("lua.event_tower_failed", {
+              peer,
+              account: context.account,
+              command: request.command,
+              tower: request.towerId,
+              message:
+                error instanceof Error ? (error.stack ?? error.message) : String(error),
+            });
+            const failed = {
+              sCmd: request.command,
+              tbParam: eventTowerErrorReply(request, TOWER_ERROR.invalid),
+            };
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall(
+                "LuaCall",
+                settled ? { sCmd: LUA_COMMAND_DO_SETTLE, tbParam: failed } : failed,
+              ),
+            );
+            return;
+          }
+          context.player = result.player;
+          // The client's reply handlers re-read money, items and task values, so they go out first.
+          for (const money of result.updatedMoney) {
+            send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+          }
+          if (result.updatedItems.length > 0) {
+            send(
+              COMMAND.ITEM_UPDATE_NTF,
+              0,
+              makeItemUpdateNotification(result.updatedItems),
+            );
+          }
+          sendGirlUpdates(result.updatedGirls);
+          if (
+            !result.rejected &&
+            request.command !== LUA_COMMAND_TOWER_GET &&
+            request.command !== LUA_COMMAND_SWIMWEAR_SERVER_SCORE
+          ) {
+            send(
+              COMMAND.TASK_VALUE_RSP,
+              0,
+              makeTaskValueSync(result.player.taskValues),
+            );
+          }
+          if (
+            result.experienceUpdate &&
+            (result.experienceUpdate.addedExperience > 0 ||
+              result.experienceUpdate.levelsGained > 0)
+          ) {
+            send(
+              COMMAND.PLAYER_UPDATE_NTF,
+              0,
+              makePlayerUpdateNotification(result.player),
+            );
+          }
+          // 55 and 56 came inside DoSettle: answer the same way, which also clears the client's resend.
+          const reply = { sCmd: request.command, tbParam: result.response };
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall(
+              "LuaCall",
+              settled ? { sCmd: LUA_COMMAND_DO_SETTLE, tbParam: reply } : reply,
+            ),
+          );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            method: "LuaCall",
+            command: request.command,
+            feature: "event.tower",
+            tower: request.towerId,
+            rejected: result.rejected?.reason,
+          });
+          return;
+        }
+        // WriteReportLog: the client sends it and waits for nothing.
+        if (luaCommand !== null && NAMED_LOG_COMMANDS.has(luaCommand ?? -1)) {
+          logger.info("lua.accepted", {
+            peer,
+            account: context.account,
+            command: luaCommand,
+          });
+          return;
+        }
+        const namedTower =
+          call?.method === "LuaCall" ? parseNamedTowerCall(call.parameters) : null;
+        if (namedTower) {
+          const { request, settled } = namedTower;
+          // The reply goes back the way the request came: Pass and Fail inside DoSettle (252).
+          const answer = (body: unknown): void => {
+            const reply = { sCmd: request.command, tbParam: body };
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall(
+                "LuaCall",
+                settled ? { sCmd: LUA_COMMAND_DO_SETTLE, tbParam: reply } : reply,
+              ),
+            );
+          };
+          let result: Awaited<ReturnType<typeof players.handleNamedTowerRequest>>;
+          try {
+            result = await players.handleNamedTowerRequest(context.account, request);
+          } catch (error) {
+            logger.error("lua.named_tower_failed", {
+              peer,
+              account: context.account,
+              command: request.command,
+              kind: request.kind,
+              message:
+                error instanceof Error ? (error.stack ?? error.message) : String(error),
+            });
+            answer(namedTowerErrorReply(request, TOWER_ERROR.invalid));
+            return;
+          }
+          context.player = result.player;
+          // The client's reply handlers re-read money, items and task values, so they go out first.
+          for (const money of result.updatedMoney) {
+            send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+          }
+          if (result.updatedItems.length > 0) {
+            send(
+              COMMAND.ITEM_UPDATE_NTF,
+              0,
+              makeItemUpdateNotification(result.updatedItems),
+            );
+          }
+          sendGirlUpdates(result.updatedGirls);
+          if (!result.rejected && !namedTowerReadOnly(request)) {
+            send(
+              COMMAND.TASK_VALUE_RSP,
+              0,
+              makeTaskValueSync(result.player.taskValues),
+            );
+          }
+          if (
+            result.experienceUpdate &&
+            (result.experienceUpdate.addedExperience > 0 ||
+              result.experienceUpdate.levelsGained > 0)
+          ) {
+            send(
+              COMMAND.PLAYER_UPDATE_NTF,
+              0,
+              makePlayerUpdateNotification(result.player),
+            );
+          }
+          // MusicGameComplete (388) has an empty client handler: nothing to answer.
+          if (!(request.kind === "musicGame" && request.op === "complete"))
+            answer(result.response);
+          // Replies the server sends on its own (the war chess board starts a boss fight this way).
+          for (const push of result.pushes ?? [])
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", { sCmd: push.command, tbParam: push.body }),
+            );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            method: "LuaCall",
+            command: request.command,
+            feature: "event.named_tower",
+            kind: request.kind,
+            rejected: result.rejected?.reason,
+          });
+          return;
+        }
+        const anniversary =
+          call?.method === "LuaCall" ? parseAnniversaryCall(call.parameters) : null;
+        if (anniversary) {
+          // The side games of the first Anniversary hub and a few leftover event calls. A reply of undefined
+          // means the client has no handler (or the answer would change its screen): nothing is sent.
+          const answer = (body: unknown): void => {
+            if (body === undefined) return;
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: anniversary.command,
+                tbParam: body,
+              }),
+            );
+          };
+          let result: Awaited<ReturnType<typeof players.handleAnniversaryRequest>>;
+          try {
+            result = await players.handleAnniversaryRequest(
+              context.account,
+              anniversary,
+            );
+          } catch (error) {
+            logger.error("lua.anniversary_failed", {
+              peer,
+              account: context.account,
+              command: anniversary.command,
+              kind: anniversary.kind,
+              message:
+                error instanceof Error ? (error.stack ?? error.message) : String(error),
+            });
+            answer(anniversaryErrorReply(anniversary, TOWER_ERROR.invalid));
+            return;
+          }
+          context.player = result.player;
+          // The client's reply handlers re-read money, items and task values, so they go out first.
+          for (const money of result.updatedMoney) {
+            send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+          }
+          if (result.updatedItems.length > 0) {
+            send(
+              COMMAND.ITEM_UPDATE_NTF,
+              0,
+              makeItemUpdateNotification(result.updatedItems),
+            );
+          }
+          sendGirlUpdates(result.updatedGirls);
+          if (!result.rejected && !anniversaryReadOnly(anniversary)) {
+            send(
+              COMMAND.TASK_VALUE_RSP,
+              0,
+              makeTaskValueSync(result.player.taskValues),
+            );
+          }
+          answer(result.response);
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            method: "LuaCall",
+            command: anniversary.command,
+            feature: "event.anniversary",
+            kind: anniversary.kind,
+            rejected: result.rejected?.reason,
+          });
+          return;
+        }
+        if (call?.method === "GameRankMsg") {
+          const rank = parseGameRankCall(call.parameters);
+          if (rank) {
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("ServerRankMsg", gameRankReply(rank)),
+            );
+            logger.info("lua.callback", {
+              peer,
+              account: context.account,
+              method: "GameRankMsg",
+              feature: "event.game_rank",
+              rank: rank.id,
+            });
+            return;
+          }
         }
         const bountyCall = parseBountyCall(call);
         if (bountyCall) {

@@ -24,7 +24,9 @@
 `{shopid, isopen, refreshcount, goodslist, endtime}`：
 
 - `isopen`：栏目 `OnOff=1` 且在 `Begin`/`End` 窗口内；未知或关闭的商店回
-  `isopen=0` + 空列表（咖啡馆探测任意 shopid 也不会卡住）；
+  `isopen=0` + 空列表（咖啡馆探测任意 shopid 也不会卡住）；`OPEN_EVENT_SHOPS`
+  中的活动商店（只收本活动代币）不看日期，其商品也不看 `Begin`/`End`（见
+  `25-event-towers.md` "Event shops"）；
 - 随机货架商店：RefreshRule=1 的常驻商店（20001/20002），以及配了 `Group`
   且自动刷新（RefreshRule 2/3）的商店（20005/20006/20010）。其余商店上架全部
   在售商品；
@@ -51,7 +53,8 @@
 - goodslist 条目按配置带 `buynum`（累计）与对应限购计数
   （`refreshbuynum`/`dailybuynum`/`weekbuynum`/`totalbuynum`/`shelfbuynum`），
   客户端 `GoodsLogicC:IsInStock` 据此显示售罄；
-- `endtime` 为栏目 `End`（unix 秒），供活动商店倒计时。
+- `endtime` 为栏目 `End`（unix 秒），供活动商店倒计时；`OPEN_EVENT_SHOPS` 中的
+  商店取 `max(End, now + 30 天)`。
 
 ### 手动刷新（`LuaCall sCmd=12`）
 
@@ -69,6 +72,8 @@
    单次刷新 > 累计）取阶梯价，`ceil(price × discount / 100) × buynum`；
 4. 扣费：钻石（免费 3 + 付费 12）与金币（免费 2 + 付费 17）按客户端
    `CheckDiamond`/`CheckGold` 语义合并扣（免费优先），其它货币单 id 扣；
+   配了 `Price2` 的商品同时扣第二种货币（同一阶梯序号与折扣，客户端
+   `UI_ShopTips` 两种都显示、可买数量受两种余额限制），任一不足整单拒绝；
 5. 发货：`[G,D,P,L,GoodsNum×buynum]` 走 `grantAwards`（genre 15 已知货币
    直接入钱包，其余入背包；实例 genre 1/2/3/4 逐件入库）；
 6. 计数落库。

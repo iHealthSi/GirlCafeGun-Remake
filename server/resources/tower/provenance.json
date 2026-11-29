@@ -1,0 +1,566 @@
+{
+  "sourceSettingSha256": "f0c6351ce9be11296c75c3b7cef1c3775080798219e0fb2b06c722647afe4ab2",
+  "sourceSetting": "assets/setting.u of the GCG Offline 0.1.3 release APK",
+  "files": {
+    "tower.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/tower.txt",
+      "sha256": "05b5322021db0a18eb6ddc08ad258d00903d1eed93c728b22188dd3edb38e4fd",
+      "bytes": 8288
+    },
+    "towergoal.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/towergoal.txt",
+      "sha256": "fddf9cdd6080dff0c3dac543997271cce2e3fd9661cc2c22fe639a24094b55a7",
+      "bytes": 10825
+    },
+    "towergoalreward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/towergoalreward.txt",
+      "sha256": "16abff1d060aced8e8be4ecbd6ebd20947021b5219a01c7848cb6a2c903888cd",
+      "bytes": 14498
+    },
+    "smalltower/smalltowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/smalltower/smalltowerlevel.txt",
+      "sha256": "7883489422f38fac429c36b0445818a20e48c1ae5d3905da934b5ae574f2f2d0",
+      "bytes": 11314
+    },
+    "chesstower/chesstowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/chesstower/chesstowerlevel.txt",
+      "sha256": "0886740a19af8f9372c5647e23be7df1b1d384fd9edb9435331fa9bfcb6555e9",
+      "bytes": 5400
+    },
+    "ninthtower/ninthtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/ninthtower/ninthtowerlevel.txt",
+      "sha256": "0ab2aa2dd5b0609c901e3d6d519875810bf3e96638f392abd823c33f9a3c462e",
+      "bytes": 5378
+    },
+    "twelfthtower/twelfthtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/twelfthtower/twelfthtowerlevel.txt",
+      "sha256": "733b90b2a530f4307c83725ea0269058e65f5de90f4c20e580c9d34bbb128baf",
+      "bytes": 5694
+    },
+    "thirteenthtower/thirteenthtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/thirteenthtower/thirteenthtowerlevel.txt",
+      "sha256": "d7360cb0f75f11822dfa24c0582190e8ee03de1f389a211dd179acde5363d499",
+      "bytes": 5324
+    },
+    "fourteenthtower/fourteenthtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/fourteenthtower/fourteenthtowerlevel.txt",
+      "sha256": "032e4581849b82c777a290eae84fc2d626f406378b07e01a4c4cae3df560d056",
+      "bytes": 5348
+    },
+    "seventeenthtower/seventeenthtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/seventeenthtower/seventeenthtowerlevel.txt",
+      "sha256": "710f5020a83cab5acc36062bbc02b92cbb506f90c3665f8b40f9403c512276ae",
+      "bytes": 5697
+    },
+    "eighteenthtower/eighteenthtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/eighteenthtower/eighteenthtowerlevel.txt",
+      "sha256": "bdc9388b094c410ce6efe71a7e842346db8caf82a68c0f0b39f6a6890d05f6cb",
+      "bytes": 6136
+    },
+    "nineteenthtower/nineteenthtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/nineteenthtower/nineteenthtowerlevel.txt",
+      "sha256": "909d8299bf0ecb987880ea2d379da2f9d3c0c721ae5161071adcc348cd7588b8",
+      "bytes": 5352
+    },
+    "twentiethtower/twentiethtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/twentiethtower/twentiethtowerlevel.txt",
+      "sha256": "7a79dc7756a4baea8dc709d0f59e01d710149f9fa9e66c67d068f7f9ffeb7835",
+      "bytes": 5759
+    },
+    "twentiethtower/towerpond.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/twentiethtower/towerpond.txt",
+      "sha256": "d32fe5a8a868e6263345d7270cbf185506b582bb9ef36a85d9249e55f9cb3701",
+      "bytes": 3374
+    },
+    "twentiethtower/towerpondtoken.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/twentiethtower/towerpondtoken.txt",
+      "sha256": "273d1874c15eb59339fc8f5a0b33fd302237df03ffd8b51713f1c0d0ecfc556c",
+      "bytes": 163
+    },
+    "tenthtower/tenthtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/tenthtower/tenthtowerlevel.txt",
+      "sha256": "2bc09449f91f87d311c616e8689370f532c8e4abfa28d36f32e8529eff667774",
+      "bytes": 5428
+    },
+    "fifteenthtower/fifteenthtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/fifteenthtower/fifteenthtowerlevel.txt",
+      "sha256": "224caf701a6c3021271b91d52e8248892cf726e28539aa7e72f4be43d1be3b1e",
+      "bytes": 5951
+    },
+    "sixteenthtower/sixteenthtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/sixteenthtower/sixteenthtowerlevel.txt",
+      "sha256": "0f2a0d489c27383f608c372acf2be54adeefbfcb10a52cbbdb46aeea76fe08fa",
+      "bytes": 2883
+    },
+    "swimwear/swimwearlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/swimwear/swimwearlevel.txt",
+      "sha256": "52c7bd3037793aaa22e593c89c7a30c171f137684f98a8c9ccb3f47cd72d7d27",
+      "bytes": 6776
+    },
+    "swimwear/swimwearscoreaward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/swimwear/swimwearscoreaward.txt",
+      "sha256": "5a8dfd6b919c3987ed96cbaab1a7b4c7e6f163a5146eeb5c0343c370a68df6c6",
+      "bytes": 2595
+    },
+    "swimwear/swimwearallservicescoreaward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/swimwear/swimwearallservicescoreaward.txt",
+      "sha256": "ca43be81909f3fae6efb5a4584aeb93bea919e1eef7812ab971f494c196bd5ca",
+      "bytes": 344
+    },
+    "swimwear/swimwearserverscore.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/swimwear/swimwearserverscore.txt",
+      "sha256": "7fbb5e5368c8426815921b24965e569adcd69e7bcfd4419c8d39d22ae0822ebc",
+      "bytes": 80
+    },
+    "absorbpeak/absorbpeaklevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/absorbpeak/absorbpeaklevel.txt",
+      "sha256": "45b80108ca74e122b69faff4c0ce5d9f8a9bbb974f1c33f2fdf030841a539480",
+      "bytes": 5757
+    },
+    "absorbpeak/absorbpeakscoreaward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/absorbpeak/absorbpeakscoreaward.txt",
+      "sha256": "665e0ab8e3bfaf1482215e5fc42733172cb03bc965eb7b7c72959311a0ff3563",
+      "bytes": 2562
+    },
+    "absorbpeak/absorbpeakallservicescoreaward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/absorbpeak/absorbpeakallservicescoreaward.txt",
+      "sha256": "bb308a768fd5e6360b34d54b02523198d5c949cc897c9ecc1f0bf783dc45af9a",
+      "bytes": 344
+    },
+    "absorbpeak/absorbpeakserverscore.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/absorbpeak/absorbpeakserverscore.txt",
+      "sha256": "fd58bda8be5ce6fff713ace48e4084908a41b6f8595e835c0efa592e0d8b835f",
+      "bytes": 79
+    },
+    "variegatedtower/variegatedtower.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/variegatedtower/variegatedtower.txt",
+      "sha256": "a9b3140eee1fd94897ffe472843b317dd3a11c2bb569b7f3ca168753e1c2c4bc",
+      "bytes": 1041
+    },
+    "variegatedtower/variegatedtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/variegatedtower/variegatedtowerlevel.txt",
+      "sha256": "04f01fa45e4fb7a9a0b3885d3abd9b29a1a7fcca023e5a08f20d7a33311da96b",
+      "bytes": 25612
+    },
+    "nodetower/nodetowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/nodetower/nodetowerlevel.txt",
+      "sha256": "0f1d6f40f60c83572b303a12b565eb08a886b0743deeaea63a49bc39ecebc9eb",
+      "bytes": 5738
+    },
+    "nodetower/nodepointreward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/nodetower/nodepointreward.txt",
+      "sha256": "06abfa0bc6fd67093b365343d0cbb3b455b2875df96b2a7bf85bf0a790a58352",
+      "bytes": 871
+    },
+    "nodetower/nodetowerpond.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/nodetower/nodetowerpond.txt",
+      "sha256": "d3186677be900420fcd96c2f259b6338c0bf68d0dc32f3fa528f0fb99c253d2a",
+      "bytes": 3603
+    },
+    "nodetower/nodetowerpondtoken.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/nodetower/nodetowerpondtoken.txt",
+      "sha256": "e6daff4ee070a8f9a0e632d52461b6bddefcc2db16579556754fac8dc9abdb66",
+      "bytes": 178
+    },
+    "seventhtower/seventhtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/seventhtower/seventhtowerlevel.txt",
+      "sha256": "99b7670b72295196bf5e3e87d8a6f6ed30167fafc031fa50663edb5e31d8cce6",
+      "bytes": 5710
+    },
+    "seventhtower/seventhpointreward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/seventhtower/seventhpointreward.txt",
+      "sha256": "c0638d482224ab71dacab20ab030e8e9e1bcc09c544f7f2d4bc155242548270c",
+      "bytes": 892
+    },
+    "seventhtower/seventhtowerpond.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/seventhtower/seventhtowerpond.txt",
+      "sha256": "d693311e81e23761c890e9e6770c40e15fd462efa925ba6d1881159543d7ff7f",
+      "bytes": 3613
+    },
+    "seventhtower/seventhtowerpondtoken.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/seventhtower/seventhtowerpondtoken.txt",
+      "sha256": "d9429af72fdd1621527fcf03f47a76ec817b6f09a75add84ba9dfa0a97b7a775",
+      "bytes": 178
+    },
+    "eleventhtower/eleventhtowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/eleventhtower/eleventhtowerlevel.txt",
+      "sha256": "c4472ee2108179fead789eec01e3086b10c7a9d6d24b78203a295c6f5702fbae",
+      "bytes": 5768
+    },
+    "eleventhtower/eleventhpointreward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/eleventhtower/eleventhpointreward.txt",
+      "sha256": "fce3b59ca7e122d753e2dfb735080b41858bb71071b9325eb5c01210e81a45af",
+      "bytes": 917
+    },
+    "eleventhtower/eleventhtowerpond.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/eleventhtower/eleventhtowerpond.txt",
+      "sha256": "0d6e4eae416d1f975a97aaaffe69ddaad571f5bf4a59c24fce4cc9938191ddd3",
+      "bytes": 3931
+    },
+    "eleventhtower/eleventhtowerpondtoken.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/eleventhtower/eleventhtowerpondtoken.txt",
+      "sha256": "69995739fc5ec638aa897f88db71edaa5d8241846700f3bf502026995db4abb7",
+      "bytes": 180
+    },
+    "animalize/animalizelevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/animalize/animalizelevel.txt",
+      "sha256": "9d53f9aeee9086cc1bc254ab1ee731550166c3edf993793fcb0f8f1f6bac06f8",
+      "bytes": 8286
+    },
+    "animalize/animalizecard.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/animalize/animalizecard.txt",
+      "sha256": "1b3d405b20dc27c079b9c4f76ae386e5fbf8491846cf2d9e624fed1312e6e710",
+      "bytes": 4240
+    },
+    "animalize/animalizecardbuff.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/animalize/animalizecardbuff.txt",
+      "sha256": "7b43adc29b17dfef2e4b429b74de9883fd77098effb702b4169d4b07d98a982c",
+      "bytes": 677
+    },
+    "animalize/animalizediffaward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/animalize/animalizediffaward.txt",
+      "sha256": "e5626eb3ebafbad800f08f973d838141d90590d1dc7dab50c9fccbca42c06ac9",
+      "bytes": 251
+    },
+    "animalize/animalizescoreaward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/animalize/animalizescoreaward.txt",
+      "sha256": "ebf22476b70818bc3660dfdfef3d1ec6ae7a9a46e3795683fc7d3a890caede16",
+      "bytes": 2579
+    },
+    "eighthtower/eighthlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/eighthtower/eighthlevel.txt",
+      "sha256": "5b6547333ec3e784816b29970751cd226aee65fd8c6fd64725f35da3d169301f",
+      "bytes": 8426
+    },
+    "eighthtower/eighthcard.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/eighthtower/eighthcard.txt",
+      "sha256": "df68c86b08a37da93eba349c8aaec36204a9bdf1e7cdabd0cb8490d8aea8e08f",
+      "bytes": 4240
+    },
+    "eighthtower/eighthcardbuff.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/eighthtower/eighthcardbuff.txt",
+      "sha256": "50b9bbb11f448f23f3d72aa65fbc2e0d172155d5457d83f58b6247c86b7c0fe2",
+      "bytes": 683
+    },
+    "eighthtower/eighthdiffaward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/eighthtower/eighthdiffaward.txt",
+      "sha256": "37d41753c7e447d8362aef6569ca5aa6693a8e3b735d468f6a3faeb33736c19c",
+      "bytes": 251
+    },
+    "eighthtower/eighthscoreaward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/eighthtower/eighthscoreaward.txt",
+      "sha256": "1200bb2dce5fa95a4b91154eab0b06609ac9156e87790041d7016728892725b4",
+      "bytes": 2529
+    },
+    "twentyfirsttower/twentyfirsttowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/twentyfirsttower/twentyfirsttowerlevel.txt",
+      "sha256": "c04beeb7ccfd29f1673e56fd73c02f6eeee7815177f902423039e6db6d4f9854",
+      "bytes": 6092
+    },
+    "twentyfirsttower/towerskill.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/twentyfirsttower/towerskill.txt",
+      "sha256": "21c2e894999ee07148672c31a156b612f7ebcf236a83a212fdf25a79816649bc",
+      "bytes": 412
+    },
+    "twentiethtower/towerskill.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/twentiethtower/towerskill.txt",
+      "sha256": "794e475c5009de36778f8ed4d31d30436e93fda34a621c1821962faebabc1747",
+      "bytes": 689
+    },
+    "sixteenthtower/splevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/smalltower/sixteenthtower/splevel.txt",
+      "sha256": "18aae439be993a2415c320ca408a46602dde3899057a2f0d051f3a466c571e5c",
+      "bytes": 742
+    },
+    "microtower/microtower.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/microtower/microtower.txt",
+      "sha256": "3675412bda92b0ff70301110070231f1d713d85772b6053b65827f5d2453eac5",
+      "bytes": 634
+    },
+    "microtower/firsttower/firsttowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/microtower/firsttower/firsttowerlevel.txt",
+      "sha256": "b12caf014d7d68ef3a97a416328ee492042869882dec177f9229e0a5f8095e71",
+      "bytes": 6687
+    },
+    "microtower/microtowergoal.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/microtower/microtowergoal.txt",
+      "sha256": "8315ffa9b7f58fe06c1ae6cf3ec40ce931410288db0decd242900e2c0ab57a75",
+      "bytes": 8163
+    },
+    "coopclient/coopclientactivities.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/coopclient/coopclientactivities.txt",
+      "sha256": "eb8598f454fe679383263554eddf522b827be65834fe8af5c38e3dd84fe00e9c",
+      "bytes": 2193
+    },
+    "coopclient/coopclientlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/coopclient/coopclientlevel.txt",
+      "sha256": "f5479e9bb003826b61fd9925a074906251703000aeed128dff4c1e15174b6f83",
+      "bytes": 7966
+    },
+    "mixonline/mixonlineactivities.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/mixonline/mixonlineactivities.txt",
+      "sha256": "29dd7714e27b656d4bd430d19e4c31d161d1ba75e0272df508ea383e9c2966a9",
+      "bytes": 884
+    },
+    "mixonline/mixonlinelevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/mixonline/mixonlinelevel.txt",
+      "sha256": "7c148d58eb3c560429cc10e8118cff12e0abe4f14a5c8e38133c83d3b22dbd7d",
+      "bytes": 1599
+    },
+    "mixonline/christmasnode.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/mixonline/christmasnode.txt",
+      "sha256": "2b97297da878caf9c5c5e327d6cf5f7a890339adb21b245f8818ca72b2e5f892",
+      "bytes": 1349
+    },
+    "mixonline/3p9cnode.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/mixonline/3p9cnode.txt",
+      "sha256": "00e127c2e696ff492b5424f4ddcb56ed6f570fdefa7a6ffbf34650c34ce33590",
+      "bytes": 533
+    },
+    "mixonline/barragetext.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/mixonline/barragetext.txt",
+      "sha256": "53256e81c9f831a0db2f43b19790c5ee10c80e7c2b2745ae0f614dc989772611",
+      "bytes": 4713
+    },
+    "bufftower/bufftower.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/bufftower/bufftower.txt",
+      "sha256": "22bec92c8e0f05fa356274f2c7ec03a8db3cef8a7612e0740a48aaa1bd694428",
+      "bytes": 1657
+    },
+    "bufftower/bufftowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/bufftower/bufftowerlevel.txt",
+      "sha256": "f267e964a3aab83fdf5b0b75060bd129cec6df0417636a029e0907b322cb52ff",
+      "bytes": 21570
+    },
+    "bufftower/bufftowerbuff.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/bufftower/bufftowerbuff.txt",
+      "sha256": "072a134024d6c7a9020af3ff7dea91f1331e1543f68d8e01476c33dd94533670",
+      "bytes": 40125
+    },
+    "bufftower/bufftoweraward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/bufftower/bufftoweraward.txt",
+      "sha256": "79d0d03f027d29f549a62ba488533c57f71569e308b24afe9d9473a50b24e21f",
+      "bytes": 6300
+    },
+    "linkageactivity/linkagetower.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/linkageactivity/linkagetower.txt",
+      "sha256": "010ad3eb18866c6e0a7685f0545a527747f8a5393ca5528fedb3dc712ba2f4b6",
+      "bytes": 541
+    },
+    "linkageactivity/linkagelevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/linkageactivity/linkagelevel.txt",
+      "sha256": "e804d52eef8cba9d647de351ac6a7d9cb47a87924906814c1340ad8192eaff5d",
+      "bytes": 6561
+    },
+    "linkageactivity/linkagemission.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/linkageactivity/linkagemission.txt",
+      "sha256": "f619ca52a76dfd6b156c330bb7969b38621953bd6d1456964f716e54ac010d2e",
+      "bytes": 402
+    },
+    "linkageactivity/towerpond.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/linkageactivity/towerpond.txt",
+      "sha256": "67a618db57c8ccd56c71b75ed42f6da931e020867e589f3dd97134a8b618948b",
+      "bytes": 1259
+    },
+    "linkageactivity/towerpondtoken.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/linkageactivity/towerpondtoken.txt",
+      "sha256": "8315a6fad2a122e3677c6376d59550220addb911d5b4d6c2e426036c2d16f7c2",
+      "bytes": 147
+    },
+    "2ndanniversary/2ndanniversarytowertotal.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/2ndanniversary/2ndanniversarytowertotal.txt",
+      "sha256": "c6f07eeb477163b9132d71185143e434e62ffb166804e80e1966a926b3cd30db",
+      "bytes": 787
+    },
+    "2ndanniversary/2ndanniversarytowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/2ndanniversary/2ndanniversarytowerlevel.txt",
+      "sha256": "268f5fc665c36133f6819350e777ca8140afaf4d9786bd5471837d869b5d25db",
+      "bytes": 7661
+    },
+    "bosschallenge/bosschallenge.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/bosschallenge/bosschallenge.txt",
+      "sha256": "5c2530797aa16feaec813a014312629d68abc56099cab79bcc67aa69ab520164",
+      "bytes": 174
+    },
+    "bosschallenge/bosschallengelevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/bosschallenge/bosschallengelevel.txt",
+      "sha256": "a3aa3c4dbeacb99b8e2b9fbbe37ad5fa4eab6f945cba28a3de6cc870f5b31b44",
+      "bytes": 2877
+    },
+    "bosschallenge/bosschallengescore.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/bosschallenge/bosschallengescore.txt",
+      "sha256": "c5bb4bd6e101849236ae0842e1ea3791eaa309972314b8ebbaf94e8140a04047",
+      "bytes": 954
+    },
+    "musicactivity/musictowertotal.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/musicactivity/musictowertotal.txt",
+      "sha256": "c6e15b68c6bf5f461bffe8f5f1f011278b7e9caa47f0393bc32c32f78417e7b1",
+      "bytes": 711
+    },
+    "musicactivity/musictower.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/musicactivity/musictower.txt",
+      "sha256": "b170806c0482ebbeae134a2bb64a034f5f36225c5edb147e6be99bc7dfd54d38",
+      "bytes": 618
+    },
+    "musicactivity/musiclevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/musicactivity/musiclevel.txt",
+      "sha256": "edea9b6a1fffae48705a3a892770a13858659285be26f3273afc303432ff92dd",
+      "bytes": 12449
+    },
+    "concertexchange/timelist.txt": {
+      "source": "setting.u:assets/_game/settinggen/concertexchange/timelist.txt",
+      "sha256": "15c31abe94659335337e5b160ce49743ca5588982051953750386f7cdb0a8432",
+      "bytes": 353
+    },
+    "concertexchange/rewardlist.txt": {
+      "source": "setting.u:assets/_game/settinggen/concertexchange/rewardlist.txt",
+      "sha256": "2c8e010f6b684fe3ef4a5beffda2ce9c154b4f1317d82a3ed6bc7d889e6b9313",
+      "bytes": 921
+    },
+    "eventmission/musicmission.txt": {
+      "source": "setting.u:assets/_game/settinggen/mission/musicmission.txt",
+      "sha256": "557211852bb5567124162084043dcc2c80f8f71297e68565b06205957e70025d",
+      "bytes": 15893
+    },
+    "eventmission/monthmission.txt": {
+      "source": "setting.u:assets/_game/settinggen/mission/monthmission.txt",
+      "sha256": "9fcd57e5b39f2c4242dae487e23badd8e084910ffb874907065225e1041a0b69",
+      "bytes": 5156
+    },
+    "warchesstower/warchesstower.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/warchesstower/warchesstower.txt",
+      "sha256": "bbb9abcdb6362c76e49a640b8c99eaddfd2adb99a283e39bf5c54c55094816e1",
+      "bytes": 819
+    },
+    "warchesstower/warchesstowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/warchesstower/warchesstowerlevel.txt",
+      "sha256": "75381d41a537280580439d02775c3046b69adcecf18b0aef60d6dbc4e3c08eb2",
+      "bytes": 13946
+    },
+    "warchesstower/chessmap.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/warchesstower/chessmap.txt",
+      "sha256": "0b69dd001be918ee5505b24c1c3a619373214215068d85c813207f0af5922992",
+      "bytes": 2028
+    },
+    "warchesstower/chessboss.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/warchesstower/chessboss.txt",
+      "sha256": "231d648d26ce66b99fa465ac3169a2710482a6ab0bc98b1da02415aabbd0e4c4",
+      "bytes": 4145
+    },
+    "warchesstower/spitem.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/warchesstower/spitem.txt",
+      "sha256": "a8a59502d7556f9eca3a118e388a4c37eaeb309fd02cdc908f057fdf7a4901bd",
+      "bytes": 271
+    },
+    "anniversaryactivity/anniversarytowerlevel.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/anniversarytowerlevel.txt",
+      "sha256": "95d3952246df41251637d4b4157fea9a27581f9f8a9b37dc4d058d55457a1164",
+      "bytes": 13409
+    },
+    "anniversaryactivity/anniversarytowergoal.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/anniversarytowergoal.txt",
+      "sha256": "ff63df9ed2df727fb23a39121a0fcc075eb362c07cf1fc2615442812a14f978d",
+      "bytes": 3076
+    },
+    "anniversaryactivity/anniversarytowergoalreward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/anniversarytowergoalreward.txt",
+      "sha256": "7f13a70c531014c01ed683bb9854d0c07a17bffbe025b1fe6d2da03070f54f6a",
+      "bytes": 4011
+    },
+    "anniversaryactivity/anniversarydiscovery.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/anniversarydiscovery.txt",
+      "sha256": "79f9d08b242f43c8169bf5dd441e0bb542ef1a6e1780c753c9aabed985fc34b2",
+      "bytes": 1733
+    },
+    "anniversaryactivity/mapevents.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/mapevents.txt",
+      "sha256": "ad05c2cf59ce640b263f08403ea7b2c5c05458eed3cc82f3232781bc86c5c4aa",
+      "bytes": 26803
+    },
+    "anniversaryactivity/gachagame.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/gachagame.txt",
+      "sha256": "f6a9444d2d6103040a5f580027e7fc54ce958bd7fb93a6c87582cb1d70fde0c4",
+      "bytes": 162
+    },
+    "anniversaryactivity/gachagamepool.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/gachagamepool.txt",
+      "sha256": "ca2ee080e9f1e9ab26a68948b6eff4ea40ce330a8094c7a1bacdd7873d07c479",
+      "bytes": 1757
+    },
+    "anniversaryactivity/girlstory.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/girlstory.txt",
+      "sha256": "b0fa58447ede48d0ecefdc78fc5090128607a8dcbfc19ba81dcf4888e21951d7",
+      "bytes": 7692
+    },
+    "anniversaryactivity/puzzlecfg.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/puzzlecfg.txt",
+      "sha256": "f1f7ee8e62246b6ee9eb8a7ff5da19608dc57825e80fc7d57bff085ec54dd53a",
+      "bytes": 844
+    },
+    "anniversaryguess/timelist.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryguess/timelist.txt",
+      "sha256": "8630899460ab38fda6e0ba863798d231a4d5bd4290359d74345d00c202b69f07",
+      "bytes": 303
+    },
+    "anniversaryguess/girlconfig.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryguess/girlconfig.txt",
+      "sha256": "02a5d74bfd3d9379c6d6f34347d1efc45aa4101d49469f5a90a8f00519dedc54",
+      "bytes": 4265
+    },
+    "anniversaryguess/roundlist.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryguess/roundlist.txt",
+      "sha256": "7df54d0c64893c84d5bc0edec88892b22b65e4f9163079dd100f891a9e8dcf36",
+      "bytes": 196
+    },
+    "anniversaryguess/roundrate.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryguess/roundrate.txt",
+      "sha256": "28db8e3b013b22bda3cdca42f41609b920e3ac14e45e7c46fb6d50eca1f63ac7",
+      "bytes": 327
+    },
+    "anniversaryguess/awardlist.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryguess/awardlist.txt",
+      "sha256": "326afac053549d70b2a1c9ca75b990af576cfbf3cf4cef2b9758bd882ba03c47",
+      "bytes": 1177
+    },
+    "anniversaryactivity/gridmap1.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/gridmap1.txt",
+      "sha256": "efe260bf042cab13d04a403b0cb9cbbed42c3a9f872124fea6a10d69316c0c8c",
+      "bytes": 1189
+    },
+    "anniversaryactivity/gridmap2.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/gridmap2.txt",
+      "sha256": "fa70aefa7d9b73276782d92bb98cc043a8484cdb6ee076f578d61ca31abf851d",
+      "bytes": 1205
+    },
+    "anniversaryactivity/gridmap3.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/gridmap3.txt",
+      "sha256": "1b550d6e3a7fcf0007bbe7b69c5630279f19caf323988b04000b40ede5ba2b85",
+      "bytes": 1198
+    },
+    "anniversaryactivity/gridmap4.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/gridmap4.txt",
+      "sha256": "8f76407abdcd0290fd30c787eb5acc31da614e6bea868aa0b6ffb6927f0de58d",
+      "bytes": 1225
+    },
+    "anniversaryactivity/gridmap5.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/gridmap5.txt",
+      "sha256": "f4cfdc5738ebe2112bf2bfc679c46d0e1dffcab638dad889875f958b03e855cb",
+      "bytes": 1234
+    },
+    "anniversaryactivity/gridmap6.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/gridmap6.txt",
+      "sha256": "56c58943403cdab53f2a589062ebaba1dc17ff81e5a33206a0d51bcd54c61250",
+      "bytes": 1238
+    },
+    "anniversaryactivity/gridmap7.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/gridmap7.txt",
+      "sha256": "d76c89dbeaec153289aa7be77188a82fbac7d2995b211deaa9ce86ec46bc6a1f",
+      "bytes": 1234
+    },
+    "anniversaryactivity/gridmap8.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/gridmap8.txt",
+      "sha256": "3650c21d3e655fb317f4ebd4835f4cd6d547962a10b508e3c7f1a4a1897eaaf2",
+      "bytes": 1238
+    }
+  }
+}
