@@ -2311,6 +2311,8 @@ export interface PromiseOperationResult {
   completedTaskIds: number[];
   /** Event page achievements moved: the client needs the task values again. */
   achievementsChanged?: boolean;
+  /** The call changed task values (card, suit, head frame flags): sync them. */
+  taskValuesChanged?: boolean;
 }
 export class PromiseOperationError extends Error {
   constructor(
@@ -2918,6 +2920,9 @@ export class PlayerRepository {
     await this.#store.update((state) => {
       const player = state.players[account];
       if (!player) throw new PromiseOperationError("player_not_found");
+      // Stage cards, step 7 costumes and head frames set card, suit and frame task
+      // values (reconcileGirlAppearanceState, auto-use awards).
+      const beforeTasks = JSON.stringify(player.taskValues);
       const promise = promiseState(player, now);
       reconcilePromise(player, catalog, now);
       const items = new Set<number>(),
@@ -3104,6 +3109,7 @@ export class PlayerRepository {
       result = {
         ...promiseResult(player, response, items, money, girls),
         achievementsChanged,
+        taskValuesChanged: beforeTasks !== JSON.stringify(player.taskValues),
       };
     });
     return result!;
