@@ -8111,6 +8111,7 @@ export class PlayerRepository {
 
     let player: Player | undefined;
     let endTime = 0;
+    let slot = position;
     let idempotent = false;
     await this.#store.update((state) => {
       player = state.players[account];
@@ -8126,16 +8127,18 @@ export class PlayerRepository {
         makeGirlTaskId(GIRL_STATE_TASK_GROUP, girlId, GIRL_TRAIN_END_TIME_OFFSET),
       );
       const currentPosition = player.taskValues[trainPositionKey] ?? 0;
-      if (currentPosition === position) {
+      if (currentPosition > 0) {
+        // A retried request: the girl already trains in a slot of this type.
+        if (getGirlTrainingConfig(currentPosition)?.type !== config.type) {
+          throw new GirlTrainingError("girl_already_training");
+        }
+        slot = currentPosition;
         endTime = player.taskValues[trainEndTimeKey] ?? 0;
         idempotent = true;
         return;
       }
-      if (currentPosition > 0) {
-        throw new GirlTrainingError("girl_already_training");
-      }
 
-      let activeTrainingCount = 0;
+      const occupied = new Set<number>();
       for (const girl of player.girls) {
         const candidatePosition =
           player.taskValues[
@@ -8147,12 +8150,30 @@ export class PlayerRepository {
               ),
             )
           ] ?? 0;
-        if (candidatePosition === position) {
-          throw new GirlTrainingError("position_occupied");
-        }
-        if (candidatePosition > 0) activeTrainingCount += 1;
+        if (candidatePosition > 0) occupied.add(candidatePosition);
       }
-      if (activeTrainingCount >= MAX_CONCURRENT_GIRL_TRAINING) {
+      // The client picks type * 10 + (girls of that type) + 1 and ignores girls
+      // sent in the same second (ui_cafeassign.lua:1537), so a requested slot may
+      // be taken: use the first free slot of the same type.
+      let freeSlot = 0;
+      if (!occupied.has(position)) freeSlot = position;
+      else {
+        for (let candidate = 1; candidate <= config.maximumPositions; candidate += 1) {
+          if (!occupied.has(config.type * 10 + candidate)) {
+            freeSlot = config.type * 10 + candidate;
+            break;
+          }
+        }
+      }
+      if (freeSlot === 0) throw new GirlTrainingError("position_occupied");
+      slot = freeSlot;
+      // The client allows OpenTrain trainings at the cafe level
+      // (ui_girltrain.lua:61, ui_cafeassign.lua:249, ui_cafeinfo.lua:151).
+      const cafeOpenTrain =
+        CafeCatalog.loadDefault().level(player.cafe.level ?? 1)?.OpenTrain ?? 0;
+      const trainingLimit =
+        cafeOpenTrain > 0 ? cafeOpenTrain : MAX_CONCURRENT_GIRL_TRAINING;
+      if (occupied.size >= trainingLimit) {
         throw new GirlTrainingError("training_limit", 6);
       }
 
@@ -8168,7 +8189,7 @@ export class PlayerRepository {
       player.taskValues[
         String(makeGirlTaskId(GIRL_STATE_TASK_GROUP, girlId, GIRL_CAFE_POSITION_OFFSET))
       ] = 0;
-      player.taskValues[trainPositionKey] = position;
+      player.taskValues[trainPositionKey] = slot;
       player.taskValues[trainEndTimeKey] = endTime;
       player.taskValues[
         String(
@@ -8182,7 +8203,8 @@ export class PlayerRepository {
     this.#logger.info("player.girl_training.started", {
       account,
       girlId,
-      position,
+      position: slot,
+      requestedPosition: position,
       trainingType: config.type,
       endTime,
       durationSeconds: config.durationSeconds,
@@ -8193,7 +8215,7 @@ export class PlayerRepository {
     return {
       player: structuredClone(player),
       girlId,
-      position,
+      position: slot,
       endTime,
       outdoorId: DEFAULT_TRAINING_OUTDOOR_ID,
     };
@@ -8626,6 +8648,50 @@ export class PlayerRepository {
       unlockedSecretIds,
       fetterUnlocks,
     };
+  }
+
+  /**
+   * Cancels a running training (client GirlLogic InterruptTrain,
+   * girllogic.lua:274-293; C# GirlTrainFeature.OnInterruptTrain). No gold, no
+   * affection. EndTrain leaves the girl out of the cafe rooms too: StartTrain
+   * already removed her from them, so only the training task values change.
+   */
+  async interruptGirlTraining(
+    account: string,
+    girlId: number,
+  ): Promise<{ player: Player; girlId: number; position: number }> {
+    let player: Player | undefined;
+    let position = 0;
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      if (!player.girls.some((girl) => girl.girlId === girlId)) {
+        throw new GirlTrainingError("girl_not_owned");
+      }
+      const positionKey = String(
+        makeGirlTaskId(GIRL_STATE_TASK_GROUP, girlId, GIRL_TRAIN_POSITION_OFFSET),
+      );
+      position = player.taskValues[positionKey] ?? 0;
+      if (position <= 0) throw new GirlTrainingError("not_training");
+      player.taskValues[positionKey] = 0;
+      player.taskValues[
+        String(
+          makeGirlTaskId(GIRL_STATE_TASK_GROUP, girlId, GIRL_TRAIN_END_TIME_OFFSET),
+        )
+      ] = 0;
+      player.taskValues[
+        String(
+          makeGirlTaskId(GIRL_STATE_TASK_GROUP, girlId, GIRL_TRAIN_OUTDOOR_ID_OFFSET),
+        )
+      ] = 0;
+    });
+    if (!player) throw new Error(`Failed to interrupt girl training: ${account}`);
+    this.#logger.info("player.girl_training.interrupted", {
+      account,
+      girlId,
+      position,
+    });
+    return { player: structuredClone(player), girlId, position };
   }
 
   async setTaskValues(
