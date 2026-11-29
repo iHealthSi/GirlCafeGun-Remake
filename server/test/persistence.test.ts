@@ -114,6 +114,10 @@ it("persists player and task changes atomically", async () => {
       ...Object.fromEntries(
         [1, 2, 3, 4, 5].map((id) => [String((87 << 16) | id), player.registerTime]),
       ),
+      // Profile page: head frame 1 is the default frame, and the day's
+      // signature changes (user-page-data.ts).
+      [String((11 << 16) | 1)]: player.registerTime,
+      [String((1 << 16) | 29)]: 5,
     });
     expect(
       player.inventory
