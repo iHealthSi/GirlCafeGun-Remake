@@ -353,6 +353,8 @@ export interface ActivityAchievementPlayer extends ActivityPlayerState {
   formations?: readonly {
     fightCards: readonly { mainCardGuid: number; usedCardGuid: number }[];
   }[];
+  /** Set once the player has created a club (offline clubs). */
+  clubEverJoined?: boolean;
 }
 
 const CARD_GENRE = 1;
@@ -467,6 +469,8 @@ export function derivedAchievementProgress(
     case 135:
       if (second === undefined) return null;
       return player.girls.find(({ girlId }) => girlId === second)?.level ?? 0;
+    case 106:
+      return player.clubEverJoined ? 1 : 0;
     default:
       return null;
   }
