@@ -529,6 +529,21 @@ function parseGirlEndTrainCall(call: LuaCall | null): { girlId: number } | null 
   return Number.isSafeInteger(girlId) && girlId > 0 ? { girlId } : null;
 }
 
+function parseGirlInterruptTrainCall(call: LuaCall | null): { girlId: number } | null {
+  if (
+    call?.method !== "GirlLogic" ||
+    typeof call.parameters !== "object" ||
+    call.parameters === null
+  ) {
+    return null;
+  }
+
+  const parameters = call.parameters as Record<string, unknown>;
+  if (parameters.sCmd !== "InterruptTrain") return null;
+  const girlId = Number(parameters.nId);
+  return Number.isSafeInteger(girlId) && girlId > 0 ? { girlId } : null;
+}
+
 interface GirlViewStoryCall {
   girlId: number;
   storyType: number;
@@ -1836,6 +1851,7 @@ export function createGatewayServer({
         const doRechargeCall = parseDoRechargeCall(call);
         const girlLevelAwardCall = parseGirlLevelAwardCall(call);
         const girlEndTrainCall = parseGirlEndTrainCall(call);
+        const girlInterruptTrainCall = parseGirlInterruptTrainCall(call);
         const girlViewStoryCall = parseGirlViewStoryCall(call);
         logger.info("lua.call", {
           peer,
@@ -5987,6 +6003,52 @@ export function createGatewayServer({
                 ...girlEndTrainCall,
                 reason: error.reason,
                 clientError: error.clientError,
+              });
+            }
+          } else if (girlInterruptTrainCall) {
+            try {
+              const result = await players.interruptGirlTraining(
+                context.account,
+                girlInterruptTrainCall.girlId,
+              );
+              context.player = result.player;
+              send(
+                COMMAND.TASK_VALUE_RSP,
+                0,
+                makeTaskValueSync(result.player.taskValues),
+              );
+              send(
+                COMMAND.NTF_S2C_CALL,
+                0,
+                makeServerLuaCall("GirlLogic", {
+                  sCmd: "InterruptTrain",
+                  nId: result.girlId,
+                }),
+              );
+              logger.info("girl.training.interrupted", {
+                peer,
+                account: context.account,
+                girlId: result.girlId,
+                position: result.position,
+              });
+            } catch (error) {
+              if (!(error instanceof GirlTrainingError)) throw error;
+              // The reply closes GirlCommon's blocking overlay; nError routes
+              // it to OnInterruptTrainError.
+              send(
+                COMMAND.NTF_S2C_CALL,
+                0,
+                makeServerLuaCall("GirlLogic", {
+                  sCmd: "InterruptTrain",
+                  nId: girlInterruptTrainCall.girlId,
+                  nError: 1,
+                }),
+              );
+              logger.warn("girl.training.interrupt_rejected", {
+                peer,
+                account: context.account,
+                ...girlInterruptTrainCall,
+                reason: error.reason,
               });
             }
           } else if (girlViewStoryCall) {
