@@ -333,6 +333,36 @@ describe("atomic café business", () => {
     expect(f.store.snapshot()).toEqual(before);
   });
 
+  it("counts the café day as the client does, turning at 04:00 UTC+8", async () => {
+    const f = await fixture();
+    // lib.lua GetLocalDay4AM with the server zone 8 that the player record carries.
+    const clientDay = (ms: number) =>
+      Math.floor((ms / 1_000 + 8 * 3_600 - 4 * 3_600) / 86_400);
+    const evening = Date.UTC(2026, 10, 6, 19, 56), // 03:56 UTC+8
+      start = evening - 30_000;
+    await f.call(112, {}, start);
+    await f.call(114, { seatlist: [{ position: 100_000 }] }, start);
+    await f.call(119, { coffeetype: 1, count: 3 }, start);
+    await f.store.update((state) => {
+      const business = state.players.tester!.cafe.business!;
+      business.weights = [{ Id: 201, Weight: 1 }];
+      business.lastGeneratedAt = start / 1_000 - 10;
+    });
+    await f.call(115, {}, evening);
+    const seated = (await f.call(117, {}, evening)).response as {
+      newguest: { customeridx: number; customertype: number };
+    };
+    const settled = evening + 240_000; // 20:00 UTC = 04:00 UTC+8
+    expect(clientDay(settled)).toBe(clientDay(evening) + 1);
+    await f.call(116, { customeridx: seated.newguest.customeridx }, settled);
+    const player = f.players.get("tester")!;
+    expect(player.cafe.business!.daily.day).toBe(clientDay(settled));
+    // UI_CafeInfo shows a guest's sales only when value % 1000 is today's day % 1000.
+    const sale =
+      player.taskValues[String((23 << 16) | (seated.newguest.customertype * 10))];
+    expect((sale ?? 0) % 1_000).toBe(clientDay(settled) % 1_000);
+  });
+
   it("uses a positive drain-time override instead of adding it to the recipe duration", async () => {
     const f = await fixture();
     await oneSeat(f);
