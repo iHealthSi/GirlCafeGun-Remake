@@ -41,6 +41,34 @@ export function makeServerLuaCall(method: string, parameters: unknown): Buffer {
   ]);
 }
 
+/** LuaCall.DoSettle (LuaCall.lua:216): the envelope of every battle result. */
+export const DO_SETTLE_COMMAND = 252;
+
+/**
+ * Answers a battle result the way it came. GameManager.SendInfoToServer
+ * (GameManager.lua:116-150) sends each result inside DoSettle and keeps it in
+ * GameManager.tbMissionParam. Only a DoSettle reply clears it (LuaCall.lua:3231-3240);
+ * a bare reply reaches the same S2C handler but leaves it stored. Every pause-menu
+ * quit then sends the stored result again (LevelManager.WriteLog, CompleteType 2,
+ * LevelManager.lua:727-731), and the server paid an old clear a second time.
+ * `inner` is the wrapped sCmd: the name "ChapterMsg" or a LuaCall number.
+ */
+export function makeSettlementReply(
+  viaDoSettle: boolean,
+  inner: string | number,
+  parameters: unknown,
+): Buffer {
+  if (viaDoSettle) {
+    return makeServerLuaCall("LuaCall", {
+      sCmd: DO_SETTLE_COMMAND,
+      tbParam: { sCmd: inner, tbParam: parameters },
+    });
+  }
+  return typeof inner === "string"
+    ? makeServerLuaCall(inner, parameters)
+    : makeServerLuaCall("LuaCall", { sCmd: inner, tbParam: parameters });
+}
+
 // pvpproto.NotifyTeamMsg：客户端 PvpClient.NotifyTeamMsg 按 msg 弹提示
 // （"no_room"/"need_ready"/"need_player"）。
 export function makePvpTeamMessage(roleId: number, msg: string): Buffer {

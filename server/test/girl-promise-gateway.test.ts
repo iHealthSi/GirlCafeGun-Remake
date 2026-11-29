@@ -65,6 +65,16 @@ function commandCallback(packet: GamePacket, command: number): boolean {
     (call.parameters as { sCmd?: number }).sCmd === command
   );
 }
+/** ChapterMsg parameters: bare, or inside DoSettle (252) when the call came that way. */
+function chapterReply(packet: GamePacket): unknown {
+  const call = callback(packet);
+  if (call?.method === "ChapterMsg") return call.parameters;
+  if (!commandCallback(packet, 252)) return null;
+  const inner = (
+    call!.parameters as { tbParam?: { sCmd?: unknown; tbParam?: unknown } }
+  ).tbParam;
+  return inner?.sCmd === "ChapterMsg" ? inner.tbParam : null;
+}
 function luaValue(packets: readonly GamePacket[], command: number): unknown {
   const packet = packets.find((packet) => commandCallback(packet, command));
   expect(packet, `missing Lua callback ${command}`).toBeDefined();
@@ -344,10 +354,10 @@ describe("campaign stages over TCP", () => {
                   },
                 },
               }),
-              (packet) => callback(packet)?.method === "ChapterMsg",
+              (packet) => chapterReply(packet) !== null,
             );
             expect(
-              callback(packets.at(-1)!)!.parameters,
+              chapterReply(packets.at(-1)!),
               `stage ${chapter}-${index}, difficulty ${difficulty}`,
             ).toMatchObject({
               nError: 0,
@@ -610,9 +620,9 @@ describe("Fantasy Oath actual TCP protocol", () => {
             sCmd: 252,
             tbParam: { sCmd: "ChapterMsg", tbParam: parameters },
           }),
-          (packet) => callback(packet)?.method === "ChapterMsg",
+          (packet) => chapterReply(packet) !== null,
         );
-        return callback(packets.at(-1)!)!.parameters;
+        return chapterReply(packets.at(-1)!);
       }
       function progress(girlid: number, taskid: number) {
         return f.players
