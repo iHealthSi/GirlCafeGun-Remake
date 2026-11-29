@@ -4669,6 +4669,50 @@ export class PlayerRepository {
     };
   }
 
+  /**
+   * Cancels a running training (client GirlLogic InterruptTrain,
+   * girllogic.lua:274-293; C# GirlTrainFeature.OnInterruptTrain). No gold, no
+   * affection. EndTrain leaves the girl out of the cafe rooms too: StartTrain
+   * already removed her from them, so only the training task values change.
+   */
+  async interruptGirlTraining(
+    account: string,
+    girlId: number,
+  ): Promise<{ player: Player; girlId: number; position: number }> {
+    let player: Player | undefined;
+    let position = 0;
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      if (!player.girls.some((girl) => girl.girlId === girlId)) {
+        throw new GirlTrainingError("girl_not_owned");
+      }
+      const positionKey = String(
+        makeGirlTaskId(GIRL_STATE_TASK_GROUP, girlId, GIRL_TRAIN_POSITION_OFFSET),
+      );
+      position = player.taskValues[positionKey] ?? 0;
+      if (position <= 0) throw new GirlTrainingError("not_training");
+      player.taskValues[positionKey] = 0;
+      player.taskValues[
+        String(
+          makeGirlTaskId(GIRL_STATE_TASK_GROUP, girlId, GIRL_TRAIN_END_TIME_OFFSET),
+        )
+      ] = 0;
+      player.taskValues[
+        String(
+          makeGirlTaskId(GIRL_STATE_TASK_GROUP, girlId, GIRL_TRAIN_OUTDOOR_ID_OFFSET),
+        )
+      ] = 0;
+    });
+    if (!player) throw new Error(`Failed to interrupt girl training: ${account}`);
+    this.#logger.info("player.girl_training.interrupted", {
+      account,
+      girlId,
+      position,
+    });
+    return { player: structuredClone(player), girlId, position };
+  }
+
   async setTaskValues(
     account: string,
     changes: readonly TaskChange[],
