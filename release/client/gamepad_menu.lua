@@ -988,6 +988,14 @@ local function scrollBy(rx, ry, dt)
 	local c = st.cursorOn and st.hover or st.focus
 	local sr = c and c.scroll
 	if not sr then sr = largestScroll() end
+	st.scrollPick = { sr = best, at = t }
+	return best
+end
+
+local function scrollBy(rx, ry, dt)
+	local c = st.focus
+	local sr = c and c.scroll
+	if not sr then sr = largestScroll() end
 	if not sr then return end
 	local vr = viewportOf(sr).rect
 	local k = M.cfg.scrollSpeed * dt
