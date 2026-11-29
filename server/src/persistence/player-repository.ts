@@ -265,7 +265,8 @@ import {
 } from "../game-data/cafe-runtime.js";
 export { CafeOperationError } from "../game-data/cafe-runtime.js";
 import {
-  COSMETIC_NEVER_EXPIRES,
+  cosmeticOwnerTaskId,
+  cosmeticOwnerValue,
   cosmeticShopRow,
   ownsCosmetic,
   reconcileCosmeticShop,
@@ -9830,7 +9831,7 @@ export class PlayerRepository {
       player = state.players[account];
       if (!player) throw new Error(`Unknown player account: ${account}`);
       const ibTaskId = makeIBShopTaskId(pack.id);
-      const ownerKey = String((pack.group << 16) | pack.cosmeticId);
+      const ownerKey = String(cosmeticOwnerTaskId(pack));
       // Owned as the client counts it: a bought one is owned for good, and a timed
       // cosmetic from an old reward that has run out can be bought.
       if (ownsCosmetic(pack, player.taskValues, Math.floor(now / 1000))) {
@@ -9844,10 +9845,7 @@ export class PlayerRepository {
       }
       const before = { ...player.taskValues };
       player.taskValues[String(ibTaskId)] = 1;
-      player.taskValues[ownerKey] =
-        pack.type === 2
-          ? COSMETIC_NEVER_EXPIRES - pack.limitTime
-          : Math.floor(now / 1000);
+      player.taskValues[ownerKey] = cosmeticOwnerValue(pack, Math.floor(now / 1000));
       incrementDailyMissionProgress(player, 108, 1, now);
       for (const [key, value] of Object.entries(player.taskValues)) {
         if (before[key] !== value) updatedTaskIds.add(Number(key));
