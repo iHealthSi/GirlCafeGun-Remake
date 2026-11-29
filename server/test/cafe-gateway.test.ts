@@ -515,6 +515,10 @@ describe("cafe actual TCP persistence", () => {
       expect(f.players.get(account)!.cafe.furniture).toHaveLength(4);
       await f.reload();
       expect(f.players.get(account)!.cafe.furniture).toHaveLength(4);
+      // A recycle fills the wallet only up to the café level's CoffeeCoinMax.
+      await f.store.update((state) => {
+        state.players[account]!.money.find((money) => money.id === 7)!.count = 0;
+      });
       const afterBuy = wallet();
       expect(
         luaValue(await f.call(137, { objIds: [firstNew.objId] }), 137),

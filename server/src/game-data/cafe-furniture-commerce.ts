@@ -431,7 +431,12 @@ export class CafeFurnitureCommerce {
       );
       if (!Number.isSafeInteger(amount))
         throw new CafeOperationError("invalid_recycle_value", command);
-      this.hooks.grant([[15, 10, 1, 1, amount]]); // ItemCoffeeCoinAuto -> wallet7
+      // UI_CafeStore warns before a recycle past the cap ("The excessive Coffee
+      // Coins will not be preserved"): the wallet fills to the level's CoffeeCoinMax.
+      const wallet = this.player.money.find((money) => money.id === 7)?.count ?? 0,
+        cap = this.catalog.level(this.player.cafe.level ?? 1)?.CoffeeCoinMax ?? 0,
+        paid = Math.max(0, Math.min(amount, cap - wallet));
+      if (paid > 0) this.hooks.grant([[15, 10, 1, 1, paid]]); // ItemCoffeeCoinAuto -> wallet7
       this.player.cafe.furniture = all.filter((item) => !ids.includes(item.objId));
       response = { objId: ids, comfort: cafeComfort(this.player, this.catalog) };
     } else return null;
