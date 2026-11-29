@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Story viewer and translation editor for Girl Cafe Gun (main story and event stories).
+"""Story viewer and translation editor for Girl Cafe Gun (main story, event stories, stage talk, phone chats).
 
-Reads the game data (read-only), shows every story cutscene the way the game lists it, lets a translator rewrite the
+Reads the game data (read-only), shows every story cutscene the way the game lists it, the lines shown during a stage,
+and the private chats and moments of the phone with every reply branch, lets a translator rewrite the
 text, and shows the tag of each line: original English, machine translated or human translated. The tag is set by
 the tool, never by hand.
 
@@ -42,7 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
 CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "label": "data"}   # set by configure()
 SEED = 0x166920ED
-CACHE_VERSION = 9
+CACHE_VERSION = 10
 SOURCE_MEMBERS = ("assets/_lang_bundle.bin", "assets/lang.u")   # Chinese table of the Remake APK first
 
 CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]")
@@ -169,8 +170,8 @@ def load_env(data):
 
 
 def text_assets(data, prefix):
-    """{path below prefix (lower case): text} for every TextAsset of a bundle."""
-    env = load_env(data)
+    """{path below prefix (lower case): text} for every TextAsset of a bundle (its bytes or its loaded env)."""
+    env = load_env(data) if isinstance(data, (bytes, bytearray)) else data
     path_of = {obj.path_id: path for path, obj in env.container.items()}
     out = {}
     for o in env.objects:
@@ -442,6 +443,385 @@ def parse_scene(text, funcs, texts):
     return sections
 
 
+# ------------------------------------------------------------------ stage talk, private chats, moments
+STORYMSG_ASSET = "language/ignore/storymsg.asset"
+STAGE_KEY = re.compile(r"(?:New)?Level(\d+)_(\d+)_")
+IMAGE_VALUE = re.compile(r"^[A-Za-z0-9_/.\-]+\.(?:png|jpg)$", re.I)
+NO_ICON = "common_bg_fangkuai"          # the grey square some rows give instead of a face
+
+
+def story_msg_rows(env, log=print):
+    """The stage message table of setting.u (language/ignore/storymsg.asset, class FileStroyMsgInfo: a list of Key,
+    Index, Content, Picture, Shake). During a stage the game shows the lines of one Key in Index order, each with the
+    avatar of Picture. -> [(key, index, text key, picture)]; [] when the bundle has no such table."""
+    path_of = {obj.path_id: path for path, obj in env.container.items()}
+    for o in env.objects:
+        if o.type.name != "MonoBehaviour" or not path_of.get(o.path_id, "").lower().endswith("/" + STORYMSG_ASSET):
+            continue
+        d = o.get_raw_data()
+
+        def rstr(pos):
+            n = struct.unpack_from("<i", d, pos)[0]
+            if n < 0 or pos + 4 + n > len(d):
+                raise ValueError("bad string at byte %d" % pos)
+            return d[pos + 4:pos + 4 + n].decode("utf-8", "replace"), pos + 4 + (n + 3) // 4 * 4
+
+        try:
+            _, pos = rstr(28)                       # m_GameObject, m_Enabled, m_Script, m_Name
+            count = struct.unpack_from("<i", d, pos)[0]
+            pos += 4
+            rows = []
+            for _ in range(count):
+                key, pos = rstr(pos)
+                idx = struct.unpack_from("<i", d, pos)[0]
+                content, pos = rstr(pos + 4)
+                pic, pos = rstr(pos)
+                _, pos = rstr(pos)                  # Shake
+                rows.append((key, idx, "_StoryMsg." + content, pic))
+            if pos != len(d):
+                raise ValueError("%d bytes left over" % (len(d) - pos))
+            return rows
+        except (struct.error, ValueError) as ex:
+            log("storymsg.asset: unexpected layout (%s); the stage talk of that table is left out" % ex)
+            return []
+    return []
+
+
+def phone_contacts(tables):
+    """PhoneMsg/NpcIdList.txt: npc id -> (name key, head icon or None)."""
+    ix, rows = rows_of(tables.get("phonemsg/npcidlist.txt", ""))
+    out = {}
+    for r in rows:
+        try:
+            nid = int(r[ix["ID"]])
+        except (ValueError, KeyError):
+            continue
+        head = r[ix["Head"]].strip()
+        out[nid] = (r[ix["Name"]].strip(), head if head and NO_ICON not in head.lower() else None)
+    return out
+
+
+def contact_sp(contacts, nid):
+    """The speaker value of a phone contact: its name key, else the id (speaker_name looks the id up)."""
+    return contacts[nid][0] if nid in contacts and contacts[nid][0] else str(nid)
+
+
+def icon_speaker(icon, contacts, head_zh):
+    """The speaker of a stage message, from its avatar -> (speaker value, Chinese name when no text key names it)."""
+    low = icon.strip().lower()
+    m = re.search(r"icon_n_girl(\d+)(?:_\d+)?\.png$", low)
+    if m:
+        return m.group(1), None
+    for name, head in contacts.values():
+        if head and head.lower() == low and name:
+            return name, None
+    return "-1", head_zh.get(low)
+
+
+def talk_family(key):
+    """Stage messages that belong to no main stage are grouped by the word after "Level": Concert, Boss, Ghost ..."""
+    k = re.sub(r"^(?:New)?Level_?", "", key)
+    m = re.match(r"[A-Za-z]+", k)
+    f = m.group(0).lower() if m else key
+    return "concert" if f.startswith("concert") else f
+
+
+def stage_talk(tables, env, has_text, contacts, log=print):
+    """Stage messages (StoryMsg and GirlMsg) -> ({(chapter, stage) or family: [section]}, statistics).
+    A section is one trigger key: {"name", "steps": [{"t": "msg", "sp", "k", "icon"}]}.
+    Level<chapter>_<stage>_<n> names the main stage chapter-stage, n = the trigger number in that stage [INFER from
+    the key names and the text; the stage files that fire them are not read]."""
+    head_zh = {}
+    hix, hrows = rows_of(tables.get("language/ignore/headiconname.txt", ""))
+    if "icon" in hix and "name" in hix:
+        for r in hrows:
+            head_zh[r[hix["icon"]].strip().lower()] = r[hix["name"]].strip()
+
+    def step(tkey, pic):
+        sp, zh = icon_speaker(pic, contacts, head_zh)
+        st = {"t": "msg", "sp": sp, "k": tkey}
+        if pic and NO_ICON not in pic.lower():
+            st["icon"] = pic
+        if zh:
+            st["spZh"] = zh
+        return st
+
+    msgs = collections.OrderedDict()
+    rows = story_msg_rows(env, log)
+    for key, idx, tkey, pic in rows:
+        msgs.setdefault(key, []).append((idx, tkey, pic))
+    sections = [(key, key, [step(t, p) for _, t, p in sorted(v, key=lambda x: x[0])]) for key, v in msgs.items()]
+    gix, grows = rows_of(tables.get("language/ignore/girlmsg.txt", ""))
+    girl = dead = 0
+    if {"key", "IconPath", "Msg"} <= set(gix):
+        for r in grows:
+            key = r[gix["key"]].strip()
+            if not key:
+                continue
+            tkey = "_GirlMsg." + r[gix["Msg"]].strip()
+            if not has_text(tkey):
+                dead += 1                           # a row whose text is in no table: the game shows nothing either
+                continue
+            girl += 1
+            sections.append((key, key + " (tip)", [step(tkey, r[gix["IconPath"]].strip())]))
+    groups = collections.OrderedDict()
+    for n, (key, name, steps) in enumerate(sections):
+        m = STAGE_KEY.match(key)
+        g = (int(m.group(1)), int(m.group(2))) if m else talk_family(key)
+        tail = re.findall(r"\d+", key)
+        groups.setdefault(g, []).append((int(tail[-1]) if tail else 0, n, {"name": name, "steps": steps}))
+    groups = collections.OrderedDict((g, [s for _, _, s in sorted(v, key=lambda x: x[:2])]) for g, v in groups.items())
+    return groups, {"storyRows": len(rows), "girlRows": girl, "girlNoText": dead}
+
+
+def letter_rows_old(text):
+    """PhoneMsg/LetterInfo.txt (older layout: Info1..Info10, ';' between the lines of a column, ',' between the lines
+    of the branches) -> {id: (npc id, [row])}. Port of PhoneMsgLogic:LoadLetterInfoConfig (phonemsglogic.lua).
+    A row: {"type": 0 npc / 1 player / 2 player choice, "info": [line ids], "num": [branch numbers], "flag": 0/1/2}."""
+    ix, rows = rows_of(text)
+    out = collections.OrderedDict()
+    for r in rows:
+        try:
+            lid, npc = int(r[ix["ID"]]), int(r[ix["NpcId"]])
+        except (ValueError, KeyError):
+            continue
+        tmp = []
+        for k in range(1, 11):
+            col = ix.get("Info%d" % k)
+            if col is None:
+                continue
+            for v in r[col].split(";"):
+                if v != "":
+                    tmp.append(v.split(","))
+        single, branch, dobranch, sub = [], [[], [], []], False, {}
+        types = r[ix["InfoType"]].split(";") if r[ix["InfoType"]].strip() else []
+
+        def flush():
+            for b in branch:
+                single.extend(b)
+
+        for j, v in enumerate(types):
+            try:
+                itype = int(v)
+            except ValueError:
+                continue
+            cur = tmp[j] if j < len(tmp) else None
+            row = {"type": itype, "flag": 0, "num": [], "info": []}
+            if dobranch and (itype == 2 or (cur is not None and len(cur) == 1)):
+                dobranch = False
+                flush()
+            add = True
+            if itype == 2 and cur:
+                branch, dobranch, sub = [[], [], []], True, {}
+                keep = []
+                for k, x in enumerate(cur, 1):
+                    if x != "0":
+                        sub[k] = len(keep) + 1
+                        row["num"].append(len(keep) + 1)
+                        keep.append(x)
+                cur = keep
+            elif cur and len(cur) > 1:
+                for k, x in enumerate(cur, 1):
+                    ins = branch[k - 1] if k <= 3 else None
+                    if x == "0" or x == "NULL":
+                        if ins:
+                            ins[-1]["flag"] = 2
+                        continue
+                    b = {"type": itype, "flag": 2 if j == len(types) - 1 else 1, "info": [x], "num": [sub.get(k, k)]}
+                    if ins:
+                        ins[-1]["flag"] = 0
+                    if ins is not None:
+                        ins.append(b)
+                add = False
+            elif j == len(types) - 1:
+                row["flag"] = 2
+            if add:
+                row["info"] = cur or []
+                single.append(row)
+        if dobranch:
+            flush()
+        out[lid] = (npc, single)
+    return out
+
+
+def letter_rows_new(text):
+    """PhoneMsg/LetterInfoNew.txt: one row per line -> {id: (npc id, [row])} (rows as letter_rows_old)."""
+    ix, rows = rows_of(text)
+    out = collections.OrderedDict()
+    for r in rows:
+        try:
+            lid = int(r[ix["ID"]])
+        except (ValueError, KeyError):
+            continue
+        try:
+            npc = int(r[ix["NpcId"]])
+        except ValueError:
+            npc = out[lid][0] if lid in out else 0
+
+        def num(v):
+            try:
+                return int(v)
+            except ValueError:
+                return 0
+
+        row = {"type": num(r[ix["InfoType"]]), "flag": num(r[ix["InfoFlag"]]),
+               "info": [v.strip() for v in r[ix["Info"]].split(",") if v.strip()],
+               "num": [num(v) for v in r[ix["InfoNum"]].split(",") if v.strip()]}
+        out.setdefault(lid, (npc, []))[1].append(row)
+    return out
+
+
+def chat_steps(rows, npc_sp, npc_icon, image_of):
+    """Letter rows -> steps. msg {sp, k or img, me (player line), br (branch number), end (1 back to the main
+    conversation, 2 the conversation ends)}, choice {opts: [{k, to: branch number}]}."""
+    steps = []
+    for row in rows:
+        info = [v for v in row["info"] if v and v != "0"]
+        if row["type"] == 2:
+            nums = row["num"] or list(range(1, len(info) + 1))
+            steps.append({"t": "choice", "opts": [{"k": "topicinfo." + v, "to": n} for v, n in zip(info, nums)]})
+            continue
+        br = row["num"][0] if row["num"] else None
+        for v in info:
+            if v == "NULL":                         # the branch ends here
+                for st in reversed(steps):
+                    if st.get("br") == br:
+                        st["end"] = 2
+                        break
+                continue
+            st = {"t": "msg", "sp": "playername" if row["type"] else npc_sp}
+            if row["type"]:
+                st["me"] = 1
+            elif npc_icon:
+                st["icon"] = npc_icon
+            img = image_of("topicinfo." + v) if "image" in v else None
+            if img:
+                st["img"] = img                     # a sticker: the table holds a picture path, not text
+            else:
+                st["k"] = "topicinfo." + v
+            if br:
+                st["br"] = br
+            steps.append(st)
+        if row["flag"] and steps and steps[-1]["t"] == "msg":
+            steps[-1]["end"] = row["flag"]
+    return steps
+
+
+def moment_steps(r, ix, contacts, image_of):
+    """One BBSInfo.txt row (a moment: a post and up to 30 replies) -> steps. post {sp, k, pic}; title {k} when the
+    title differs from the post; msg {sp, k, to: speaker replied to}; choice {opts} for the player's reply (the player
+    picks one of up to three texts; the replies after it are the same for every pick)."""
+    try:
+        npc = int(r[ix["NpcId"]])
+    except ValueError:
+        npc = 0
+
+    def who(n):
+        return "playername" if n == 0 else contact_sp(contacts, n)
+
+    def icon(n):
+        return contacts.get(n, (None, None))[1] if n else None
+
+    def line(st, v):
+        img = image_of("topicinfo." + v) if "image" in v else None
+        st.update({"img": img} if img else {"k": "topicinfo." + v})
+        return st
+
+    steps = []
+    title, post = r[ix["Title"]].strip(), r[ix["TopicInfo"]].strip()
+    if title and title != post:
+        steps.append({"t": "title", "k": "topicinfo." + title})
+    st = line({"t": "post", "sp": who(npc)}, post or title)
+    if icon(npc):
+        st["icon"] = icon(npc)
+    pic = r[ix["InfoImage"]].strip()
+    if pic:
+        st["pic"] = pic
+    steps.append(st)
+    for i in range(1, 31):
+        if "ReplyId%d" % i not in ix:
+            break
+        a, b = r[ix["ReplyId%d" % i]].strip(), r[ix["ReplyInfo%d" % i]].strip()
+        if not a and not b:
+            continue
+        ids = [int(x) for x in re.findall(r"-?\d+", a)] or [0]
+        vals = [v.strip() for v in b.split(",")]
+        if ids[0] == 0 and len(vals) > 1:
+            st = {"t": "choice", "opts": [{"k": "topicinfo." + v, "to": n} for n, v in enumerate(vals, 1) if v and v != "0"]}
+        else:
+            st = line({"t": "msg", "sp": who(ids[0])}, vals[0])
+            if ids[0] == 0:
+                st["me"] = 1
+            elif icon(ids[0]):
+                st["icon"] = icon(ids[0])
+        if len(ids) > 1:
+            st["to"] = who(ids[1])
+        steps.append(st)
+    return npc, steps
+
+
+def trigger_labels(text, after_what):
+    """LetterEvent.txt / BBSEvent.txt -> {id: short text that says when the game sends it}."""
+    ix, rows = rows_of(text)
+    out = {}
+    for r in rows:
+        try:
+            tid = int(r[ix["ID"]])
+        except (ValueError, KeyError):
+            continue
+        t = r[ix.get("LimitType1", 1)].strip().split(",")[0]
+        nums = re.findall(r"\d+", r[ix.get("LimitInfo1", 2)].split(",")[0])
+        if t == "8" and len(nums) >= 2:
+            out[tid] = "after stage %s-%s" % (nums[0], nums[1])
+        elif t == "3" and nums:
+            out[tid] = "affection level %s" % nums[0]
+        elif t == "2" and nums:
+            out[tid] = "after %s #%s" % (after_what, nums[0])
+        elif t == "6":
+            out[tid] = "with a card"
+        elif t == "1" and r[ix.get("LimitInfo1", 2)].strip():
+            out[tid] = "after scene " + r[ix.get("LimitInfo1", 2)].strip()
+    return out
+
+
+def phone_scenes(tables, contacts, image_of):
+    """Private chats and moments -> (scenes, nav groups)."""
+    scenes, chats, moments = {}, collections.OrderedDict(), collections.OrderedDict()
+    when_letter = trigger_labels(tables.get("phonemsg/letterevent.txt", ""), "chat")
+    when_bbs = trigger_labels(tables.get("phonemsg/bbsevent.txt", ""), "moment")
+    letters = letter_rows_old(tables.get("phonemsg/letterinfo.txt", ""))
+    for lid, v in letter_rows_new(tables.get("phonemsg/letterinfonew.txt", "")).items():
+        if lid in letters:                          # the game appends the rows of the new table to the old ones
+            letters[lid] = (letters[lid][0], letters[lid][1] + v[1])
+        else:
+            letters[lid] = v
+    for lid, (npc, rows) in letters.items():
+        steps = chat_steps(rows, contact_sp(contacts, npc), contacts.get(npc, (None, None))[1], image_of)
+        if not any("k" in s or s.get("opts") for s in steps):
+            continue
+        sid = "phone/chat/%d" % lid
+        sec = [{"name": "0", "steps": steps}]
+        scenes[sid] = {"kind": "chat", "sections": sec, "keys": scene_keys(sec)}
+        chats.setdefault(npc, []).append({"id": sid, "when": when_letter.get(lid, "")})
+    ix, rows = rows_of(tables.get("phonemsg/bbsinfo.txt", ""))
+    if {"ID", "NpcId", "Title", "TopicInfo", "InfoImage"} <= set(ix):
+        for r in rows:
+            try:
+                mid = int(r[ix["ID"]])
+            except ValueError:
+                continue
+            npc, steps = moment_steps(r, ix, contacts, image_of)
+            sid = "phone/moment/%d" % mid
+            sec = [{"name": "0", "steps": steps}]
+            scenes[sid] = {"kind": "moment", "sections": sec, "keys": scene_keys(sec)}
+            moments.setdefault(npc, []).append({"id": sid, "when": when_bbs.get(mid, "")})
+    order = lambda m: sorted(m, key=lambda n: (n == 0, n > 100, n))
+    nav = [{"kind": "chat", "npc": n, "sp": contact_sp(contacts, n), "scenes": chats[n]} for n in order(chats)]
+    nav += [{"kind": "moment", "npc": n, "sp": "playername" if n == 0 else contact_sp(contacts, n), "scenes": moments[n]}
+            for n in order(moments)]
+    return scenes, nav
+
+
 def scene_keys(sections):
     keys = []
     for s in sections:
@@ -481,9 +861,33 @@ def build(setname, log=print):
     scripts = {k[:-4]: v for k, v in scripts.items() if k.endswith(".txt")}
     funcs = parse_functions(scripts.get("functions", ""))
     log("reading tables (setting.u) ...")
-    tables = text_assets(read_source(src["setting"]), "assets/_game/settinggen/")
+    setting_env = load_env(read_source(src["setting"]))
+    tables = text_assets(setting_env, "assets/_game/settinggen/")
 
     scenes = {}
+    # ---- stage talk (avatar + line during a stage), private chats and moments of the phone
+    def has_text(k):
+        return k in cur or k in chinese or any(k in t for t in official)
+
+    def image_of(k):
+        """A sticker line holds a picture path instead of text."""
+        for t in [cur, chinese] + official:
+            v = (t.get(k) or "").strip()
+            if IMAGE_VALUE.match(v):
+                return v
+        return None
+
+    contacts = phone_contacts(tables)
+    talk, talk_stats = stage_talk(tables, setting_env, has_text, contacts, log)
+    del setting_env
+    log("stage talk: %(storyRows)d StoryMsg rows, %(girlRows)d GirlMsg rows (%(girlNoText)d GirlMsg rows have no text)" % talk_stats)
+    phone, phone_nav = phone_scenes(tables, contacts, image_of)
+    scenes.update(phone)
+
+    def talk_scene(g):
+        sid = "talk/%d-%d" % g if isinstance(g, tuple) else "talk/" + g
+        scenes[sid] = {"kind": "talk", "sections": talk[g], "keys": scene_keys(talk[g])}
+        return sid
 
     def scene(sid):
         sid = sid.strip().lower()
@@ -500,12 +904,13 @@ def build(setname, log=print):
     # ---- main story: the stage map (map/chapter.txt) plus the interludes of the story archive (guide/riki.txt)
     ix, rows = rows_of(tables.get("map/chapter.txt", ""))
     chapters = collections.OrderedDict()
+    placed = set()
     for r in rows:
         try:
             ch, idx, diff = int(r[ix["Chapter"]]), int(r[ix["Index"]]), int(r[ix["Difficult"]])
         except (ValueError, KeyError):
             continue
-        if diff != 1 or ch >= 100 or not r[ix["StoryID"]].strip():
+        if diff != 1 or ch >= 100 or not (r[ix["StoryID"]].strip() or (ch, idx) in talk):
             continue
         ids = [s.strip() for s in re.split(r"[;,|]", r[ix["StoryID"]]) if s.strip()]
         stype = r[ix["StoryType"]].strip()
@@ -517,6 +922,10 @@ def build(setname, log=print):
             items.append({"id": sid or s.lower(), "label": label, "missing": sid is None})
             if sid:
                 used.add(sid)
+        if (ch, idx) in talk and (ch, idx) not in placed:
+            placed.add((ch, idx))
+            items.insert(sum(1 for it in items if it["label"] == "Before the stage"),
+                         {"id": talk_scene((ch, idx)), "label": "During the stage", "missing": False})
         chapters.setdefault(ch, []).append({"n": idx, "nameKey": "map.Level%d_%d.name" % (ch, idx), "scenes": items})
     rix, rrows = rows_of(tables.get("guide/riki.txt", ""))
     events = collections.OrderedDict()
@@ -561,6 +970,14 @@ def build(setname, log=print):
         ev = events[p]
         ev["scenes"].sort(key=lambda s: s["l"])
         ev_list.append(ev)
+    # ---- stage talk of stages that are not main stages: events, bosses, modes, and stages the stage map no longer has
+    other_talk = []
+    for g in talk:
+        if g in placed:
+            continue
+        label = ("Chapter %d stage %d (not in the stage map)" % g) if isinstance(g, tuple) else g[:1].upper() + g[1:]
+        other_talk.append({"id": talk_scene(g), "label": label})
+    other_talk.sort(key=lambda x: (x["label"].startswith("Chapter"), x["label"]))
     # ---- scripts of the story folders that neither table lists
     unlisted = collections.OrderedDict()
     for sid in sorted(scripts):
@@ -577,9 +994,9 @@ def build(setname, log=print):
         keys.update(s["keys"])
         for sec in s["sections"]:
             for st in sec["steps"]:
-                sp = st.get("sp")
-                if sp and "." in sp:
-                    keys.add(sp)
+                for sp in (st.get("sp"), st.get("to")):
+                    if sp and "." in sp:
+                        keys.add(sp)
     for c in main:
         keys.update(c["titleKeys"])
         keys.update(s["nameKey"] for s in c["stages"])
@@ -620,7 +1037,8 @@ def build(setname, log=print):
         "stamps": [source_stamp(s) for s in src.values()],
         "sources": {k: source_name(v) for k, v in src.items()},
         "official": [os.path.basename(source_name(v).split("::")[0]) for k, v in src.items() if k.startswith("official")],
-        "nav": {"main": main, "events": ev_list, "unlisted": unlisted},
+        "nav": {"main": main, "events": ev_list, "unlisted": unlisted, "talk": other_talk, "phone": phone_nav},
+        "talkStats": talk_stats,
         "scenes": scenes,
         "texts": {k: [cur.get(k)] + [t.get(k) for t in official] for k in sorted(keys)},
         "names": names,
@@ -771,7 +1189,8 @@ def nav_payload(store):
     for c in d["nav"]["main"]:
         names = [title(k) for k in c["titleKeys"]]
         main.append({"title": " / ".join(n for n in names if n) or "Chapter %d" % c["ch"], "ch": c["ch"], "stages": [
-            {"title": title(s["nameKey"], s["nameKey"]), "interlude": s.get("interlude", False),
+            {"title": title(s["nameKey"], s["nameKey"] if s["n"] is None else "Stage %d-%d" % (c["ch"], s["n"])),
+             "interlude": s.get("interlude", False),
              "scenes": [sc(x) for x in s["scenes"]]} for s in c["stages"]]})
     events = []
     for e in d["nav"]["events"]:
@@ -779,12 +1198,36 @@ def nav_payload(store):
                        "hidden": e["hidden"],
                        "scenes": [sc(x, title(x["titleKey"], x["id"].split("/")[-1])) for x in e["scenes"]]})
     unlisted = [{"title": u["folder"], "scenes": [sc(x) for x in u["scenes"]]} for u in d["nav"]["unlisted"]]
+    if d["nav"].get("talk"):
+        events.append({"title": "Stage talk of other stages", "p": None, "hidden": False, "talk": True,
+                       "scenes": [sc(x) for x in d["nav"]["talk"]]})
+
+    def first_text(sid):
+        """The first line of a chat or moment, as the list shows it."""
+        s = d["scenes"].get(sid) or {"sections": []}
+        for sec in s["sections"]:
+            for st in sec["steps"]:
+                k = st.get("k") or (st["opts"][0]["k"] if st.get("opts") else None)
+                t = k and store.info(k)["text"]
+                if t:
+                    t = re.sub(r"</?(?:color|size|b|i)[^>]*>", "", t).replace("\\n", " ").replace("playername", "[Player]")
+                    return t if len(t) <= 64 else t[:62].rstrip() + "…"
+        return sid.split("/")[-1]
+
+    phone = []
+    for g in d["nav"].get("phone", []):
+        phone.append({"kind": g["kind"], "title": speaker_name(store, g["sp"]) or "#%s" % g["npc"], "npc": g["npc"],
+                      "scenes": [dict(sc(x, first_text(x["id"])), when=x.get("when", "")) for x in g["scenes"]]})
+    seen = collections.Counter((g["kind"], g["title"]) for g in phone)
+    for g in phone:
+        if seen[(g["kind"], g["title"])] > 1:           # two contacts with one name ("Unknown"): add the contact id
+            g["title"] += " #%s" % g["npc"]
     allkeys = set()
     for s in d["scenes"].values():
         allkeys.update(s["keys"])
     rev = hashlib.sha1(json.dumps(d["stamps"]).encode()).hexdigest()[:12]
     return {"set": os.path.basename(CFG["data"] or CFG["archive"] or ""), "official": len(d.get("official", [])), "source": d.get("sourceName"), "rev": rev, "sources": d["sources"], "main": main, "events": events, "unlisted": unlisted,
-            "totals": store.counts(allkeys), "edits": len(store.edits)}
+            "phone": phone, "totals": store.counts(allkeys), "edits": len(store.edits)}
 
 
 def scene_payload(store, sid):
@@ -798,10 +1241,13 @@ def scene_payload(store, sid):
             st = dict(st)
             if "sp" in st:
                 st["name"] = speaker_name(store, st["sp"])
-                st["nameZh"] = speaker_name(store, st["sp"], chinese=True)
+                st["nameZh"] = speaker_name(store, st["sp"], chinese=True) or st.get("spZh", "")
+            if "to" in st:
+                st["toName"] = speaker_name(store, st["to"])
+                st["toNameZh"] = speaker_name(store, st["to"], chinese=True)
             steps.append(st)
         sections.append({"name": sec["name"], "steps": steps})
-    return {"id": sid, "sections": sections, "texts": {k: store.info(k) for k in s["keys"]}}
+    return {"id": sid, "kind": s.get("kind", "cutscene"), "sections": sections, "texts": {k: store.info(k) for k in s["keys"]}}
 
 
 def search(store, q, limit=200):
@@ -861,7 +1307,8 @@ def export(store, log=print):
 IMG_LOCK = threading.Lock()
 PER_FILE_DIR = {"card/all": "cardbig", "live2dbg": "l2dbg"}          # one bundle per image: <dir>/<name>_png.u
 GROUP_DIR = {"boss": ["boss"], "npc": ["npc"], "type": ["t_ui.u"], "otherbig": ["o_big"], "commonbig": ["c_big"],
-             "item": ["item"], "card": ["card"], "phone": ["phone.u"], "riki": ["riki.u"]}
+             "item": ["item"], "card": ["card"], "phone": ["phone.u"], "riki": ["riki.u"],
+             "ui": ["ui_tx/emoji.u"]}                                  # UI/Emoji: the stickers of the phone chats
 GROUP_INDEX = {}
 
 
@@ -895,6 +1342,12 @@ def group_index(top):
         except Exception:
             continue
         for c, o in env.container.items():
+            if "/textures/" in c and o.type.name == "SpriteAtlas":    # its sprites by name: <atlas folder>/<name>.png
+                base = c.split("/textures/", 1)[1].lower().rsplit("/", 1)[0]
+                for so in env.objects:
+                    if so.type.name == "Sprite":
+                        index.setdefault("%s/%s.png" % (base, so.read().m_Name.lower()), [f, c, so.path_id])
+                continue
             if "/textures/" not in c or o.type.name not in ("Texture2D", "Sprite"):
                 continue
             key = c.split("/textures/", 1)[1].lower()
@@ -929,7 +1382,10 @@ def find_texture(key):
         hit = group_index(top).get(key)
         if hit:
             env = load_env(open(hit[0], "rb").read())
-            o = next((obj for c, obj in env.container.items() if c == hit[1]), None)
+            if len(hit) > 2:                                          # a sprite of an atlas
+                o = next((obj for obj in env.objects if obj.path_id == hit[2]), None)
+            else:
+                o = next((obj for c, obj in env.container.items() if c == hit[1]), None)
             if o is not None:
                 return o.read()
     return None

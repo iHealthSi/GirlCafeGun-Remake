@@ -173,6 +173,60 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
 .res{padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--line);transition:background-color .12s var(--ease)}
 .res:hover{background:var(--hover)}
 .res small{color:var(--dim);display:block;font-family:var(--mono);font-size:12px}
+.kindh{padding:12px 12px 4px;font-size:12px;font-weight:600;color:var(--text2);text-transform:none;border-bottom:1px solid var(--line)}
+.scene .when{display:block;color:var(--dim);font-size:11px;font-weight:400;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
+.br .av{width:32px;height:32px;font-size:13px}
+/* thread view: stage talk, private chats, moments */
+#thread{flex:1;min-height:0;overflow:auto;padding:16px 24px 64px}
+#thread .in{max-width:860px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
+#thread.cn .tx,#thread.cn .nm,#thread.cn .brh,#thread.cn .opt{font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans SC","Segoe UI",sans-serif}
+.msg{display:flex;align-items:flex-start;gap:12px;padding:4px 8px;border-radius:var(--r-card);cursor:pointer;transition:background-color .12s var(--ease)}
+.msg:hover{background:var(--hover)}
+.msg.me{flex-direction:row-reverse}
+.msg.noline{cursor:default}
+.msg.noline:hover{background:none}
+.av{position:relative;width:40px;height:40px;border-radius:50%;flex:none;overflow:hidden;background:var(--select);display:flex;align-items:center;justify-content:center;font-weight:600;color:var(--text2);box-shadow:0 0 0 1px var(--line2)}
+.av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:var(--raise)}
+.av.me{background:var(--accent-soft);color:var(--accent)}
+.bub{min-width:0;max-width:78%;display:flex;flex-direction:column;gap:2px}
+.me .bub{align-items:flex-end}
+.bub .nm{font-size:12px;color:#d2bd86}
+.me .bub .nm{color:var(--accent)}
+.bub .nm .to{color:var(--dim)}
+.bub .tx{background:var(--raise);border-radius:4px 14px 14px 14px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 0 0 1px var(--line)}
+.me .bub .tx{background:rgba(232,168,56,.16);border-radius:14px 4px 14px 14px}
+.msg.on .bub .tx,.opt.on,.post .tx.on,.post .pt.on{box-shadow:0 0 0 2px var(--accent)}
+.msg>.dot{margin-top:12px}
+.sticker{width:96px;height:auto;display:block}
+.pn{color:var(--accent);font-weight:600}
+.chc{align-self:flex-end;max-width:78%;margin:4px 60px 4px 0;display:flex;flex-direction:column;gap:6px}
+.chh{font-size:12px;color:var(--dim);text-align:right}
+.opt{display:flex;gap:10px;align-items:baseline;background:var(--bg);border:1px dashed var(--line2);border-radius:var(--r-ctl);padding:6px 12px;cursor:pointer;white-space:pre-wrap;overflow-wrap:anywhere}
+.opt:hover{background:var(--hover)}
+.opt b{color:var(--accent);font-variant-numeric:tabular-nums;flex:none}
+.opt .dot{margin-left:auto;align-self:center}
+.brs{display:grid;gap:12px;margin:4px 0 8px}
+.br{min-width:0;border-left:2px solid var(--line2);padding-left:8px;display:flex;flex-direction:column;gap:6px}
+.br .bub{max-width:100%}
+.brh{font-size:12px;color:var(--accent);padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.endm{align-self:center;font-size:12px;color:var(--dim);border-top:1px solid var(--line);padding:4px 16px;margin:4px 0}
+.endm.soft{border-top-style:dashed}
+.post{display:flex;gap:12px;background:var(--panel);border-radius:var(--r-card);padding:16px;box-shadow:0 0 0 1px var(--line)}
+.post .pb{min-width:0;flex:1;display:flex;flex-direction:column;gap:6px}
+.post .pt{font-weight:600;font-size:15px;cursor:pointer;border-radius:6px;padding:2px 4px}
+.post .tx{white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer;border-radius:6px;padding:2px 4px}
+.post .pt:hover,.post .tx:hover{background:var(--hover)}
+.post .pic{max-width:min(360px,100%);border-radius:var(--r-ctl);margin-top:4px}
+.reps{margin-left:52px;display:flex;flex-direction:column;gap:4px}
+.reps .chc{align-self:stretch;margin:4px 0;max-width:none}
+.reps .chh{text-align:left}
+.reps .av{width:32px;height:32px;font-size:13px}
+.reps .msg.me{flex-direction:row}
+.reps .me .bub{align-items:flex-start}
+.talk .av{border-radius:var(--r-ctl);width:56px;height:56px}
+.talk .bub .tx{border-radius:var(--r-ctl);background:rgba(14,16,22,.88);box-shadow:0 0 0 1px rgba(255,255,255,.14)}
+.tsec{font-size:12px;color:var(--dim);margin:12px 8px 0;font-family:var(--mono)}
+.tsec:first-child{margin-top:0}
 @media (max-width:1100px){main{grid-template-columns:1fr 320px} body{grid-template-columns:272px 1fr} #search{width:160px} header .set{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -191,6 +245,7 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
   <div class="tabs">
     <button data-tab="main" class="on">Main story</button>
     <button data-tab="events">Event stories</button>
+    <button data-tab="phone" title="Private chats and moments of the phone">Phone</button>
     <button data-tab="unlisted" title="Scripts in the story folders that the stage map and the story archive do not list">Unlisted</button>
   </div>
   <div class="navtools">Show
@@ -212,6 +267,10 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
       <div id="crumb"><span>Pick a scene on the left</span></div>
       <button id="prevScene" title="Previous scene"><svg class="ic" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>Scene</button>
       <button id="nextScene" title="Next scene">Scene<svg class="ic" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+      <div class="seg" id="lang" title="Language of the scene (L)" hidden>
+        <button data-lang="en" class="on" title="English (L)"><svg class="flag" viewBox="0 0 19 10" aria-hidden="true"><rect width="19" height="10" fill="#b22234"/><path fill="#fff" d="M0 .77h19v.77H0zM0 2.31h19v.77H0zM0 3.85h19v.77H0zM0 5.38h19v.77H0zM0 6.92h19v.77H0zM0 8.46h19v.77H0z"/><rect width="7.6" height="5.38" fill="#3c3b6e"/><g fill="#fff"><circle cx="1.3" cy="1.1" r=".35"/><circle cx="3.8" cy="1.1" r=".35"/><circle cx="6.3" cy="1.1" r=".35"/><circle cx="2.55" cy="2.7" r=".35"/><circle cx="5.05" cy="2.7" r=".35"/><circle cx="1.3" cy="4.3" r=".35"/><circle cx="3.8" cy="4.3" r=".35"/><circle cx="6.3" cy="4.3" r=".35"/></g></svg>EN</button>
+        <button data-lang="zh" title="Chinese original (L)"><svg class="flag" viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#de2910"/><g fill="#ffde00"><polygon points="0,-1 .22,-.31 .95,-.31 .36,.12 .59,.81 0,.38 -.59,.81 -.36,.12 -.95,-.31 -.22,-.31" transform="translate(5 5) scale(3)"/><polygon points="0,-1 .22,-.31 .95,-.31 .36,.12 .59,.81 0,.38 -.59,.81 -.36,.12 -.95,-.31 -.22,-.31" transform="translate(10 2) rotate(23)"/><polygon points="0,-1 .22,-.31 .95,-.31 .36,.12 .59,.81 0,.38 -.59,.81 -.36,.12 -.95,-.31 -.22,-.31" transform="translate(12 4) rotate(45)"/><polygon points="0,-1 .22,-.31 .95,-.31 .36,.12 .59,.81 0,.38 -.59,.81 -.36,.12 -.95,-.31 -.22,-.31" transform="translate(12 7) rotate(70)"/><polygon points="0,-1 .22,-.31 .95,-.31 .36,.12 .59,.81 0,.38 -.59,.81 -.36,.12 -.95,-.31 -.22,-.31" transform="translate(10 9) rotate(21)"/></g></svg>CN</button>
+      </div>
       <div class="seg"><button id="mPlay" class="on">Play</button><button id="mScript">Script</button></div>
     </div>
     <div id="play">
@@ -230,10 +289,6 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
           <button id="restart" title="Play the scene again"><svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Restart</button>
         </div>
         <span id="pos"></span><span class="spacer"></span>
-        <div class="seg" id="lang" title="Language of the scene (L)" hidden>
-          <button data-lang="en" class="on" title="English (L)"><svg class="flag" viewBox="0 0 19 10" aria-hidden="true"><rect width="19" height="10" fill="#b22234"/><path fill="#fff" d="M0 .77h19v.77H0zM0 2.31h19v.77H0zM0 3.85h19v.77H0zM0 5.38h19v.77H0zM0 6.92h19v.77H0zM0 8.46h19v.77H0z"/><rect width="7.6" height="5.38" fill="#3c3b6e"/><g fill="#fff"><circle cx="1.3" cy="1.1" r=".35"/><circle cx="3.8" cy="1.1" r=".35"/><circle cx="6.3" cy="1.1" r=".35"/><circle cx="2.55" cy="2.7" r=".35"/><circle cx="5.05" cy="2.7" r=".35"/><circle cx="1.3" cy="4.3" r=".35"/><circle cx="3.8" cy="4.3" r=".35"/><circle cx="6.3" cy="4.3" r=".35"/></g></svg>EN</button>
-          <button data-lang="zh" title="Chinese original (L)"><svg class="flag" viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#de2910"/><g fill="#ffde00"><polygon points="0,-1 .22,-.31 .95,-.31 .36,.12 .59,.81 0,.38 -.59,.81 -.36,.12 -.95,-.31 -.22,-.31" transform="translate(5 5) scale(3)"/><polygon points="0,-1 .22,-.31 .95,-.31 .36,.12 .59,.81 0,.38 -.59,.81 -.36,.12 -.95,-.31 -.22,-.31" transform="translate(10 2) rotate(23)"/><polygon points="0,-1 .22,-.31 .95,-.31 .36,.12 .59,.81 0,.38 -.59,.81 -.36,.12 -.95,-.31 -.22,-.31" transform="translate(12 4) rotate(45)"/><polygon points="0,-1 .22,-.31 .95,-.31 .36,.12 .59,.81 0,.38 -.59,.81 -.36,.12 -.95,-.31 -.22,-.31" transform="translate(12 7) rotate(70)"/><polygon points="0,-1 .22,-.31 .95,-.31 .36,.12 .59,.81 0,.38 -.59,.81 -.36,.12 -.95,-.31 -.22,-.31" transform="translate(10 9) rotate(21)"/></g></svg>CN</button>
-        </div>
         <div class="opts">
           <label title="Full-screen scene backgrounds"><input type="checkbox" id="optBg" checked> Backgrounds</label>
           <label title="CG illustrations and other pictures the scene shows, with their zoom and position"><input type="checkbox" id="optCg" checked> CG and pictures</label>
@@ -245,6 +300,7 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
       </div>
     </div>
     <div id="script" hidden></div>
+    <div id="thread" hidden></div>
   </section>
 
   <section id="ed">
@@ -266,6 +322,7 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
       <kbd>Space</kbd> <kbd>→</kbd> next line &nbsp; <kbd>←</kbd> back &nbsp; <kbd>E</kbd> edit &nbsp; <kbd>L</kbd> EN / CN<br>
       <kbd>Ctrl</kbd> <kbd>Enter</kbd> save &nbsp; <kbd>Esc</kbd> leave the text box
       <p>The tag is set by the tool: original English = the text equals an official English text; machine translated = other text of the table; human translated = a text you saved.</p>
+      <p>Stage talk, chats and moments: View shows the whole conversation, with the lines after each reply side by side. Click a line to edit it.</p>
     </div>
   </section>
 </main>
@@ -323,11 +380,13 @@ function buildFlat() {
   n.main.forEach(c => c.stages.forEach(st => st.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "main", path: [c.title, st.title, sc.label]}))));
   n.events.forEach(e => e.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "events", path: [e.title, sc.label]})));
   n.unlisted.forEach(u => u.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "unlisted", path: [u.title, sc.label]})));
+  (n.phone || []).forEach(g => g.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "phone", path: [KIND_LABEL[g.kind], g.title, sc.label]})));
 }
+const KIND_LABEL = {chat: "Private chats", moment: "Moments"};
 function sceneRow(sc, idx) {
   if (sc.missing) return '<div class="scene gone"><span class="lbl">' + esc(sc.label) + ' (script not found)</span></div>';
-  return '<div class="scene' + (sc.id === S.sceneId && S.flat[idx] && S.flat[idx].tab === S.tab ? " on" : "") + '" data-i="' + idx + '"><span class="lbl" title="' + esc(sc.id) + '">' +
-    esc(sc.label) + '</span><span class="n">' + sc.lines + "</span>" + bar(sc.counts, sc.lines) + "</div>";
+  return '<div class="scene' + (sc.id === S.sceneId && S.flat[idx] && S.flat[idx].tab === S.tab ? " on" : "") + '" data-i="' + idx + '"><span class="lbl" title="' + esc(sc.label + " · " + sc.id + (sc.when ? " · " + sc.when : "")) + '">' +
+    esc(sc.label) + (sc.when ? '<small class="when">' + esc(sc.when) + "</small>" : "") + '</span><span class="n">' + sc.lines + "</span>" + bar(sc.counts, sc.lines) + "</div>";
 }
 function renderTree() {
   const openSet = new Set([...document.querySelectorAll("#tree details[open]")].map(d => d.dataset.k));
@@ -345,6 +404,15 @@ function renderTree() {
         if (rows) { b += '<div class="stage' + (st.interlude ? " inter" : "") + '">' + esc(st.title) + "</div>" + rows; n += st.scenes.length; }
       });
       h += group("m" + c.ch, c.title, "", b, n + " scenes");
+    });
+  } else if (S.tab === "phone") {
+    let last = null;
+    (S.nav.phone || []).forEach(g => {
+      const path = [KIND_LABEL[g.kind], g.title];
+      const rows = g.scenes.filter(sceneMatches).map(sc => sceneRow(sc, ix("phone", path.concat([sc.label]), sc.id))).join("");
+      if (!rows) return;
+      if (g.kind !== last) { h += '<div class="kindh">' + esc(KIND_LABEL[g.kind]) + "</div>"; last = g.kind; }
+      h += group("p" + g.kind + g.npc, g.title, "", rows, g.scenes.length + (g.kind === "chat" ? " chats" : " posts"));
     });
   } else {
     const list = S.tab === "events" ? S.nav.events : S.nav.unlisted;
@@ -396,9 +464,90 @@ async function openScene(idx, key) {
   renderTree();
   const on = $("#tree .scene.on"); if (on) on.scrollIntoView({block: "nearest"});
   renderScript();
-  startPlay(key);
+  setMode(S.mode);
+  if (isThread()) {
+    renderThread();
+    $("#thread").scrollTop = 0;
+    const first = $("#thread [data-k]");
+    select(key || (first ? first.dataset.k : null));
+    if (key) scrollThread(key);
+  } else startPlay(key);
   if (key) { select(key); const r = $('#script .row[data-k="' + CSS.escape(key) + '"]'); if (r && S.mode === "script") r.scrollIntoView({block: "center"}); }
 }
+// ---------------------------------------------------------------- thread view: stage talk, private chats, moments
+// The whole conversation at once: every line, every reply the manager can pick and the lines of each reply side by side.
+function isThread() { return !!(S.scene && S.scene.kind && S.scene.kind !== "cutscene"); }
+function nameOf(st) { return (playCn() && st.nameZh) || st.name || ""; }
+function lineHtml(k) {
+  const t = lineText(k);
+  if (t == null) return '<span class="rawkey">' + esc(k) + "</span>";
+  return rich(t).replace(/playername/g, '<span class="pn">' + (playCn() ? "[玩家]" : "[Player]") + "</span>");
+}
+function dotHtml(k) { const i = info(k) || {tag: "missing"}; return '<i class="dot t-' + i.tag + '" title="' + esc(TAG_LABEL[i.tag] || i.tag) + '"></i>'; }
+function avatar(st) {
+  const ini = st.me ? "M" : esc([...(nameOf(st) || "?")][0]);
+  return '<span class="av' + (st.me ? " me" : "") + '">' + ini +
+    (st.icon ? '<img src="/api/img?path=' + encodeURIComponent(st.icon) + '" alt="" onerror="this.remove()">' : "") + "</span>";
+}
+function msgHtml(st) {
+  const on = st.k && st.k === S.key ? " on" : "";
+  const body = st.img ? '<img class="sticker" src="/api/img?path=' + encodeURIComponent(st.img) + '" alt="sticker ' + esc(st.img) + '" title="' + esc(st.img) + '">' : lineHtml(st.k);
+  const to = st.to ? ' <span class="to">▸ ' + esc((playCn() && st.toNameZh) || st.toName || "") + "</span>" : "";
+  return '<div class="msg' + (st.me ? " me" : "") + (st.k ? "" : " noline") + on + '"' + (st.k ? ' data-k="' + esc(st.k) + '"' : "") + ">" + avatar(st) +
+    '<div class="bub"><div class="nm">' + esc(nameOf(st)) + to + '</div><div class="tx">' + body + "</div></div>" + (st.k ? dotHtml(st.k) : "") + "</div>";
+}
+function endHtml(st) {
+  if (st.end === 2) return '<div class="endm">The conversation ends</div>';
+  if (st.end === 1 && st.br) return '<div class="endm soft">Back to the conversation</div>';
+  return "";
+}
+function choiceHtml(st, head) {
+  return '<div class="chc"><div class="chh">' + esc(head) + "</div>" + st.opts.map(o =>
+    '<div class="opt' + (o.k === S.key ? " on" : "") + '" data-k="' + esc(o.k) + '">' + (st.opts.length > 1 ? "<b>" + o.to + "</b>" : "") + "<span>" + lineHtml(o.k) + "</span>" + dotHtml(o.k) + "</div>").join("") + "</div>";
+}
+function chatHtml(steps) {
+  let h = "", i = 0;
+  while (i < steps.length) {
+    const st = steps[i];
+    if (st.t !== "choice") { h += msgHtml(st) + endHtml(st); i++; continue; }
+    h += choiceHtml(st, st.opts.length > 1 ? "The manager replies (pick one)" : "The manager replies");
+    const nums = st.opts.map(o => o.to), cols = {};
+    let j = i + 1;
+    while (j < steps.length && steps[j].t !== "choice" && steps[j].br && nums.includes(steps[j].br)) { cols[steps[j].br] = (cols[steps[j].br] || "") + msgHtml(steps[j]) + endHtml(steps[j]); j++; }
+    if (j > i + 1) {
+      h += '<div class="brs" style="grid-template-columns:repeat(' + nums.length + ',minmax(0,1fr))">' + st.opts.map(o =>
+        '<div class="br"><div class="brh" title="' + esc(plain(lineText(o.k) || o.k)) + '">After reply ' + o.to + ": " + esc(plain(lineText(o.k) || o.k)) + "</div>" +
+        (cols[o.to] || '<div class="endm soft">No answer</div>') + "</div>").join("") + "</div>";
+    }
+    i = j;
+  }
+  return h;
+}
+function momentHtml(steps) {
+  const title = steps.find(s => s.t === "title"), post = steps.find(s => s.t === "post");
+  let h = "";
+  if (post) {
+    const pt = title ? '<div class="pt' + (title.k === S.key ? " on" : "") + '" data-k="' + esc(title.k) + '">' + lineHtml(title.k) + " " + dotHtml(title.k) + "</div>" : "";
+    const body = post.img ? '<img class="sticker" src="/api/img?path=' + encodeURIComponent(post.img) + '" alt="">' :
+      '<div class="tx' + (post.k === S.key ? " on" : "") + '" data-k="' + esc(post.k) + '">' + lineHtml(post.k) + " " + dotHtml(post.k) + "</div>";
+    h += '<div class="post">' + avatar(post) + '<div class="pb"><div class="nm">' + esc(nameOf(post)) + "</div>" + pt + body +
+      (post.pic ? '<img class="pic" src="/api/img?path=' + encodeURIComponent(post.pic) + '" alt="" onerror="this.remove()">' : "") + "</div></div>";
+  }
+  h += '<div class="reps">' + steps.filter(s => s.t === "msg" || s.t === "choice").map(s =>
+    s.t === "choice" ? choiceHtml(s, s.opts.length > 1 ? "The manager replies with one of these" : "The manager replies") : msgHtml(s)).join("") + "</div>";
+  return h;
+}
+function talkHtml() {
+  return S.scene.sections.map(sec => '<div class="tsec" title="Trigger key of the stage">' + esc(sec.name) + "</div>" + sec.steps.map(msgHtml).join("")).join("");
+}
+function renderThread() {
+  const k = S.scene.kind, steps = S.scene.sections.reduce((a, s) => a.concat(s.steps), []);
+  const el = $("#thread"), top = el.scrollTop;
+  el.className = playCn() ? "cn" : ""; el.lang = playCn() ? "zh-Hans" : "en";
+  el.innerHTML = '<div class="in ' + k + '">' + (k === "chat" ? chatHtml(steps) : k === "moment" ? momentHtml(steps) : talkHtml()) + "</div>";
+  el.scrollTop = top;
+}
+function scrollThread(key) { const r = $('#thread [data-k="' + CSS.escape(key) + '"]'); if (r) r.scrollIntoView({block: "center"}); }
 function info(k) { return S.scene && S.scene.texts[k]; }
 function shown(k) { const i = info(k); return i && i.text != null ? i.text : null; }
 
@@ -406,18 +555,26 @@ function shown(k) { const i = info(k); return i && i.text != null ? i.text : nul
 function renderScript() {
   let h = "", n = 0;
   $("#script").classList.toggle("withzh", zhOn());
+  const kind = S.scene.kind || "cutscene";
   S.scene.sections.forEach((sec, si) => {
-    h += '<div class="sec">Section ' + esc(sec.name) + "</div>";
+    if (kind === "cutscene") h += '<div class="sec">Section ' + esc(sec.name) + "</div>";
+    else if (kind === "talk") h += '<div class="sec">' + esc(sec.name) + "</div>";
     sec.steps.forEach((st, ti) => {
       const at = ' data-s="' + si + '" data-t="' + ti + '"';
       if (st.t === "line" || st.t === "cg" || st.t === "text") {
         n++;
         h += rowHtml(st.k, n, st.t === "cg" ? (st.name || "") + " (caption)" : st.t === "text" ? "(" + st.cmd + ")" : (st.name || "—"), at, "");
+      } else if ((st.t === "msg" || st.t === "post") && st.img) {
+        h += '<div class="row note"><span></span><span>' + esc(st.name || "") + '</span><span>sticker ' + esc(st.img) + "</span></div>";
+      } else if (st.t === "msg" || st.t === "post") {
+        n++;
+        h += rowHtml(st.k, n, (st.name || "—") + (st.to ? " ▸ " + (st.toName || "") : "") + (st.t === "post" ? " (post)" : "") + (st.br ? " · reply " + st.br : ""), at, "");
+        if (st.end === 2) h += '<div class="row note"><span></span><span>end</span><span>the conversation ends</span></div>';
       } else if (st.t === "choice") {
-        h += '<div class="row note"><span></span><span>choice</span><span>the player picks one:</span></div>';
-        st.opts.forEach(o => { h += rowHtml(o.k, "", "→ section " + o.to, at, " opt"); });
+        h += '<div class="row note"><span></span><span>choice</span><span>' + (kind === "cutscene" ? "the player picks one:" : "the manager replies with one of:") + "</span></div>";
+        st.opts.forEach(o => { h += rowHtml(o.k, "", kind === "chat" ? "→ reply " + o.to : kind === "moment" ? "reply " + o.to : "→ section " + o.to, at, " opt"); });
       } else if (st.t === "title") {
-        h += rowHtml(st.k, "", "(scene title)", at, "");
+        h += rowHtml(st.k, "", kind === "moment" ? "(post title)" : "(scene title)", at, "");
       } else if (st.t === "goto") {
         h += '<div class="row note"><span></span><span>jump</span><span>go to section ' + esc(st.to) + "</span></div>";
       } else if (st.t === "img" && st.op === "load" && st.l2d) {
@@ -447,6 +604,7 @@ function setLang(l) {
   S.lang = l === "zh" && zhOn() ? "zh" : "en";
   document.querySelectorAll("#lang button").forEach(b => b.classList.toggle("on", b.dataset.lang === S.lang));
   try { localStorage.setItem("gcg-story-lang", S.lang); } catch (e) {}
+  if (isThread()) { renderThread(); return; }
   const p = S.p, st = S.scene && p && S.scene.sections[p.sec] && S.scene.sections[p.sec].steps[p.idx];
   if (st && !p.done) { const was = $("#optType").checked; $("#optType").checked = false; showStep(st, st.t === "title"); $("#optType").checked = was; }
 }
@@ -788,14 +946,14 @@ function typeText(text, key) {
   S.typingDone = () => { clearInterval(S.typing); S.typing = null; el.innerHTML = full; };
 }
 function next() {
-  if (!S.scene) return;
+  if (!S.scene || isThread()) return;
   if (S.typing) { S.typingDone(); return; }
   if (!$("#choices").hidden) return;      // a choice waits for a click
   advance();
 }
 function back() {
   const p = S.p;
-  if (!S.scene || p.trail.length < 2) return;
+  if (!S.scene || isThread() || !p || p.trail.length < 2) return;
   p.trail.pop();
   const sn = p.trail[p.trail.length - 1];
   restore(sn);
@@ -811,8 +969,8 @@ function showEnd() {
 // ---------------------------------------------------------------- editor
 function select(key, fromPlay) {
   S.key = key;
-  document.querySelectorAll("#script .row.on").forEach(r => r.classList.remove("on"));
-  const r = $('#script .row[data-k="' + CSS.escape(key) + '"]'); if (r) r.classList.add("on");
+  document.querySelectorAll("#script .row.on, #thread .on").forEach(r => r.classList.remove("on"));
+  if (key) document.querySelectorAll('#script .row[data-k="' + CSS.escape(key) + '"], #thread [data-k="' + CSS.escape(key) + '"]').forEach(r => r.classList.add("on"));
   renderEditor();
 }
 function renderEditor() {
@@ -837,6 +995,7 @@ function renderEditor() {
 function afterChange(i) {
   S.scene.texts[i.key] = i;
   renderScript(); renderEditor();
+  if (isThread()) { renderThread(); loadNav(); return; }
   // refresh the line on the stage if it is the one in view
   const p = S.p, st = S.scene.sections[p.sec] && S.scene.sections[p.sec].steps[p.idx];
   if (st && !p.done) { const was = $("#optType").checked; $("#optType").checked = false; showStep(st, st.t === "title"); $("#optType").checked = was; }
@@ -858,7 +1017,10 @@ async function revert() {
 // ---------------------------------------------------------------- wiring
 function setMode(m) {
   S.mode = m;
-  $("#play").hidden = m !== "play"; $("#play").style.display = m === "play" ? "flex" : "none";
+  const th = isThread();
+  $("#play").hidden = m !== "play" || th; $("#play").style.display = m === "play" && !th ? "flex" : "none";
+  $("#thread").hidden = m !== "play" || !th;
+  $("#mPlay").textContent = th ? "View" : "Play";
   $("#script").hidden = m !== "script";
   $("#mPlay").classList.toggle("on", m === "play"); $("#mScript").classList.toggle("on", m === "script");
   if (m === "script" && S.key) { const r = $('#script .row[data-k="' + CSS.escape(S.key) + '"]'); if (r) r.scrollIntoView({block: "center"}); }
@@ -872,7 +1034,8 @@ $("#tree").onclick = e => {
   if (r) { const i = S.flat.findIndex(f => f.id === r.dataset.scene); if (i >= 0) openScene(i, r.dataset.key); return; }
   const s = e.target.closest(".scene[data-i]"); if (s) openScene(+s.dataset.i);
 };
-$("#mPlay").onclick = () => { setMode("play"); if (S.scene && S.key) jumpTo(S.key); };
+$("#mPlay").onclick = () => { setMode("play"); if (S.scene && S.key) { if (isThread()) scrollThread(S.key); else jumpTo(S.key); } };
+$("#thread").onclick = e => { const r = e.target.closest("[data-k]"); if (r) select(r.dataset.k); };
 $("#mScript").onclick = () => setMode("script");
 $("#prevScene").onclick = () => openScene(curIndex() - 1);
 $("#nextScene").onclick = () => openScene(curIndex() + 1);
@@ -894,7 +1057,7 @@ $("#optCg").onchange = () => { renderLayers(); try { localStorage.setItem("gcg-s
 $("#optCh").onchange = () => { renderLayers(); try { localStorage.setItem("gcg-story-ch", $("#optCh").checked ? "1" : "0"); } catch (e) {} };
 ["chSize", "chShift"].forEach(id => { $("#" + id).oninput = () => { document.querySelectorAll("#layers img").forEach(placeLayer); try { localStorage.setItem("gcg-story-" + id, $("#" + id).value); } catch (e) {} }; });
 $("#script").onclick = e => { const r = e.target.closest(".row[data-k]"); if (r) select(r.dataset.k); };
-$("#script").ondblclick = e => { const r = e.target.closest(".row[data-k]"); if (r) { setMode("play"); jumpTo(r.dataset.k); } };
+$("#script").ondblclick = e => { const r = e.target.closest(".row[data-k]"); if (r) { setMode("play"); if (isThread()) scrollThread(r.dataset.k); else jumpTo(r.dataset.k); } };
 $("#save").onclick = save; $("#revert").onclick = revert;
 $("#lang").onclick = e => { const b = e.target.closest("button[data-lang]"); if (b) setLang(b.dataset.lang); };
 $("#refs").onclick = e => { const b = e.target.closest("button[data-use]"); if (b) { $("#edtext").value = JSON.parse($("#refs").dataset.refs)[+b.dataset.use]; $("#edtext").focus(); } };

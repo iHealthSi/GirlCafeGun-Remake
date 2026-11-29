@@ -39,12 +39,27 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
   (`guide/riki.txt`, type 6).
 - **Event stories**: the events of the story archive, in the archive's order, with the archive's titles.
   "hidden in EN" marks an event that the English archive hides.
+- **Stage talk** ("During the stage" under a stage): the lines with an avatar that the game shows while a stage is
+  played. Source: `language/ignore/storymsg.asset` (`_StoryMsg` keys) and `language/ignore/girlmsg.txt` (`_GirlMsg`
+  keys) of `setting.u`. A key `Level<chapter>_<stage>_<n>` belongs to main stage chapter-stage; `n` is the trigger
+  number in the stage (taken from the key names and the text; the stage files that fire them are not read). Stage talk
+  of other stages (events, bosses, modes, and chapter 2 stages that the stage map no longer has) is in **Event
+  stories**, group "Stage talk of other stages". `girlmsg.txt` rows whose key is in no text table are left out.
+- **Phone**: the private chats (`phonemsg/letterinfo.txt` and `letterinfonew.txt`) and the moments
+  (`phonemsg/bbsinfo.txt`), by contact. The list shows the first line and, when the trigger table says so, when the
+  game sends it (after a stage, at an affection level, after another chat). **View** shows the whole conversation:
+  at a reply the manager picks, the lines that follow each reply are shown side by side, with "back to the
+  conversation" where a branch joins the main line again and "the conversation ends" where it stops. A moment shows
+  the post, the replies, and the texts the manager can pick from (the replies after a pick are the same for every
+  pick). `playername` in a line is the player's name. Stickers (lines whose table value is a picture path) show as
+  pictures and are not edited. The branch rules are the game's own (`PhoneMsgLogic`, `phonemsglogic.lua`).
 - **Unlisted**: scripts in the `main*` and `activity*` script folders that neither table lists.
 - **Play** runs the scene script (`com.u`, `cartoon/<scene>.txt`): scene title, speaker, text, choices and branches,
   with the pictures the script shows. **Script** lists all lines of the scene. Double-click a script line to play
   from it.
-- **Chinese** (with `--source`): the EN / CN switch under the stage (key `L`) plays the scene in English or in the
-  Chinese original, with Chinese speaker names; a line with no Chinese stays English. Script shows the Chinese as a
+- **Chinese** (with `--source`): the EN / CN switch in the top bar (key `L`) plays the scene, the stage talk, the chat
+  or the moment in English or in the Chinese original, with Chinese speaker names; a line with no Chinese stays
+  English. Script shows the Chinese as a
   second column, and the Line panel shows it above the text box.
 - Pictures are layers with the script's stacking order, zoom, position and pan time. Three checkboxes switch them:
   **backgrounds**, **CG and pictures** (CG illustrations, card art, boss and NPC art, overlays) and **characters**
@@ -111,4 +126,8 @@ file the tool works, and the characters checkbox does nothing.
   search, export (read back: only the edited line differs); CG layers; the 25 most used character models.
 - The `setting.u` and `lang.u` of the 0.1.3 APK together with the English `com.u`: the same 818 scenes load and the
   export holds 117,545 entries.
+- Stage talk and phone (2026-11-29), English 1.0.9 data with the Chinese table of the 0.1.3 APK: 793 StoryMsg rows
+  and 82 GirlMsg rows with text (159 GirlMsg rows have text in no table), 163 main stages with stage talk, 683
+  private chats (every branch row follows its reply, every chat ends), 281 moments, stickers, EN / CN, edit,
+  revert, search. The `setting.u` of the 0.1.3 APK: 793 StoryMsg rows, 241 GirlMsg rows, 683 chats, 287 moments.
 - Not tested: the `com.u` and the data packs of 0.1.3, and the 162 less used character models.
