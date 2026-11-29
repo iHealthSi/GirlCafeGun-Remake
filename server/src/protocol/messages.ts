@@ -461,11 +461,13 @@ function makeGirlInfo(girl: GirlState): Buffer {
   ]);
 }
 
-export function makeGirlUpdateNotification(
-  girls: GirlState | readonly GirlState[],
-): Buffer {
-  const updates = Array.isArray(girls) ? girls : [girls];
-  return Buffer.concat(updates.map((girl) => fieldBytes(1, makeGirlInfo(girl))));
+/**
+ * GirlDataNtf (pf 1030) holds one GirlInfo, not a list (client gsproto
+ * GirlDataNtf.girl_ / has_girl(); handler Game.Player.OnGirlUpdate). A second
+ * GirlInfo in the same packet overwrites the first, so send one packet per girl.
+ */
+export function makeGirlUpdateNotification(girl: GirlState): Buffer {
+  return fieldBytes(1, makeGirlInfo(girl));
 }
 
 function makeGirlList(girls: readonly GirlState[]): Buffer {
