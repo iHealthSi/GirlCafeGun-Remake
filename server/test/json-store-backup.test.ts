@@ -1,4 +1,4 @@
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { rename as renameCallback } from "node:fs";
 import * as fsp from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
@@ -480,5 +480,44 @@ describe("recovery from a daily backup", () => {
     expect(store.snapshot()).toEqual(makeInitialState());
     expect(JSON.parse(await readFile(filePath, "utf8")).updatedAt).toBeNull();
     expect(await readdir(backupDirectory)).toEqual(["state-20261114.json"]);
+  });
+});
+
+describe("no-op updates", () => {
+  it("skips the disk write and keeps updatedAt when the mutator changes nothing", async () => {
+    const { filePath } = await workspace();
+    const store = openStore(filePath, "", 0);
+    await store.initialize(START);
+    await store.update((state) => {
+      state.nextRoleId = 7;
+    });
+    const written = await readFile(filePath, "utf8");
+    const updatedAt = store.snapshot().updatedAt;
+    expect(updatedAt).not.toBeNull();
+    // Age the file so that a rewrite would show in the mtime.
+    const old = new Date(Date.UTC(2020, 0, 1));
+    await utimes(filePath, old, old);
+
+    const result = await store.update((state) => {
+      state.nextRoleId = 7;
+      return "same";
+    });
+    expect(result).toBe("same");
+    expect(await readFile(filePath, "utf8")).toBe(written);
+    expect((await stat(filePath)).mtimeMs).toBe(old.getTime());
+    expect(store.snapshot().updatedAt).toBe(updatedAt);
+
+    await store.update((state) => {
+      state.nextRoleId = 8;
+    });
+    expect(store.snapshot().nextRoleId).toBe(8);
+    expect(JSON.parse(await readFile(filePath, "utf8")).nextRoleId).toBe(8);
+    expect((await stat(filePath)).mtimeMs).toBeGreaterThan(old.getTime());
+
+    // The kept fingerprint follows each write: going back to 7 is a change again.
+    await store.update((state) => {
+      state.nextRoleId = 7;
+    });
+    expect(JSON.parse(await readFile(filePath, "utf8")).nextRoleId).toBe(7);
   });
 });
