@@ -7,6 +7,8 @@ export interface LevelClearedEvent {
   firstClear: boolean;
   /** True for a story level, which is read rather than fought. */
   story?: boolean;
+  /** True when a helper (AssistId above 0) fought along: AchieveType 109 counts it. */
+  assisted?: boolean;
 }
 
 export interface PlayerLevelChangedEvent {
