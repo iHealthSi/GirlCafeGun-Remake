@@ -10,6 +10,7 @@ import patch_gameplay_fixes
 import patch_letter_remind_tap
 import patch_cosmetic_shop
 import patch_bounty_multi
+import patch_no_friend_prompt
 import patch_selectors
 import patch_title
 ROOT = Path(__file__).resolve().parents[2]
@@ -71,6 +72,7 @@ def patch_script(name, data):
     if name in patch_letter_remind_tap.LUA_NAMES:result=patch_letter_remind_tap.lua_script(name,result)
     if name in patch_cosmetic_shop.LUA_NAMES:result=patch_cosmetic_shop.lua_script(name,result)
     if name in patch_bounty_multi.LUA_NAMES:result=patch_bounty_multi.lua_script(name,result)
+    if name in patch_no_friend_prompt.LUA_NAMES:result=patch_no_friend_prompt.lua_script(name,result)
     return result
 
 NAMES={'UI_Login.lua','GameManager.lua','Preload.lua','GM.lua','UI_GM.lua','LuaHotFixCSharp.lua','develop.lua','S2CCall.lua','LuaCall.lua','UI_User.lua','GMActivity.lua','GachaCommon.lua','UI_GachaHistory.lua'}
@@ -84,6 +86,7 @@ NAMES |= patch_gameplay_fixes.LUA_NAMES
 NAMES |= patch_letter_remind_tap.LUA_NAMES
 NAMES |= patch_cosmetic_shop.LUA_NAMES
 NAMES |= patch_bounty_multi.LUA_NAMES
+NAMES |= patch_no_friend_prompt.LUA_NAMES
 
 def build(source):
     cipher,unity,builder=load_reviewed_parsers()
