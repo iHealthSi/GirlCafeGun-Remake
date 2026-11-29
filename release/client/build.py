@@ -32,6 +32,7 @@ import test_offline_links
 import test_letter_remind_tap
 import test_bounty_multi
 import test_no_friend_prompt
+import test_club_boss
 
 SOURCE_SHA='d9da0751b540d05a535dd76704a355110b6d63bcf30d8b876d63f3cfdf7c9b78'
 CACHE_SHA='a2012a54d479ef5eed6232374a543b9f31b038146202e27705a19199cacf3f5e'
@@ -68,6 +69,7 @@ def main():
         proofs['gamepadBehavior']=test_gamepad.run_bundle(changed['lua.u'])
         proofs['gamepadMenuBehavior']=test_gamepad_menu.run_bundle(changed['lua.u'])
         proofs['offlineWebBehavior']=test_offline_web.run_bundle(changed['lua.u'])
+        proofs['clubBossBehavior']=test_club_boss.run_bundle(changed['lua.u'])
         proofs['offlineLinksBehavior']=test_offline_links.run_bundle(changed['lua.u'])
         proofs['letterRemindTapBehavior']=test_letter_remind_tap.run_bundle(changed['lua.u'])
         proofs['bountyMultiBehavior']=test_bounty_multi.run_bundle(changed['lua.u'])
