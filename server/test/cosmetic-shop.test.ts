@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { mkdtemp } from "./helpers/temp.js";
 import { createConnection, type Server, type Socket } from "node:net";
@@ -11,6 +12,7 @@ import { loadConfig } from "../src/config.js";
 import {
   COSMETIC_NEVER_EXPIRES,
   COSMETIC_SHOP,
+  cosmeticOwnerTaskId,
   cosmeticShopRow,
   reconcileCosmeticShop,
 } from "../src/game-data/cosmetic-shop-data.js";
@@ -67,8 +69,8 @@ const timedFrames = COSMETIC_SHOP.filter(
 );
 const FRAME_TIMED = timedFrames[0]!;
 const FRAME_TIMED_2 = timedFrames[1]!;
-const ownerKey = (row: { group: number; cosmeticId: number }): string =>
-  String((row.group << 16) | row.cosmeticId);
+const ownerKey = (row: Parameters<typeof cosmeticOwnerTaskId>[0]): string =>
+  String(cosmeticOwnerTaskId(row));
 const ibKey = (row: { id: number }): string => String(makeIBShopTaskId(row.id));
 
 async function fixture(account = "tester") {
@@ -108,12 +110,72 @@ describe("cosmetic shop table", () => {
     expect(new Set(COSMETIC_SHOP.map(({ id }) => id)).size).toBe(COSMETIC_SHOP.length);
     for (const row of COSMETIC_SHOP) {
       expect(row.id, `row ${row.id}`).toBeGreaterThanOrEqual(3001);
+      // A background is a flag at 87/(2000 + id); every other cosmetic stores the time of receipt.
       expect(catalog.effect(...row.item), `row ${row.id}`).toEqual({
-        kind: "unlock-time",
-        taskIds: [(row.group << 16) | row.cosmeticId],
+        kind: row.kind === "background" ? "unlock-flag" : "unlock-time",
+        taskIds: [cosmeticOwnerTaskId(row)],
       });
       expect(row.type === 2 ? row.limitTime > 0 : row.limitTime === 0).toBe(true);
     }
+  });
+});
+
+describe("themes and backgrounds in the shop", () => {
+  const sold = COSMETIC_SHOP.filter(
+    (row) => row.kind === "theme" || row.kind === "background",
+  );
+  const text = (file: string): string =>
+    readFileSync(path.resolve(process.cwd(), file), "utf8");
+
+  it("sells exactly the ones that no served source grants", () => {
+    expect(
+      sold.filter((row) => row.kind === "background").map((row) => row.cosmeticId),
+    ).toEqual([23, 24, 25]);
+    expect(
+      sold.filter((row) => row.kind === "theme").map((row) => row.cosmeticId),
+    ).toEqual([6, 7, 8, 9, 10, 11]);
+    // Sources the server serves: the contents of the costume packs (label 101) and the oath step rewards.
+    const packs = text("src/game-data/costume-shop-data.ts");
+    const oath = text("resources/pledge/steps.txt");
+    const goods = text("resources/shop/goods.txt");
+    const granted = (detail: number, id: number): string[] => {
+      const found: string[] = [];
+      if (new RegExp(`\\[6, ${detail}, ${id}, 3, 1\\]`).test(packs)) found.push("pack");
+      if (new RegExp(`\\b6-${detail}-${id}-3\\b`).test(oath)) found.push("oath");
+      return found;
+    };
+    for (const row of sold) {
+      const detail = row.item[1];
+      expect(granted(detail, row.cosmeticId), `${row.kind} ${row.cosmeticId}`).toEqual(
+        [],
+      );
+    }
+    // Every other background (2-26) has exactly one served source.
+    for (let id = 2; id <= 26; id += 1) {
+      if (id >= 23 && id <= 25) continue;
+      expect(granted(25, id), `background ${id}`).toHaveLength(1);
+    }
+    // Themes: only goods 30801 of the closed battle pass shop 30008 names one (theme 11, tokens).
+    expect(goods.match(/\[6-24-\d+-3-1\]/g)).toEqual(["[6-24-11-3-1]"]);
+    expect(goods).toMatch(/\t30008\t30801\t\[6-24-11-3-1\]/);
+  });
+
+  it("gives a bought background and theme to the picker", async () => {
+    const { repository, store } = await fixture();
+    await setMoney(store, 1000, 0);
+    const background = sold.find((row) => row.kind === "background")!;
+    const theme = sold.find((row) => row.kind === "theme")!;
+    await repository.buyCosmeticPack("tester", background.id, NOW);
+    await repository.buyCosmeticPack("tester", theme.id, NOW);
+    const values = store.snapshot().players.tester!.taskValues;
+    // MainOrnament:CheckSkin reads task 87/(2000 + id) above 0; IsUseTheme reads 87/id above 0.
+    expect(values[String((87 << 16) | (2000 + background.cosmeticId))]).toBe(1);
+    expect(values[String((87 << 16) | theme.cosmeticId)]).toBe(Math.floor(NOW / 1000));
+    expect(diamonds(store)).toEqual([1000 - background.cost - theme.cost, 0]);
+    await expect(
+      repository.buyCosmeticPack("tester", background.id, NOW),
+    ).rejects.toThrow();
+    expect(diamonds(store)).toEqual([1000 - background.cost - theme.cost, 0]);
   });
 });
 
