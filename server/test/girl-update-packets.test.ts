@@ -9,7 +9,10 @@ import { loadConfig } from "../src/config.js";
 import { makeCafeBusinessState } from "../src/game-data/cafe-runtime.js";
 import type { Logger } from "../src/logger.js";
 import { JsonStore } from "../src/persistence/json-store.js";
-import { makeInitialState, PlayerRepository } from "../src/persistence/player-repository.js";
+import {
+  makeInitialState,
+  PlayerRepository,
+} from "../src/persistence/player-repository.js";
 import { COMMAND } from "../src/protocol/commands.js";
 import { makeServerLuaCall } from "../src/protocol/messages.js";
 import {
@@ -117,7 +120,8 @@ it("sends one girl update packet per girl when a café catch-up changes several 
       [],
     ];
     const business = makeCafeBusinessState(threeHoursAgo);
-    for (const girl of player.girls) business.moodAt[String(girl.girlId)] = threeHoursAgo;
+    for (const girl of player.girls)
+      business.moodAt[String(girl.girlId)] = threeHoursAgo;
     player.cafe.business = business;
   });
   let server: Server | undefined;
@@ -152,7 +156,9 @@ it("sends one girl update packet per girl when a café catch-up changes several 
       makeServerLuaCall("LuaCall", { sCmd: 112, tbParam: [] }),
       (packet) => isLuaReply(packet, 112),
     );
-    const updates = packets.filter((packet) => packet.command === COMMAND.GIRL_UPDATE_NTF);
+    const updates = packets.filter(
+      (packet) => packet.command === COMMAND.GIRL_UPDATE_NTF,
+    );
     const sent = updates.map((packet) => {
       const outer = decodeFields(packet.payload);
       expect(outer, "one GirlInfo per GirlDataNtf").toHaveLength(1);
@@ -163,7 +169,9 @@ it("sends one girl update packet per girl when a café catch-up changes several 
     expect(sent.map((entry) => entry.girlId).sort()).toEqual([1, 2, 3]);
     for (const entry of sent) {
       expect(entry.vigor).toBeGreaterThan(50);
-      expect(entry.vigor).toBe(saved.find((girl) => girl.girlId === entry.girlId)!.vigor);
+      expect(entry.vigor).toBe(
+        saved.find((girl) => girl.girlId === entry.girlId)!.vigor,
+      );
     }
   } finally {
     if (socket) {
