@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import * as girlTest from "../src/game-data/girl-test-data.js";
 
-// Runbook L-02 (2026-11-30, Alex: build Girl Trial): the character trial
+// The character trial
 // (UI_GirlTest). The client keeps its state in task group 33, two bits per
 // digit (girltestlogic.lua:5-20): task 2 = star rewards claimed (digits 1-5),
 // task 3 = levels cleared (digits 1-5), tasks 11-15 = the six goal digits of

@@ -97,7 +97,7 @@ M.FAMILIES = {
 	{ key = 'warchess', label = 'War Chess',
 		rows = function() return WarChessTower and WarChessTower.tbTotalConfig end,
 		enter = function() WarChessTower:GetTower() end },
-	-- Girl Trial (UI_GirlTest, runbook L-02): five trial stages of period 1. The stock way in is a gacha
+	-- Girl Trial (UI_GirlTest): five trial stages of period 1. The stock way in is a gacha
 	-- banner's Try button (Gacha:JumpTo 'ToGirlTest'), which no banner row has. The period row keeps its
 	-- dates as strings, so the page gets a row of its own with the start in seconds. The server answers 202
 	-- with period 1; GirlTestLogic:IsOpen() then needs stage 2-6 cleared.

@@ -25,7 +25,7 @@ import {
 import { decodeFields, fieldBytes, firstString } from "../src/protocol/protobuf.js";
 import { createGatewayServer } from "../src/servers/gateway-server.js";
 
-// Runbook L-02 (2026-11-30): Girl Trial LuaCalls. 202 GirlTest_OpenQi answers
+// Girl Trial LuaCalls. 202 GirlTest_OpenQi answers
 // the open period (girltestlogic.lua:53-57); 203 GirlTest_LevelPass pays the
 // first clear and stores the goal digits, reply `Award` = ONE tuple
 // (UI_MissionSuccess:SetAward wraps it, ui_missionsuccess.lua:2214-2226);
