@@ -130,6 +130,23 @@ class ClientDir(unittest.TestCase):
         self.assertNotEqual(open(stamp, encoding="utf-8").read(), before)
 
 
+class OutfitName(unittest.TestCase):
+    def test_the_girl_is_left_off(self):
+        self.assertEqual(catalog.outfit_name("Casual - Cornelia", "Cornelia"), "Casual")
+        self.assertEqual(catalog.outfit_name("Moon-viewing·Cornelia", "Cornelia"), "Moon-viewing")
+        self.assertEqual(catalog.outfit_name("Fairytale - Shi Wuxia", "Shi Wuxia"), "Fairytale")
+
+    def test_the_short_name_of_a_full_name(self):
+        self.assertEqual(catalog.outfit_name("Casual - Juno", "Juno Emmons"), "Casual")
+        self.assertEqual(catalog.outfit_name("Otherland Travelogue·Yuki", "Kikuri Yuki"), "Otherland Travelogue")
+        self.assertEqual(catalog.outfit_name("Casual - Gigi", "Giselle Marsh", "Gigi"), "Casual")     # the nick name
+
+    def test_another_girl_or_none_keeps_the_title(self):
+        self.assertEqual(catalog.outfit_name("Official Dress - Rococo", "Cornelia"), "Official Dress - Rococo")
+        self.assertEqual(catalog.outfit_name("Casual - Cornelia", ""), "Casual - Cornelia")
+        self.assertEqual(catalog.outfit_name("Cornelia", "Cornelia"), "Cornelia")      # no outfit part left
+
+
 CLIENT = game_data.client_dir()
 
 
@@ -145,6 +162,12 @@ class CardTable(unittest.TestCase):
             nm = catalog.names(out)
             cards = [v for v in nm.values() if v.get("kind") == "Card"]
             self.assertGreater(len(cards), 150)
+            # the in-game Fashion tab of Cornelia (girl 2): Training Suit = l2d02, Maid = l2d04 (textures checked)
+            self.assertEqual(nm["girl02/l2d02"]["outfit"], "Training Suit")
+            self.assertEqual(nm["girl02/l2d04"]["outfit"], "Maid")
+            listed = {m["key"]: m["name"] for m in catalog.build(DATA, os.path.join(tmp, "cache"), out)["models"]}
+            self.assertEqual([listed["girl02/l2d%02d" % i] for i in (1, 2, 3, 4)],
+                             ["Casual", "Training Suit", "Cheerleader", "Maid"])
 
 
 if __name__ == "__main__":

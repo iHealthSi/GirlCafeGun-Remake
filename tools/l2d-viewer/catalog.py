@@ -204,19 +204,39 @@ def find_bundle(bundles, key):
     return None
 
 
+def outfit_name(card_title, *girl_names):
+    """A card is titled "<outfit> - <girl>" ("Casual - Cornelia", "Moon-viewing·Cornelia"; the girl is her short name,
+    "Juno" for "Juno Emmons"). The list groups models by girl, so show the outfit alone, as the game's Fashion tab
+    does. `girl_names`: her full name, nick name and the words of the full name. Another girl's name (a card filed
+    under a girl it is not for) or none of these: the title as it is."""
+    names = {n for full in girl_names if full for n in [full] + full.split()}
+    for n in sorted(names, key=len, reverse=True):
+        m = re.match(r"^(.+?)\s*[-·]\s*" + re.escape(n) + r"$", card_title)
+        if m:
+            return m.group(1)
+    return card_title
+
+
 def build(bundles, cache, tables):
     nm = names(tables)
     models = []
     for girl, suit, path in scan(bundles):
         key = girl + "/" + suit
         info = nm.get(key, {})
+        girl_name = nm.get(girl, {}).get("name", girl)
+        name = info.get("name")
+        if name and info.get("kind") in ("Card", "Live2D card", "Dress-up skin"):
+            short = outfit_name(name, girl_name, nm.get(girl, {}).get("nick", ""))
+            # a title with another girl's name ("Official Dress - Rococo" on a card of Cornelia; "Cat Ears- Carol",
+            # an older English name of Kaanal): the card's own outfit name
+            name = short if short != name else (info.get("outfit") or name)
+        name = name.replace("​", "") if name else name       # the game text has "Sea ​​moon" (zero-width spaces)
         models.append({
             "key": key, "girl": girl, "suit": suit, "modelId": model_id(suit),
-            "girlName": nm.get(girl, {}).get("name", girl),
+            "girlName": girl_name,
             # l2d00 without a table row: the girl's base body, which no screen shows (base_models.py); l2d01
             # without one: the girl's own outfit (custom Neptune, girl27, has no card row in these tables)
-            "name": info.get("name") or {0: "Base body", 1: "Default outfit"}.get(model_id(suit),
-                                                                                  "Model %d" % model_id(suit)),
+            "name": name or {0: "Base body", 1: "Default outfit"}.get(model_id(suit), "Model %d" % model_id(suit)),
             "outfit": info.get("outfit", ""),
             "kind": info.get("kind") or {0: "Base body (not in game)", 1: "Outfit"}.get(model_id(suit), "Model"),
             "card": info.get("card", ""),
