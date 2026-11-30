@@ -1,14 +1,16 @@
-"""Mock test of patch_club_boss on the real ClubCommon.lua and UI_Club.lua.
+"""Mock test of patch_club_boss on the real ClubCommon.lua, UI_Club.lua and DropWay.lua.
 
-run_script(stock, stock_ui) loads ClubCommon.lua in Lua 5.3, stock and patched, with the ten rows of the 0.1.3
+run_script(stock) loads ClubCommon.lua in Lua 5.3, stock and patched, with the ten rows of the 0.1.3
 Club/ClubBossTime.txt, sets the clock, and asks ClubCommon what it shows. The stock script finds no season in
 2026 (the table ended on 2022-01-01: the bug). The patched one shows nothing while the server's stage is 0 (no
 stage open by the main story yet), and for each stage the server sends (SetCurStageId) it finds the season of
 the calendar that patch_club_boss.season() and the server compute, with the right phase (fight, award), at
 every second, including the last second of a season and the first of the next; the table row of that stage
-gives the story name. A stage 0 sent later locks it again. UI_Club.lua's OnClickBoss on a locked boss then
-shows "Clear Chapter <lockchapter> ..." (stock: the "not open" text) and does not call the server.
-run_bundle(built) reads both scripts from a built lua.u and runs the patched checks on them.
+gives the story name. A stage 0 sent later locks it again. UI_Club.lua's OnClickBoss and DropWay's
+"Club_Boss" jump on a locked boss then show "Clear Chapter <lockchapter> ..." (stock: the "not open" text) and
+do not call the server. ClubCommon:CheckStoryCanPlay and SetStoryPlayed, with the stock LoadBits and SetBits of
+Lib.lua, give the server's rule (two bits per stage) for every 12-bit value and stage.
+run_bundle(built) reads the scripts from a built lua.u and runs the patched checks on them.
 Command: python test_club_boss.py <release APK or lua.u>
 """
 from pathlib import Path
@@ -72,6 +74,66 @@ Game.MessageBox = {Simple = function(text) shown[#shown + 1] = text end}
 LuaCall = {Club_CheckInBoss = 10015, CallServer = function() calls = calls + 1 end}
 '''
 
+DROP_HARNESS = r'''
+function loadlua() end
+SystemUnlock = {GetUnlock = function() return true end}
+ClubCommon.ReqMyClubInfo = function(self, onClub) onClub() end
+'''
+
+DROP_PROBE = r'''
+local stageid, lockchapter = ...
+ClubCommon.MyClubInfo = {clubboss = {stageid = stageid, lockchapter = lockchapter}}
+ClubCommon:SetCurStageId(stageid)
+shown = {}
+calls = 0
+DropWay:LoadTargetUI("Club_Boss")
+return shown[1] or '', calls
+'''
+
+# ClubCommon:CheckStoryCanPlay / SetStoryPlayed with the stock LoadBits / SetBits of Lib.lua.
+STORY_PROBE = r'''
+local stage, value = ...
+me = me or {}
+me.tasks = {[550] = value}
+function me:GetTaskValue(group, key) return self.tasks[key] or 0 end
+function me:SetTaskValue(group, key, v) self.tasks[key] = v end
+ClubCommon.nStageId = stage
+local canPlay = ClubCommon:CheckStoryCanPlay()
+ClubCommon:SetStoryPlayed()
+return canPlay, me.tasks[550]
+'''
+
+
+def lib_bits(lib_script):
+    """The stock LoadBits and SetBits functions of Lib.lua (the whole file needs the engine)."""
+    import re
+    text = lib_script.decode('utf8') if isinstance(lib_script, bytes) else lib_script
+    text = text.replace('\r\n', '\n')
+    parts = [re.search(r'^function %s\(.*?\n^end\n' % name, text, re.S | re.M).group(0)
+             for name in ('LoadBits', 'SetBits')]
+    return '\n'.join(parts)
+
+
+# The server's rule (server/src/game-data/club-boss-data.ts isClubBossStoryPlayed, markClubBossStoryPlayed).
+def server_played(value, stage):
+    return (value >> (stage - 1)) & 0b11 != 0
+
+
+def server_mark(value, stage):
+    return (value & ~(0b11 << (stage - 1))) | (1 << (stage - 1))
+
+
+def check_story_bits(lua):
+    """The client's cartoon check and mark match the server's rule for every value of 12 bits and stage."""
+    probe = lua.eval('function(...) %s end' % STORY_PROBE)
+    for value in range(1 << 12):
+        for stage in range(1, 11):
+            can_play, after = probe(stage, value)
+            assert can_play == (not server_played(value, stage)), (value, stage, can_play)
+            assert after == server_mark(value, stage), (value, stage, after)
+    return True
+
+
 UI_PROBE = r'''
 local stageid, lockchapter = ...
 ClubCommon.IsExistClub = function() return true end
@@ -87,25 +149,37 @@ return shown[1] or '', calls
 DAY = 86_400
 
 
-def runtime(script, ui_script=None):
+def text_of(script):
+    return script.decode('utf8') if isinstance(script, bytes) else script
+
+
+def runtime(scripts):
+    """Lua 5.3 with ClubCommon.lua, UI_Club.lua, DropWay.lua and the bit functions of Lib.lua loaded."""
     lua = LuaRuntime()
     lua.execute(HARNESS)
+    lua.execute(lib_bits(scripts['Lib.lua']))
     rows = lua.eval('rows')
     for index, (stage, *dates) in enumerate(STOCK_ROWS, 1):
         row = lua.table_from({'StageId': str(stage), 'ShowTime': dates[0], 'BeginTime': dates[1],
                               'EndTime': dates[2], 'AwardTime': dates[3], 'ClearTime': dates[4],
                               'StoryName': 'activitydaily/guild_blackreach_opening%02d' % stage})
         rows[index] = row
-    lua.execute(script.decode('utf8') if isinstance(script, bytes) else script)
+    lua.execute(text_of(scripts['ClubCommon.lua']))
     probe = lua.eval('function(...) %s end' % PROBE)
     set_stage = lua.eval('function(s) ClubCommon:SetCurStageId(s) end')
-    tap = None
-    if ui_script is not None:
-        lua.execute(UI_HARNESS)
-        lua.execute(ui_script.decode('utf8') if isinstance(ui_script, bytes) else ui_script)
-        ui_probe = lua.eval('function(...) %s end' % UI_PROBE)
-        tap = lambda stage, chapter=None: tuple(ui_probe(stage, chapter))
-    return (lambda now: tuple(probe(now))), set_stage, tap
+    lua.execute(UI_HARNESS)
+    lua.execute(text_of(scripts['UI_Club.lua']))
+    ui_probe = lua.eval('function(...) %s end' % UI_PROBE)
+    lua.execute(DROP_HARNESS)
+    lua.execute(text_of(scripts['DropWay.lua']))
+    drop_probe = lua.eval('function(...) %s end' % DROP_PROBE)
+    return {
+        'probe': lambda now: tuple(probe(now)),
+        'set_stage': set_stage,
+        'tap': lambda stage, chapter=None: tuple(ui_probe(stage, chapter)),
+        'drop': lambda stage, chapter=None: tuple(drop_probe(stage, chapter)),
+        'lua': lua,
+    }
 
 
 def expected(now, stage):
@@ -147,9 +221,13 @@ def check(probe, set_stage):
     return results
 
 
+LOCK_TIP = 'Clear Chapter 5 to unlock Dark Sphere Exploration.'
+
+
 def check_tap(tap):
+    """UI_Club:OnClickBoss or the DropWay "Club_Boss" jump: the tip on a locked boss, the server call on an open one."""
     locked = tap(0, 5)
-    assert locked == ('Clear Chapter 5 to unlock Dark Sphere Exploration.', 0), locked
+    assert locked == (LOCK_TIP, 0), locked
     no_chapter = tap(0)
     assert no_chapter == ('ui.UI_Club.zanweikaifang', 0), no_chapter
     opened = tap(3)
@@ -157,17 +235,26 @@ def check_tap(tap):
     return {'lockedTip': locked[0], 'openCallsServer': opened[1]}
 
 
-def run_script(stock, stock_ui):
-    stock_probe, _, stock_tap = runtime(stock, stock_ui)
-    stock_result = stock_probe(A + 5 * DAY)
+NAMES = ('ClubCommon.lua', 'UI_Club.lua', 'DropWay.lua', 'Lib.lua')
+
+
+def run_script(stock):
+    """stock: {script name: source} of NAMES from the release lua.u."""
+    old = runtime(stock)
+    stock_result = old['probe'](A + 5 * DAY)
     assert stock_result[0] == 0, 'the stock table must find no season in 2026: %r' % (stock_result,)
-    assert stock_probe(1_585_000_000)[0] == 1, 'the stock script reads the 2020 season 1 dates'
-    assert stock_tap(0, 5) == ('ui.UI_Club.zanweikaifang', 0), 'the stock tap shows the "not open" text'
-    patched = p.lua_script('ClubCommon.lua', stock)
-    patched_ui = p.lua_script('UI_Club.lua', stock_ui)
-    probe, set_stage, tap = runtime(patched, patched_ui)
-    stories = check(probe, set_stage)
-    return {'stockSeasonIn2026': stock_result[0], 'patchedStories': stories, 'tap': check_tap(tap)}
+    assert old['probe'](1_585_000_000)[0] == 1, 'the stock script reads the 2020 season 1 dates'
+    for jump in ('tap', 'drop'):
+        assert old[jump](0, 5)[0] == 'ui.UI_Club.zanweikaifang', 'the stock %s shows the "not open" text' % jump
+    check_story_bits(old['lua'])
+    patched = dict(stock)
+    for name in p.LUA_NAMES:
+        patched[name] = p.lua_script(name, stock[name])
+    new = runtime(patched)
+    stories = check(new['probe'], new['set_stage'])
+    check_story_bits(new['lua'])
+    return {'stockSeasonIn2026': stock_result[0], 'patchedStories': stories, 'tap': check_tap(new['tap']),
+            'dropWay': check_tap(new['drop']), 'storyBitsMatchServer': True}
 
 
 def scripts_from_bundle(bundle):
@@ -175,20 +262,24 @@ def scripts_from_bundle(bundle):
     _, raw = asset_tools.unityfs(asset_tools.transform(bundle))
     _, objects = asset_tools.serialized_objects(raw)
     found = {}
-    for name in ('ClubCommon.lua', 'UI_Club.lua'):
+    for name in NAMES:
         obj = next(o for o in objects if o.get('name') == name)
         found[name] = raw[obj['script_start']:obj['script_start'] + obj['script_length']]
-    return found['ClubCommon.lua'], found['UI_Club.lua']
+    return found
 
 
 def run_bundle(built):
-    script, ui_script = (s.decode('utf8') for s in scripts_from_bundle(built))
-    assert p.TIME_CONFIG_NEW in script.replace('\r\n', '\n'), 'ClubCommon.lua lacks the offline club boss seasons'
-    assert p.SET_STAGE_NEW in script.replace('\r\n', '\n'), 'ClubCommon.lua does not keep the server stage'
-    assert p.LOCK_TAP_NEW in ui_script.replace('\r\n', '\n'), 'UI_Club.lua lacks the chapter lock tip'
-    probe, set_stage, tap = runtime(script, ui_script)
-    check(probe, set_stage)
-    check_tap(tap)
+    scripts = {name: text_of(s) for name, s in scripts_from_bundle(built).items()}
+    plain = {name: s.replace('\r\n', '\n') for name, s in scripts.items()}
+    assert p.TIME_CONFIG_NEW in plain['ClubCommon.lua'], 'ClubCommon.lua lacks the offline club boss seasons'
+    assert p.SET_STAGE_NEW in plain['ClubCommon.lua'], 'ClubCommon.lua does not keep the server stage'
+    assert p.LOCK_TAP_NEW in plain['UI_Club.lua'], 'UI_Club.lua lacks the chapter lock tip'
+    assert p.DROP_WAY_NEW in plain['DropWay.lua'], 'DropWay.lua lacks the chapter lock tip'
+    new = runtime(scripts)
+    check(new['probe'], new['set_stage'])
+    check_tap(new['tap'])
+    check_tap(new['drop'])
+    check_story_bits(new['lua'])
     return True
 
 
@@ -196,4 +287,4 @@ if __name__ == '__main__':
     import zipfile
     path = sys.argv[1]
     source = zipfile.ZipFile(path).read('assets/lua.u') if path.endswith('.apk') else Path(path).read_bytes()
-    print(run_script(*scripts_from_bundle(source)))
+    print(run_script(scripts_from_bundle(source)))

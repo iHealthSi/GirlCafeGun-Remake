@@ -110,8 +110,24 @@ export const CLUB_BOSS_STAGE_CHAPTERS: readonly number[] = [
 ];
 /** The stage of a chapter that counts as "chapter cleared": <chapter>-12, normal. */
 export const CLUB_BOSS_GATE_STAGE_INDEX = 12;
-/** ClubCommon.PlayStory: task (1, 550), bit stage - 1 set when the season cartoon was played. */
+/**
+ * ClubCommon.PlayStory: task (1, 550), the season cartoons played. The client
+ * reads and writes two bits per stage (lib.lua LoadBits/SetBits take the range
+ * inclusive): CheckStoryCanPlay plays stage s only when LoadBits(v, s-1, s) is
+ * 0, and SetStoryPlayed writes SetBits(v, 1, s-1, s): bit s-1 set, bit s
+ * cleared.
+ */
 export const CLUB_BOSS_STORY_TASK = task(550);
+
+/** Whether the client would skip the cartoon of a stage (ClubCommon:CheckStoryCanPlay false). */
+export function isClubBossStoryPlayed(played: number, stage: number): boolean {
+  return ((played >>> (stage - 1)) & 0b11) !== 0;
+}
+
+/** ClubCommon:SetStoryPlayed for a stage (stages up to 32, the task's bits). */
+export function markClubBossStoryPlayed(played: number, stage: number): number {
+  return ((played & ~(0b11 << (stage - 1))) | (1 << (stage - 1))) >>> 0;
+}
 
 /** The player's cleared stages (Player.levels): pass count in star >>> 3. */
 export interface ClubBossLevelRecord {
@@ -145,10 +161,12 @@ export function clubBossStageChapter(stage: number): number {
 }
 
 /**
- * The stage of a new season: the first open stage whose cartoon the player has
- * not played (so the story goes in order and a season left unopened comes
- * back); when every open one was played, the one after the last season's,
- * back to 1 after the last open one. 0 = no stage open yet.
+ * The stage of a new season: the first open stage whose cartoon the client
+ * would still play (so the story goes in order and a season left unopened
+ * comes back; a stage the client would skip is never picked for its cartoon,
+ * or it would come back forever); when every open one counts as played, the
+ * one after the last season's, back to 1 after the last open one. 0 = no stage
+ * open yet.
  */
 export function nextClubBossStage(
   open: number,
@@ -157,7 +175,7 @@ export function nextClubBossStage(
 ): number {
   if (open <= 0) return 0;
   for (let stage = 1; stage <= open; stage += 1)
-    if (((played >>> (stage - 1)) & 1) === 0) return stage;
+    if (!isClubBossStoryPlayed(played, stage)) return stage;
   return previous >= 1 && previous < open ? previous + 1 : 1;
 }
 
@@ -359,7 +377,9 @@ function simulateClubmates(
  * nextClubBossStage picks and clears the claim flags of the last one (set to
  * 0: the task sync only sends keys that exist). A season that started with no
  * stage open starts its map the moment one opens; a stage that is not open
- * (a save from before the gate) gives way to an open one. Daily: the try
+ * (a save from before the gate) gives way to an open one, and then the claim
+ * flags of its map are cleared too (the level and row ids repeat on every
+ * stage) while the clubmates' fight of today stays counted. Daily: the try
  * counters, then the clubmates fight once per day the player plays. Returns
  * the GridAwards the clubmates earned (club exp).
  */
@@ -386,7 +406,10 @@ export function reconcileClubBoss(player: BossPlayer, now: number): BaseAward[] 
           today,
         );
   club.boss = state;
-  if (player.clubBossFlagsSeason !== season.index) {
+  // A map of this season with a stage gave way to another one.
+  const swapped = state !== last && last?.season === season.index && last.stage > 0;
+  if (swapped) state.simulatedDates = [...last.simulatedDates];
+  if (player.clubBossFlagsSeason !== season.index || swapped) {
     player.clubBossFlagsSeason = season.index;
     for (const key of Object.keys(player.taskValues)) {
       const id = Number(key);

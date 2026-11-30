@@ -28,6 +28,8 @@ import {
   clubBossRate,
   clubBossSeason,
   clubBossStageChapter,
+  isClubBossStoryPlayed,
+  markClubBossStoryPlayed,
   nextClubBossStage,
   openClubBossStages,
   type ClubBossLevelRecord,
@@ -176,21 +178,46 @@ describe("club boss story gate", () => {
     expect([1, 2, 6, 7, 10].map(clubBossStageChapter)).toEqual([5, 14, 14, 16, 16]);
   });
 
-  it("picks the first open stage whose cartoon was not played, else the one after the last season's", () => {
+  it("reads and writes the cartoon bits as the client does (two bits per stage)", () => {
+    // lib.lua SetBits(v, 1, s-1, s): bit s-1 set, bit s cleared
+    expect(markClubBossStoryPlayed(0, 1)).toBe(0b1);
+    expect(markClubBossStoryPlayed(0b1, 2)).toBe(0b11);
+    expect(markClubBossStoryPlayed(0b10, 1)).toBe(0b01);
+    expect(markClubBossStoryPlayed(0b111, 2)).toBe(0b011);
+    expect(markClubBossStoryPlayed(0, 10)).toBe(1 << 9);
+    // ClubCommon:CheckStoryCanPlay: LoadBits(v, s-1, s) == 0
+    expect(isClubBossStoryPlayed(0, 1)).toBe(false);
+    expect(isClubBossStoryPlayed(0b1, 1)).toBe(true);
+    expect(isClubBossStoryPlayed(0b1, 2)).toBe(false);
+    expect(isClubBossStoryPlayed(0b10, 1)).toBe(true);
+    expect(isClubBossStoryPlayed(0b10, 2)).toBe(true);
+    expect(isClubBossStoryPlayed(0b10, 3)).toBe(false);
+  });
+
+  it("picks the first open stage whose cartoon the client would play, else the one after the last season's", () => {
+    const inOrder = (count: number) => {
+      let played = 0;
+      for (let stage = 1; stage <= count; stage += 1)
+        played = markClubBossStoryPlayed(played, stage);
+      return played;
+    };
     expect(nextClubBossStage(0, 0, 0)).toBe(0);
     expect(nextClubBossStage(1, 0, 0)).toBe(1);
-    expect(nextClubBossStage(1, 0b1, 1)).toBe(1);
-    expect(nextClubBossStage(6, 0b1, 1)).toBe(2);
+    expect(nextClubBossStage(1, inOrder(1), 1)).toBe(1);
+    expect(nextClubBossStage(6, inOrder(1), 1)).toBe(2);
     // a season left unopened (cartoon not played) comes back
-    expect(nextClubBossStage(6, 0b1, 2)).toBe(2);
-    // a cartoon seen out of order (an older save) leaves the gap first
-    expect(nextClubBossStage(6, 0b101, 3)).toBe(2);
+    expect(nextClubBossStage(6, inOrder(1), 2)).toBe(2);
+    // the clock rotation before the gate: stage 2 opened without stage 1. The
+    // client would skip stages 1 and 2 (bits 0..1 and 1..2 not 0): picking
+    // stage 1 would bring it back every season, its cartoon never played.
+    for (const previous of [0, 1, 2, 6])
+      expect(nextClubBossStage(6, markClubBossStoryPlayed(0, 2), previous)).toBe(3);
     // every open cartoon played: in turn, back to 1 after the last open stage
-    expect(nextClubBossStage(6, 0b111111, 3)).toBe(4);
-    expect(nextClubBossStage(6, 0b111111, 6)).toBe(1);
-    expect(nextClubBossStage(6, 0b111111, 9)).toBe(1);
-    expect(nextClubBossStage(10, 0b111111, 6)).toBe(7);
-    expect(nextClubBossStage(10, 0b1111111111, 10)).toBe(1);
+    expect(nextClubBossStage(6, inOrder(6), 3)).toBe(4);
+    expect(nextClubBossStage(6, inOrder(6), 6)).toBe(1);
+    expect(nextClubBossStage(6, inOrder(6), 9)).toBe(1);
+    expect(nextClubBossStage(10, inOrder(6), 6)).toBe(7);
+    expect(nextClubBossStage(10, inOrder(10), 10)).toBe(1);
   });
 
   it("sends stageid 0 and the chapter while locked; nothing fights; it opens in the same season", () => {
@@ -233,10 +260,14 @@ describe("club boss story gate", () => {
       upkeep(player, seasonStart(index));
       const stage = player.club!.boss!.stage;
       stages.push(stage);
-      // the player opens the map: ClubCommon:SetStoryPlayed sets bit stage - 1
-      if (index !== 2)
-        player.taskValues[CLUB_BOSS_STORY_TASK] =
-          (player.taskValues[CLUB_BOSS_STORY_TASK] ?? 0) | (1 << (stage - 1));
+      // the player opens the map: the cartoon plays when the client lets it
+      // (CheckStoryCanPlay), then ClubCommon:SetStoryPlayed
+      const played = player.taskValues[CLUB_BOSS_STORY_TASK] ?? 0;
+      if (index !== 2 && !isClubBossStoryPlayed(played, stage))
+        player.taskValues[CLUB_BOSS_STORY_TASK] = markClubBossStoryPlayed(
+          played,
+          stage,
+        );
     }
     // season 2 was not opened: stage 3 comes again; after 6, back to 1
     expect(stages).toEqual([1, 2, 3, 3, 4, 5, 6, 1, 2]);
@@ -244,28 +275,49 @@ describe("club boss story gate", () => {
 
   it("moves a season of a stage that is not open (a save from before the gate) to an open one", () => {
     const now = seasonStart(1);
-    const player = withClub(now, 1, []);
-    upkeep(player, now);
-    // what the clock rotation gave this season before the gate
-    player.club!.boss!.stage = 2;
-    player.club!.boss!.grids["1"] = 500;
-    upkeep(player, now + DAY);
-    expect(player.club!.boss!.stage).toBe(0);
-    expect(clubBossPayload(player.club!, self(player), now + DAY).stageid).toBe(0);
-    // chapter 5 cleared, cartoon 1 already seen: stage 1 again, a new map
-    player.taskValues[CLUB_BOSS_STORY_TASK] = 0b1;
-    player.levels.push(...cleared(5));
-    upkeep(player, now + 2 * DAY);
-    expect(player.club!.boss!.stage).toBe(1);
-    expect(player.club!.boss!.grids["1"]).toBeUndefined();
-    // an open stage of the season stays, map and all
-    const map = JSON.stringify(player.club!.boss!.grids);
-    player.levels.push(...cleared(14));
-    upkeep(player, now + 3 * DAY);
-    expect(player.club!.boss!.stage).toBe(1);
-    expect(JSON.stringify(player.club!.boss!.grids).length).toBeGreaterThanOrEqual(
-      map.length,
-    );
+    const gridFlag = String((1 << 16) | (CLUB_BOSS_GRID_AWARD_TASK_BASE + 1));
+    const participateFlag = String((1 << 16) | (CLUB_BOSS_PARTICIPATE_TASK_BASE + 1));
+    /** What the clock rotation gave this season before the gate: stage 2, fought today, rewards claimed. */
+    const oldSeason = (player: BossTestPlayer) => {
+      upkeep(player, now);
+      Object.assign(player.club!.boss!, {
+        stage: 2,
+        grids: { "1": 500 },
+        simulatedDates: [player.club!.boss!.todayDate],
+      });
+      player.taskValues[gridFlag] = 1;
+      player.taskValues[participateFlag] = 1;
+    };
+
+    // still before chapter 5: the boss locks, the old map's claims go
+    const locked = withClub(now, 1, []);
+    oldSeason(locked);
+    upkeep(locked, now + 60_000);
+    expect(locked.club!.boss!.stage).toBe(0);
+    expect(locked.taskValues[gridFlag]).toBe(0);
+    expect(locked.taskValues[participateFlag]).toBe(0);
+    expect(clubBossPayload(locked.club!, self(locked), now + DAY).stageid).toBe(0);
+
+    // chapter 5 cleared, cartoon 1 seen: stage 1 on a new map the same day; no
+    // claim carried over, and the clubmates do not fight twice today
+    const opened = withClub(now, 2, [5]);
+    oldSeason(opened);
+    upkeep(opened, now + 60_000);
+    expect(opened.club!.boss!.stage).toBe(1);
+    expect(opened.club!.boss!.grids).toEqual({});
+    expect(opened.taskValues[gridFlag]).toBe(0);
+    expect(opened.taskValues[participateFlag]).toBe(0);
+    // the next day they fight on the new map
+    upkeep(opened, now + DAY);
+    expect(Object.keys(opened.club!.boss!.grids).length).toBeGreaterThan(0);
+    // an open stage of the season stays, map and claims and all
+    const map = JSON.stringify(opened.club!.boss!.grids);
+    opened.taskValues[gridFlag] = 1;
+    opened.levels.push(...cleared(14));
+    upkeep(opened, now + DAY + 60_000);
+    expect(opened.club!.boss!.stage).toBe(1);
+    expect(JSON.stringify(opened.club!.boss!.grids)).toBe(map);
+    expect(opened.taskValues[gridFlag]).toBe(1);
   });
 });
 

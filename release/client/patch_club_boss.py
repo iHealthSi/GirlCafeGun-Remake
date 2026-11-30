@@ -11,13 +11,14 @@ ClubCommon:SetCurStageId(stageid) loads it. The server picks the stages in story
 main story (stage 1 after chapter 5, 2-6 after chapter 14, 7-10 after chapter 16; CLUB_BOSS_STAGE_CHAPTERS),
 because each stage opens with its season cartoon (the table row's StoryName). Stageid 0 means no stage is open
 yet: SetCurStageId keeps it here, GetTimeConfig() then returns nil, so the club screen shows the boss locked,
-and the tap on it names the chapter the server sent as clubboss.lockchapter (UI_Club:OnClickBoss).
+and the tap on it names the chapter the server sent as clubboss.lockchapter (UI_Club:OnClickBoss, and the
+"Club_Boss" jump of DropWay).
 
 Phases of a season, from its start S: Show = Begin = S, End = S + 11 days (fights stop), Award = S + 13 days
 (grid rewards stop), Clear = S + 14 days = the start of the next season, so there is no second without one.
 """
 
-LUA_NAMES = {'ClubCommon.lua', 'UI_Club.lua'}
+LUA_NAMES = {'ClubCommon.lua', 'UI_Club.lua', 'DropWay.lua'}
 
 SEASON_ANCHOR = 1_794_772_800  # 2026-11-16 04:00 UTC+8
 SEASON_SECONDS = 14 * 86_400
@@ -92,6 +93,19 @@ LOCK_TAP_NEW = '''        if ClubCommon:IsClubBossShow() then
             Game.MessageBox.Simple(ClubCommon:OfflineBossLockTip());
 '''
 
+# The "Club_Boss" jump of an item's drop list (DropWay:Jump): the same tip.
+DROP_WAY_OLD = '''\t\t\tif ClubCommon:IsClubBossShow() then
+\t\t\t\tLuaCall:CallServer(LuaCall.Club_CheckInBoss)
+\t\t\telse
+\t\t\t\tGame.MessageBox.Simple(Text("ui.UI_Club.zanweikaifang"));
+'''
+
+DROP_WAY_NEW = '''\t\t\tif ClubCommon:IsClubBossShow() then
+\t\t\t\tLuaCall:CallServer(LuaCall.Club_CheckInBoss)
+\t\t\telse
+\t\t\t\tGame.MessageBox.Simple(ClubCommon:OfflineBossLockTip());
+'''
+
 
 def replace_one(text, old, new):
     assert text.count(old) == 1, old[:120]
@@ -104,8 +118,10 @@ def lua_script(name, source):
     if name == 'ClubCommon.lua':
         text = replace_one(text, TIME_CONFIG_OLD, TIME_CONFIG_NEW)
         text = replace_one(text, SET_STAGE_OLD, SET_STAGE_NEW)
-    else:
+    elif name == 'UI_Club.lua':
         text = replace_one(text, LOCK_TAP_OLD, LOCK_TAP_NEW)
+    else:
+        text = replace_one(text, DROP_WAY_OLD, DROP_WAY_NEW)
     return text.encode('utf8')
 
 
