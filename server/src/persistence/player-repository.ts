@@ -387,6 +387,7 @@ import {
   pickGirlMission,
   type GirlMissionKind,
 } from "../game-data/girl-mission-data.js";
+import { girlTestClaim, girlTestLevelPass } from "../game-data/girl-test-data.js";
 import { AutoUseItemCatalog } from "../game-data/auto-use-item-data.js";
 import {
   CARD_GENRE,
@@ -8774,6 +8775,96 @@ export class PlayerRepository {
       girlId: result.response.love.girlID,
       affection: result.response.love.nAdd,
     });
+    return result;
+  }
+
+  /**
+   * LuaCall 203: Girl Trial level clear. Stores the goal digits the client
+   * sends (0/1/2) in task group 33; the first clear of a level pays the
+   * FirstAward ([15, 2, 1, 1, 10]).
+   */
+  async girlTestLevelPass(
+    account: string,
+    call: { levelId: number; passType: number; info: unknown },
+  ): Promise<{
+    player: Player;
+    awards: BaseAward[];
+    updatedItems: Player["inventory"];
+    updatedMoney: Player["money"];
+  }> {
+    let result:
+      | {
+          player: Player;
+          awards: BaseAward[];
+          updatedItems: Player["inventory"];
+          updatedMoney: Player["money"];
+        }
+      | undefined;
+    await this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const change = girlTestLevelPass(player.taskValues, call);
+      for (const [key, value] of Object.entries(change.values))
+        player.taskValues[key] = value;
+      const items = new Set<number>(),
+        money = new Set<number>();
+      grantAwards(player, change.awards, items, money);
+      const snapshot = structuredClone(player);
+      result = {
+        player: snapshot,
+        awards: change.awards,
+        updatedItems: snapshot.inventory.filter((item) => items.has(item.guid)),
+        updatedMoney: snapshot.money.filter((entry) => money.has(entry.id)),
+      };
+    });
+    if (!result) throw new Error(`Failed to girl test level pass: ${account}`);
+    return result;
+  }
+
+  /**
+   * LuaCall 204/205: claims the star rewards that meet their goal. Each id is
+   * checked in order against the task values written by the previous ids.
+   */
+  async claimGirlTestRewards(
+    account: string,
+    rewardIds: readonly number[],
+  ): Promise<{
+    player: Player;
+    paid: { rewardId: number; awards: BaseAward[] }[];
+    updatedItems: Player["inventory"];
+    updatedMoney: Player["money"];
+  }> {
+    let result:
+      | {
+          player: Player;
+          paid: { rewardId: number; awards: BaseAward[] }[];
+          updatedItems: Player["inventory"];
+          updatedMoney: Player["money"];
+        }
+      | undefined;
+    await this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const items = new Set<number>(),
+        money = new Set<number>();
+      const paid: { rewardId: number; awards: BaseAward[] }[] = [];
+      for (const rewardId of rewardIds) {
+        const change = girlTestClaim(player.taskValues, rewardId);
+        if (!change) continue;
+        for (const [key, value] of Object.entries(change.values))
+          player.taskValues[key] = value;
+        grantAwards(player, change.awards, items, money);
+        paid.push({ rewardId, awards: change.awards });
+      }
+      const snapshot = structuredClone(player);
+      result = {
+        player: snapshot,
+        paid,
+        updatedItems: snapshot.inventory.filter((item) => items.has(item.guid)),
+        updatedMoney: snapshot.money.filter((entry) => money.has(entry.id)),
+      };
+    });
+    if (!result) throw new Error(`Failed to claim girl test rewards: ${account}`);
     return result;
   }
 

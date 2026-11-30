@@ -1,3 +1,5 @@
+import { GIRL_TEST_OPEN_PERIOD } from "./girl-test-data.js";
+
 export const LUA_COMMAND_FRIEND_LIST = 80;
 export const LUA_COMMAND_VISITING_CARD_DATA = 94;
 export const LUA_COMMAND_RANDOM_EVENT = 170;
@@ -52,6 +54,7 @@ export function makeBackgroundLuaResponse(
       // Absence of random_event_ID explicitly means there is no active event.
       return {};
     case LUA_COMMAND_GIRL_TEST_OPEN_PERIOD:
-      return { Result: 0 };
+      // Period 1 is the only period; the client checks no dates (girltestlogic.lua:37-57).
+      return { Result: GIRL_TEST_OPEN_PERIOD };
   }
 }
