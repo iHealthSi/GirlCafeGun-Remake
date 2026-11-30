@@ -835,6 +835,8 @@ export interface Player {
   eventMissions?: EventMissionState;
   /** What the first Anniversary's side games keep outside task values (guess round and record). */
   anniversary?: AnniversaryState;
+  /** Club boss stage of the claim flags (club-boss-data.ts). */
+  clubBossFlagsStage?: number;
 }
 
 export interface PersistedState {
@@ -9751,6 +9753,8 @@ export class PlayerRepository {
         player.clubEverJoined = true;
         markClubAchievement(player);
         reconcileClub(player, now);
+        // The boss upkeep ran before the club existed: its stage (or the lock) goes in this payload.
+        applyClubAwards(player, reconcileClubBoss(player, now), now);
         return reply(clubPayload(created, clubSelf(player), now));
       }
       case LUA_COMMAND_CLUB_DISCOVER:

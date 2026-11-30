@@ -1,7 +1,6 @@
 import type { BaseAward } from "./chapter-config.js";
 import {
   CLUB_BOSS_LEVEL_UNLIMITED,
-  CLUB_BOSS_STAGE_COUNT,
   clubBossStage,
   isClubBossGridOpen,
   type ClubBossStage,
@@ -15,6 +14,8 @@ import { dailySignUpOperationalDate } from "./daily-sign-up-data.js";
  * ClubBossMain, UI_MissionSuccess); the C# offline server's ClubBossHandler
  * was the first draft. The season calendar is the one of
  * release/client/patch_club_boss.py: the client computes it the same way.
+ * The stage of a season (and so its story cartoon) is chosen here and sent as
+ * clubboss.stageid; the client follows it.
  */
 
 export const LUA_COMMAND_CLUB_BOSS_CHECK_IN = 10_015;
@@ -86,9 +87,100 @@ export const CLUBMATE_BOSS_SCORE_PER_POINT = 700;
 /** Each simulated clubmate fights three times on each day it plays. */
 export const CLUBMATE_BOSS_DAILY_RUNS = 3;
 
+/**
+ * Story gate of the stages (house rule, Alex 2026-11-30). Each stage opens
+ * with its season cartoon (Club/ClubBossTime.txt StoryName,
+ * activitydaily/guild_blackreach_opening01..10), one story told in order, so a
+ * stage opens when the main-story chapter that introduces its girls and terms
+ * is cleared (normal stage <chapter>-12). Sources: the main story text in the
+ * story editor (first line of each girl and term):
+ * - stage 1: Moon (4-5); the Otherworld (5-6) and Moon an Archdemon (5-12);
+ * - stages 2-6: Nie Shirou (14-1) and Aniya (14-3), on screen from stage 2;
+ * - stages 7-10: Yui (16-12 hidden story), Kaanal (15-3); Astal (11-9),
+ *   Allocer (10-11), Forneus (7-10).
+ * The Dark Sphere lore itself (Gaap, Astaroth, the Black Star) is in no
+ * chapter. The original game opened the club and its boss at 2-6
+ * (guide/systemunlock.txt UI_UnlockClub; uiguide.txt guide 141 clubboss,
+ * CheckLevelOpen {2,6,1}); its ten seasons ran from 2020-03 to 2021-12, next
+ * to the Chinese main story chapters 11-16, and the English game never had
+ * them (guide/riki.txt IgnoreList 4).
+ */
+export const CLUB_BOSS_STAGE_CHAPTERS: readonly number[] = [
+  5, 14, 14, 14, 14, 14, 16, 16, 16, 16,
+];
+/** The stage of a chapter that counts as "chapter cleared": <chapter>-12, normal. */
+export const CLUB_BOSS_GATE_STAGE_INDEX = 12;
+/**
+ * ClubCommon.PlayStory: task (1, 550), the season cartoons played. The client
+ * reads and writes two bits per stage (lib.lua LoadBits/SetBits take the range
+ * inclusive): CheckStoryCanPlay plays stage s only when LoadBits(v, s-1, s) is
+ * 0, and SetStoryPlayed writes SetBits(v, 1, s-1, s): bit s-1 set, bit s
+ * cleared.
+ */
+export const CLUB_BOSS_STORY_TASK = task(550);
+
+/** Whether the client would skip the cartoon of a stage (ClubCommon:CheckStoryCanPlay false). */
+export function isClubBossStoryPlayed(played: number, stage: number): boolean {
+  return ((played >>> (stage - 1)) & 0b11) !== 0;
+}
+
+/** ClubCommon:SetStoryPlayed for a stage (stages up to 32, the task's bits). */
+export function markClubBossStoryPlayed(played: number, stage: number): number {
+  return ((played & ~(0b11 << (stage - 1))) | (1 << (stage - 1))) >>> 0;
+}
+
+/** The player's cleared stages (Player.levels): pass count in star >>> 3. */
+export interface ClubBossLevelRecord {
+  id: number;
+  star: number;
+}
+
+function isChapterCleared(
+  levels: readonly ClubBossLevelRecord[] | undefined,
+  chapter: number,
+): boolean {
+  const id = (chapter << 16) | (CLUB_BOSS_GATE_STAGE_INDEX << 8) | 1;
+  return levels?.some((level) => level.id === id && level.star >>> 3 > 0) ?? false;
+}
+
+/** How many stages are open: stages 1..n (the gates rise with the chapter). */
+export function openClubBossStages(
+  levels: readonly ClubBossLevelRecord[] | undefined,
+): number {
+  let open = 0;
+  for (const chapter of CLUB_BOSS_STAGE_CHAPTERS) {
+    if (!isChapterCleared(levels, chapter)) break;
+    open += 1;
+  }
+  return open;
+}
+
+/** The chapter to clear before a stage opens. */
+export function clubBossStageChapter(stage: number): number {
+  return CLUB_BOSS_STAGE_CHAPTERS[stage - 1] ?? CLUB_BOSS_STAGE_CHAPTERS.at(-1)!;
+}
+
+/**
+ * The stage of a new season: the first open stage whose cartoon the client
+ * would still play (so the story goes in order and a season left unopened
+ * comes back; a stage the client would skip is never picked for its cartoon,
+ * or it would come back forever); when every open one counts as played, the
+ * one after the last season's, back to 1 after the last open one. 0 = no stage
+ * open yet.
+ */
+export function nextClubBossStage(
+  open: number,
+  played: number,
+  previous: number,
+): number {
+  if (open <= 0) return 0;
+  for (let stage = 1; stage <= open; stage += 1)
+    if (!isClubBossStoryPlayed(played, stage)) return stage;
+  return previous >= 1 && previous < open ? previous + 1 : 1;
+}
+
 export interface ClubBossSeason {
   index: number;
-  stage: number;
   /** Seconds: Show and Begin. */
   start: number;
   /** End of the fights. */
@@ -104,10 +196,6 @@ export function clubBossSeason(time: number): ClubBossSeason {
   const start = CLUB_BOSS_SEASON_ANCHOR + index * CLUB_BOSS_SEASON_SECONDS;
   return {
     index,
-    stage:
-      (((index % CLUB_BOSS_STAGE_COUNT) + CLUB_BOSS_STAGE_COUNT) %
-        CLUB_BOSS_STAGE_COUNT) +
-      1,
     start,
     end: start + CLUB_BOSS_FIGHT_SECONDS,
     award: start + CLUB_BOSS_AWARD_SECONDS,
@@ -135,6 +223,7 @@ export interface ClubBossPath {
 /** The club's map for one season (in ClubState.boss). Keys are role ids. */
 export interface ClubBossState {
   season: number;
+  /** 1..10, or 0 while no stage is open (CLUB_BOSS_STAGE_CHAPTERS). */
   stage: number;
   /** Grid id -> explore score. */
   grids: Record<string, number>;
@@ -179,12 +268,16 @@ interface BossPlayer {
    * its claims.
    */
   clubBossFlagsSeason?: number;
+  /** Stage of the claim flags: a club made again in the season on another stage starts with none. */
+  clubBossFlagsStage?: number;
+  /** Main-story progress: opens the stages (CLUB_BOSS_STAGE_CHAPTERS). */
+  levels?: readonly ClubBossLevelRecord[];
 }
 
-function newState(season: ClubBossSeason, today: string): ClubBossState {
+function newState(season: ClubBossSeason, stage: number, today: string): ClubBossState {
   return {
     season: season.index,
-    stage: season.stage,
+    stage,
     grids: {},
     log: {},
     scores: {},
@@ -201,13 +294,10 @@ function operationalDay(date: string): number {
   return Math.floor(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
 }
 
-/** The season's state, or a blank one when the club has none for it (no write). */
-function currentState(
-  club: ClubState,
-  season: ClubBossSeason,
-  today: string,
-): ClubBossState {
-  return club.boss?.season === season.index ? club.boss : newState(season, today);
+/** The season's state with an open stage; undefined when there is none. */
+function currentState(club: ClubState | undefined, season: ClubBossSeason) {
+  const state = club?.boss;
+  return state?.season === season.index && state.stage > 0 ? state : undefined;
 }
 
 function add(
@@ -285,10 +375,15 @@ function simulateClubmates(
 
 /**
  * Season and daily upkeep of the boss; runs at every club request, after the
- * club's own upkeep. A new season starts a new map and clears the claim flags
- * of the last one (set to 0: the task sync only sends keys that exist). Daily:
- * the try counters, then the clubmates fight once per day the player plays.
- * Returns the GridAwards the clubmates earned (club exp).
+ * club's own upkeep. A new season starts a new map on the stage that
+ * nextClubBossStage picks and clears the claim flags of the last one (set to
+ * 0: the task sync only sends keys that exist). A season that started with no
+ * stage open starts its map the moment one opens; a stage that is not open
+ * (a save from before the gate) gives way to an open one, and then the claim
+ * flags of its map are cleared too (the level and row ids repeat on every
+ * stage) while the clubmates' fight of today stays counted. Daily: the try
+ * counters, then the clubmates fight once per day the player plays. Returns
+ * the GridAwards the clubmates earned (club exp).
  */
 export function reconcileClubBoss(player: BossPlayer, now: number): BaseAward[] {
   const club = player.club;
@@ -296,8 +391,36 @@ export function reconcileClubBoss(player: BossPlayer, now: number): BaseAward[] 
   const time = Math.floor(now / 1_000);
   const season = clubBossSeason(time);
   const today = dailySignUpOperationalDate(now);
-  if (club.boss?.season !== season.index) club.boss = newState(season, today);
-  if (player.clubBossFlagsSeason !== season.index) {
+  const open = openClubBossStages(player.levels);
+  const last = club.boss;
+  const state =
+    last?.season === season.index &&
+    last.stage <= open &&
+    (last.stage > 0 || open === 0)
+      ? last
+      : newState(
+          season,
+          nextClubBossStage(
+            open,
+            player.taskValues[CLUB_BOSS_STORY_TASK] ?? 0,
+            last?.stage ?? 0,
+          ),
+          today,
+        );
+  club.boss = state;
+  // Another map of the same season: the clubmates' fights of its days stay counted.
+  const swapped = state !== last && last?.season === season.index;
+  if (swapped) state.simulatedDates = [...last.simulatedDates];
+  // The claim flags belong to one stage's map (the level and row ids repeat
+  // on every stage): a new map of the season, or a club made again on another
+  // stage, starts with none.
+  const otherStage =
+    (swapped && last.stage > 0) ||
+    (state.stage > 0 &&
+      player.clubBossFlagsStage !== undefined &&
+      player.clubBossFlagsStage !== state.stage);
+  if (state.stage > 0) player.clubBossFlagsStage = state.stage;
+  if (player.clubBossFlagsSeason !== season.index || otherStage) {
     player.clubBossFlagsSeason = season.index;
     for (const key of Object.keys(player.taskValues)) {
       const id = Number(key);
@@ -314,7 +437,6 @@ export function reconcileClubBoss(player: BossPlayer, now: number): BaseAward[] 
     if ((player.taskValues[CLUB_BOSS_TOTAL_RUNS_TASK] ?? 0) !== 0)
       player.taskValues[CLUB_BOSS_TOTAL_RUNS_TASK] = 0;
   }
-  const state = club.boss;
   const day = operationalDay(today);
   if (player.taskValues[CLUB_BOSS_RUN_DAY_TASK] !== day) {
     player.taskValues[CLUB_BOSS_RUN_DAY_TASK] = day;
@@ -326,9 +448,10 @@ export function reconcileClubBoss(player: BossPlayer, now: number): BaseAward[] 
     state.todayDate = today;
     state.todayRuns = {};
   }
-  if (time >= season.end || state.simulatedDates.includes(today)) return [];
+  if (state.stage === 0 || time >= season.end || state.simulatedDates.includes(today))
+    return [];
   state.simulatedDates.push(today);
-  return simulateClubmates(state, clubBossStage(season.stage), club.members);
+  return simulateClubmates(state, clubBossStage(state.stage), club.members);
 }
 
 function sumScore(state: ClubBossState): number {
@@ -358,15 +481,28 @@ function gridLog(
   return entries.sort((a, b) => (b.score as number) - (a.score as number));
 }
 
-/** `clubboss` of every club object: the client loads the stage from it. */
+/**
+ * `clubboss` of every club object: the client loads the stage from it. With
+ * no stage open, stageid 0 hides the boss (patch_club_boss.py) and
+ * lockchapter names the chapter that opens stage 1 for the lock tip.
+ */
 export function clubBossPayload(
   club: ClubState,
   self: ClubSelf,
   now: number,
 ): Record<string, unknown> {
   const season = clubBossSeason(Math.floor(now / 1_000));
-  const state = currentState(club, season, dailySignUpOperationalDate(now));
-  const stage = clubBossStage(season.stage);
+  const state = currentState(club, season);
+  if (!state)
+    return {
+      stageid: 0,
+      lockchapter: clubBossStageChapter(1),
+      bosslist: [],
+      score: 0,
+      attack_path_list: [],
+      active_buff_list: [],
+    };
+  const stage = clubBossStage(state.stage);
   const bosslist = [...stage.grids.values()]
     .sort((a, b) => a.id - b.id)
     .map((grid) => ({
@@ -377,7 +513,7 @@ export function clubBossPayload(
       grid_log: gridLog(state, grid.id, club, self),
     }));
   return {
-    stageid: season.stage,
+    stageid: state.stage,
     bosslist,
     score: sumScore(state),
     attack_path_list: state.paths.map((path) => ({
@@ -465,8 +601,9 @@ export function clubBossCommand(
   const time = Math.floor(now / 1_000);
   const season = clubBossSeason(time);
   const parameter = clubBossParameter(parameters);
-  const state = club?.boss?.season === season.index ? club.boss : undefined;
-  const stage = clubBossStage(season.stage);
+  // No open stage: every command below answers as for no season.
+  const state = currentState(club, season);
+  const stage = clubBossStage(state?.stage ?? 1);
   const view = (): Record<string, unknown> => ({
     clubboss: clubBossPayload(club!, self, now),
     memberlist: memberList(),

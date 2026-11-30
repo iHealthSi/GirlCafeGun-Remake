@@ -8,9 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
 import {
   CLUB_BOSS_GRID_AWARD_TASK_BASE,
+  CLUB_BOSS_NOT_JOINED,
   CLUB_BOSS_OK,
   CLUB_BOSS_SEASON_ANCHOR,
   CLUB_BOSS_SEASON_SECONDS,
+  CLUB_BOSS_STORY_TASK,
   LUA_COMMAND_CLUB_BOSS_CHECK_IN,
   LUA_COMMAND_CLUB_BOSS_END,
   LUA_COMMAND_CLUB_BOSS_ENTER,
@@ -111,7 +113,16 @@ function request(
   });
 }
 
-async function fixture() {
+/** Stage <chapter>-12 (normal) passed: the record the chapter settlement writes. */
+function clearedChapters(chapters: readonly number[]): { id: number; star: number }[] {
+  return chapters.map((chapter) => ({
+    id: (chapter << 16) | (12 << 8) | 1,
+    star: (1 << 3) | 0b111,
+  }));
+}
+
+/** `chapters`: main story chapters cleared (5, 14, 16 open every club boss stage). */
+async function fixture(chapters: readonly number[] = [5, 14, 16]) {
   const directory = await mkdtemp(path.join(scratchRoot, "tcp-test-"));
   const logger: Logger = {
     debug() {},
@@ -137,6 +148,7 @@ async function fixture() {
     const player = state.players[account]!;
     player.money = player.money.filter(({ id }) => id !== MONEY_DIAMOND);
     player.money.push({ id: MONEY_DIAMOND, count: 300 });
+    player.levels.push(...clearedChapters(chapters));
   });
   const server: Server = createGatewayServer({ config, logger, players });
   server.listen(0, "127.0.0.1");
@@ -313,6 +325,10 @@ describe("club boss over TCP", () => {
         const now =
           (CLUB_BOSS_SEASON_ANCHOR + index * CLUB_BOSS_SEASON_SECONDS) * 1_000 +
           3_600_000;
+        // The cartoons of the stages before this one were played (ClubCommon:SetStoryPlayed).
+        await f.store.update((state) => {
+          state.players[account]!.taskValues[CLUB_BOSS_STORY_TASK] = (1 << index) - 1;
+        });
         await f.players.handleClubRequest(account, 10_002, undefined, now);
         const stage = clubBossStage(index + 1);
         await f.store.update((state) => {
@@ -358,4 +374,35 @@ describe("club boss over TCP", () => {
       await f.cleanup();
     }
   });
+
+  it("keeps the boss locked until chapter 5 is cleared, then opens stage 1 in the same season", async () => {
+    const f = await fixture([]);
+    try {
+      const created = luaReply(await f.lua(10_001, CREATE_REQUEST), 10_001) as {
+        clubboss: Record<string, unknown>;
+      };
+      expect(created.clubboss).toEqual({
+        stageid: 0,
+        lockchapter: 5,
+        bosslist: [],
+        score: 0,
+        attack_path_list: [],
+        active_buff_list: [],
+      });
+      const checkIn = luaReply(await f.lua(LUA_COMMAND_CLUB_BOSS_CHECK_IN), 10_015);
+      expect(checkIn).toEqual({ nError: CLUB_BOSS_NOT_JOINED });
+
+      await f.store.update((state) => {
+        state.players[account]!.levels.push(...clearedChapters([5]));
+      });
+      const info = luaReply(await f.lua(10_002), 10_002) as {
+        clubboss: { stageid: number; bosslist: unknown[]; lockchapter?: number };
+      };
+      expect(info.clubboss.stageid).toBe(1);
+      expect(info.clubboss.lockchapter).toBeUndefined();
+      expect(info.clubboss.bosslist).toHaveLength(clubBossStage(1).grids.size);
+    } finally {
+      await f.cleanup();
+    }
+  }, 15_000);
 });
