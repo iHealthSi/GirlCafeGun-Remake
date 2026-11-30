@@ -152,7 +152,8 @@ describe("a new club", () => {
       count: 7,
     });
     // The client loads the boss stage from it (patch_club_boss.py): always there.
-    expect(payload.clubboss).toMatchObject({ stageid: 1, score: 0 });
+    // No boss upkeep ran for this club: no stage, locked until chapter 5.
+    expect(payload.clubboss).toMatchObject({ stageid: 0, lockchapter: 5, score: 0 });
     expect(payload.applylist).toEqual([]);
     expect(payload.memberlist).toHaveLength(7);
     expect(payload.memberlist[0]).toMatchObject({

@@ -2,22 +2,28 @@
 
 Stock ClubCommon:GetTimeConfig() returns the Club/ClubBossTime.txt row whose dates hold the clock; the last row
 ended on 2022-01-01, so it returns nil and every boss entry stays hidden. Every reader of the season goes
-through GetTimeConfig(), so this recipe replaces only that function: it computes the season from the clock
-each time it is called. A 14-day season starts every other Monday at 04:00 UTC+8, from 2026-11-16, and the
-ten stages take turns (season n plays stage n mod 10 + 1). The table row of the stage still gives the story
-name. The server computes the same calendar (server/src/game-data/club-boss-data.ts).
+through GetTimeConfig(), so this recipe replaces that function: it computes the season from the clock each
+time it is called. A 14-day season starts every other Monday at 04:00 UTC+8, from 2026-11-16. The server
+computes the same calendar (server/src/game-data/club-boss-data.ts).
+
+The stage of a season is the server's: it sends it as clubboss.stageid in every club object, and
+ClubCommon:SetCurStageId(stageid) loads it. The server picks the stages in story order and opens them with the
+main story (stage 1 after chapter 5, 2-6 after chapter 14, 7-10 after chapter 16; CLUB_BOSS_STAGE_CHAPTERS),
+because each stage opens with its season cartoon (the table row's StoryName). Stageid 0 means no stage is open
+yet: SetCurStageId keeps it here, GetTimeConfig() then returns nil, so the club screen shows the boss locked,
+and the tap on it names the chapter the server sent as clubboss.lockchapter (UI_Club:OnClickBoss).
 
 Phases of a season, from its start S: Show = Begin = S, End = S + 11 days (fights stop), Award = S + 13 days
 (grid rewards stop), Clear = S + 14 days = the start of the next season, so there is no second without one.
 """
 
-LUA_NAMES = {'ClubCommon.lua'}
+LUA_NAMES = {'ClubCommon.lua', 'UI_Club.lua'}
 
 SEASON_ANCHOR = 1_794_772_800  # 2026-11-16 04:00 UTC+8
 SEASON_SECONDS = 14 * 86_400
-STAGE_COUNT = 10
 FIGHT_SECONDS = 11 * 86_400
 AWARD_SECONDS = 13 * 86_400
+LOCK_TIP = 'Clear Chapter %d to unlock Dark Sphere Exploration.'
 
 TIME_CONFIG_OLD = '''function ClubCommon:GetTimeConfig()
     local curTime = GetTime()
@@ -31,14 +37,17 @@ end
 '''
 
 TIME_CONFIG_NEW = '''-- Offline club boss seasons (release/client/patch_club_boss.py): 14 days from every other Monday
--- 04:00 UTC+8 since 2026-11-16, stages 1-10 in turn. The server uses the same calendar.
+-- 04:00 UTC+8 since 2026-11-16. The stage is the server's (clubboss.stageid, kept by SetCurStageId);
+-- 0 = no stage open yet (the main story opens them), and the boss stays locked.
 ClubCommon.OfflineSeasonAnchor = %(anchor)d
 ClubCommon.OfflineSeasonLength = %(length)d
+ClubCommon.OfflineStageId = 0
 function ClubCommon:GetTimeConfig()
+    local stageId = self.OfflineStageId or 0
+    if stageId <= 0 then return nil end
     local curTime = GetTime()
     local nSeason = math.floor((curTime - self.OfflineSeasonAnchor) / self.OfflineSeasonLength)
     local nStart = self.OfflineSeasonAnchor + nSeason * self.OfflineSeasonLength
-    local stageId = nSeason %% %(stages)d + 1
     self.tbClubBossTimeConfig = self.tbClubBossTimeConfig or {}
     local tb = self.tbClubBossTimeConfig[stageId] or {}
     self.tbClubBossTimeConfig[stageId] = tb
@@ -50,8 +59,38 @@ function ClubCommon:GetTimeConfig()
     tb.ClearTime = nStart + self.OfflineSeasonLength
     return tb
 end
-''' % {'anchor': SEASON_ANCHOR, 'length': SEASON_SECONDS, 'stages': STAGE_COUNT,
-       'fight': FIGHT_SECONDS, 'award': AWARD_SECONDS}
+-- The tap on the locked boss: the chapter that opens it (clubboss.lockchapter).
+function ClubCommon:OfflineBossLockTip()
+    local boss = self.MyClubInfo and self.MyClubInfo.clubboss
+    local chapter = boss and tonumber(boss.lockchapter) or 0
+    if chapter > 0 then
+        return string.format("%(tip)s", chapter)
+    end
+    return Text("ui.UI_Club.zanweikaifang")
+end
+''' % {'anchor': SEASON_ANCHOR, 'length': SEASON_SECONDS, 'fight': FIGHT_SECONDS, 'award': AWARD_SECONDS,
+       'tip': LOCK_TIP}
+
+SET_STAGE_OLD = '''function ClubCommon:SetCurStageId(nStage)
+    if nStage and nStage > 0 and self.nStageId ~= nStage then
+'''
+
+SET_STAGE_NEW = '''function ClubCommon:SetCurStageId(nStage)
+    self.OfflineStageId = tonumber(nStage) or 0
+    if nStage and nStage > 0 and self.nStageId ~= nStage then
+'''
+
+LOCK_TAP_OLD = '''        if ClubCommon:IsClubBossShow() then
+            LuaCall:CallServer(LuaCall.Club_CheckInBoss)
+        else
+            Game.MessageBox.Simple(Text("ui.UI_Club.zanweikaifang"));
+'''
+
+LOCK_TAP_NEW = '''        if ClubCommon:IsClubBossShow() then
+            LuaCall:CallServer(LuaCall.Club_CheckInBoss)
+        else
+            Game.MessageBox.Simple(ClubCommon:OfflineBossLockTip());
+'''
 
 
 def replace_one(text, old, new):
@@ -62,11 +101,15 @@ def replace_one(text, old, new):
 def lua_script(name, source):
     assert name in LUA_NAMES, name
     text = source.decode('utf8').replace('\r\n', '\n')
-    text = replace_one(text, TIME_CONFIG_OLD, TIME_CONFIG_NEW)
+    if name == 'ClubCommon.lua':
+        text = replace_one(text, TIME_CONFIG_OLD, TIME_CONFIG_NEW)
+        text = replace_one(text, SET_STAGE_OLD, SET_STAGE_NEW)
+    else:
+        text = replace_one(text, LOCK_TAP_OLD, LOCK_TAP_NEW)
     return text.encode('utf8')
 
 
 def season(now):
-    """(season index, stage id, start) of the season that holds `now` (seconds); the Lua and server agree."""
+    """(season index, start) of the season that holds `now` (seconds); the Lua and server agree."""
     index = (now - SEASON_ANCHOR) // SEASON_SECONDS
-    return index, index % STAGE_COUNT + 1, SEASON_ANCHOR + index * SEASON_SECONDS
+    return index, SEASON_ANCHOR + index * SEASON_SECONDS
