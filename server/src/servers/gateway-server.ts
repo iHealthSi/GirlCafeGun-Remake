@@ -52,6 +52,11 @@ import {
   LUA_COMMAND_SET_SIGN,
 } from "../game-data/user-page-data.js";
 import { dailySignUpOperationalDate } from "../game-data/daily-sign-up-data.js";
+import {
+  LUA_COMMAND_COOP_ENTER,
+  LUA_COMMAND_COOP_FAIL,
+  LUA_COMMAND_COOP_PASS,
+} from "../game-data/coop-solo-data.js";
 import { getMomentDefinition } from "../game-data/moments-data.js";
 import { dailyPullMailAwards, type MailAction } from "../game-data/mail-data.js";
 import {
@@ -5069,6 +5074,110 @@ export function createGatewayServer({
             });
             return;
           }
+        }
+        if (
+          luaCommand === LUA_COMMAND_COOP_ENTER ||
+          luaCommand === LUA_COMMAND_COOP_PASS ||
+          luaCommand === LUA_COMMAND_COOP_FAIL
+        ) {
+          const wrapper = call!.parameters as Record<string, unknown>;
+          const tbParam =
+            typeof wrapper.tbParam === "object" && wrapper.tbParam !== null
+              ? (wrapper.tbParam as Record<string, unknown>)
+              : {};
+          const nId = Number(tbParam.nId);
+          const nDiff = Number(tbParam.nDiff);
+          const nFormationId = Number(tbParam.nFormationId);
+          const reply = (parameters: Record<string, unknown>): void => {
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", { sCmd: luaCommand, tbParam: parameters }),
+            );
+          };
+          const syncTasks = (taskValues: Record<string, number>): void => {
+            send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(taskValues));
+          };
+          if (luaCommand === LUA_COMMAND_COOP_FAIL) {
+            const result = await players.failCoopSolo(context.account);
+            context.player = result.player;
+            if (result.tasksChanged) syncTasks(result.player.taskValues);
+            reply({ nRet: 0 });
+            return;
+          }
+          if (!Number.isSafeInteger(nId) || !Number.isSafeInteger(nDiff)) {
+            reply({ nError: 1 });
+            return;
+          }
+          if (luaCommand === LUA_COMMAND_COOP_ENTER) {
+            const result = await players.enterCoopSolo(
+              context.account,
+              nId,
+              nDiff,
+              nFormationId,
+            );
+            context.player = result.player;
+            if (result.tasksChanged) syncTasks(result.player.taskValues);
+            logger.info("coop_solo.enter", {
+              account: context.account,
+              id: nId,
+              diff: nDiff,
+              error: result.error,
+              // [INFER] The client checks the open day; the server only logs it.
+              weekdayUtc8: new Date(Date.now() + 8 * 3_600_000).getUTCDay(),
+            });
+            reply(
+              result.error === 0 ? { nRet: 0, nId, nDiff } : { nError: result.error },
+            );
+            return;
+          }
+          const result = await players.passCoopSolo(
+            context.account,
+            nId,
+            nDiff,
+            nFormationId,
+          );
+          context.player = result.player;
+          const settlement = result.settlement;
+          if (!settlement) {
+            if (result.tasksChanged) syncTasks(result.player.taskValues);
+            reply({ nError: result.error });
+            return;
+          }
+          for (const money of settlement.updatedMoney) {
+            send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+          }
+          if (settlement.updatedItems.length > 0) {
+            send(
+              COMMAND.ITEM_UPDATE_NTF,
+              0,
+              makeItemUpdateNotification(settlement.updatedItems),
+            );
+          }
+          sendGirlUpdates(settlement.updatedGirls);
+          syncTasks(result.player.taskValues);
+          if (
+            settlement.experienceUpdate.addedExperience > 0 ||
+            settlement.experienceUpdate.levelsGained > 0
+          ) {
+            send(
+              COMMAND.PLAYER_UPDATE_NTF,
+              0,
+              makePlayerUpdateNotification(result.player),
+            );
+          }
+          reply({
+            nRet: 0,
+            nId,
+            nDiff,
+            tbAward: settlement.awards,
+            nMasterExp: settlement.masterExp,
+            nCardExp: settlement.cardExp,
+            bFirst: settlement.firstClear,
+            bDaily: settlement.dailyApplied,
+            nBonusLeft: settlement.bonusLeft,
+          });
+          return;
         }
         const bountyCall = parseBountyCall(call);
         if (bountyCall) {

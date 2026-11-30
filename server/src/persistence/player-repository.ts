@@ -315,6 +315,20 @@ import type {
   ChapterLevelConfig,
 } from "../game-data/chapter-config.js";
 import {
+  COOP_ERROR_NO_RUN,
+  COOP_ERROR_VIGOUR,
+  CoopSoloCatalog,
+  checkCoopEnter,
+  coopBonusTaskId,
+  coopDifficultyTaskId,
+  coopPassTaskId,
+  coopVigour,
+  mergeAwards,
+  reconcileCoopSoloDay,
+  rollCoopAwards,
+  type CoopSoloState,
+} from "../game-data/coop-solo-data.js";
+import {
   chapterStarAward,
   chapterStarClaimedMask,
   chapterStarTaskProgress,
@@ -815,6 +829,7 @@ export interface Player {
   energyActivity?: EnergyActivityState;
   eightDaySignUp: EightDaySignUpState;
   bounty?: BountyState;
+  coopSolo?: CoopSoloState;
   ibShop?: IBShopState;
   shops?: Record<string, ShopState>;
   promise?: PromiseState;
@@ -883,6 +898,28 @@ export interface EventTowerResult {
   rejected: { code: number; reason: string } | null;
   /** Replies the server sends on its own after the answer (the war chess board starts a fight this way). */
   pushes?: { command: number; body: unknown }[];
+}
+
+export interface CoopSoloPassSettlement {
+  awards: BaseAward[];
+  masterExp: number;
+  cardExp: number;
+  firstClear: boolean;
+  dailyApplied: boolean;
+  bonusLeft: number;
+  energyCost: number;
+  updatedItems: InventoryItemState[];
+  updatedMoney: MoneyState[];
+  updatedGirls: GirlState[];
+  experienceUpdate: PlayerExperienceUpdate;
+}
+
+/** `error` is 0 on success; a refusal carries the client error number. */
+export interface CoopSoloResult {
+  error: number;
+  player: Player;
+  tasksChanged: boolean;
+  settlement?: CoopSoloPassSettlement;
 }
 
 export interface ChapterStarAwardResult {
@@ -7768,6 +7805,7 @@ export class PlayerRepository {
         reconcileDailySignUp(player, now);
         reconcileEightDaySignUp(player, now);
         reconcileBounty(player, now);
+        reconcileCoopSoloDay(player, now);
         reconcileChapterStarTaskValues(player);
         reconcileRikiCodex(player);
         reconcileMaximumFightPower(player);
@@ -7835,6 +7873,7 @@ export class PlayerRepository {
       reconcileGirlAppearanceState(player);
       reconcileGirlFetterUnlocks(player);
       reconcileBounty(player, now);
+      reconcileCoopSoloDay(player, now);
       reconcileChapterStarTaskValues(player);
       reconcileRikiCodex(player);
       reconcileMaximumFightPower(player);
@@ -7917,6 +7956,7 @@ export class PlayerRepository {
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
       reconcileEightDaySignUp(player, now, true);
       reconcileBounty(player, now);
+      reconcileCoopSoloDay(player, now);
       reconcileChapterStarTaskValues(player);
       reconcileRikiCodex(player);
       reconcileMaximumFightPower(player);
@@ -12238,6 +12278,155 @@ export class PlayerRepository {
     this.#logger.info("player.level.vigour_charged", { account, energyCost });
     if (!player) throw new Error(`Failed to charge level vigour: ${account}`);
     return structuredClone(player);
+  }
+
+  async enterCoopSolo(
+    account: string,
+    id: number,
+    diff: number,
+    formationId: number,
+    now = Date.now(),
+  ): Promise<CoopSoloResult> {
+    let player: Player | undefined;
+    let error = 0;
+    let tasksChanged = false;
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      tasksChanged = reconcileCoopSoloDay(player, now);
+      reconcileVigourRecovery(player, MONEY_VIGOUR, now);
+      const checked = checkCoopEnter(CoopSoloCatalog.loadDefault(), player, id, diff);
+      if ("error" in checked) {
+        error = checked.error;
+        return;
+      }
+      player.coopSolo!.run = { id, diff, formationId, startedAt: now };
+    });
+    if (!player) throw new Error(`Failed to enter co-op stage: ${account}`);
+    return { error, player: structuredClone(player), tasksChanged };
+  }
+
+  async failCoopSolo(account: string, now = Date.now()): Promise<CoopSoloResult> {
+    let player: Player | undefined;
+    let tasksChanged = false;
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      tasksChanged = reconcileCoopSoloDay(player, now);
+      player.coopSolo!.run = null;
+    });
+    if (!player) throw new Error(`Failed to fail co-op stage: ${account}`);
+    return { error: 0, player: structuredClone(player), tasksChanged };
+  }
+
+  async passCoopSolo(
+    account: string,
+    id: number,
+    diff: number,
+    formationId: number,
+    random: () => number = Math.random,
+    now = Date.now(),
+  ): Promise<CoopSoloResult> {
+    let player: Player | undefined;
+    let error = 0;
+    let tasksChanged = false;
+    let settlement: CoopSoloPassSettlement | undefined;
+    const updatedItemGuids = new Set<number>();
+    const updatedMoneyIds = new Set<number>();
+    const updatedGirlIds = new Set<number>();
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      tasksChanged = reconcileCoopSoloDay(player, now);
+      reconcileVigourRecovery(player, MONEY_VIGOUR, now);
+      const catalog = CoopSoloCatalog.loadDefault();
+      const run = player.coopSolo!.run;
+      const level = catalog.get(id, diff);
+      // No paid replay of a lost reply: a pass needs the run that Enter stored.
+      if (!run || run.id !== id || run.diff !== diff || !level) {
+        error = COOP_ERROR_NO_RUN;
+        return;
+      }
+      // The run stays when vigour fell short since Enter, so the client can retry.
+      if (coopVigour(player) < level.vigour) {
+        error = COOP_ERROR_VIGOUR;
+        return;
+      }
+      player.coopSolo!.run = null;
+
+      const energyCost = level.vigour;
+      let vigour = player.money.find((money) => money.id === MONEY_VIGOUR);
+      if (!vigour) {
+        vigour = { id: MONEY_VIGOUR, count: 0 };
+        player.money.push(vigour);
+      }
+      vigour.count -= energyCost;
+      updatedMoneyIds.add(MONEY_VIGOUR);
+
+      const roll = rollCoopAwards(level, player, random);
+      const awards = mergeAwards(roll.awards);
+      grantAwards(player, awards, updatedItemGuids, updatedMoneyIds);
+      if (roll.firstClear) player.taskValues[coopPassTaskId(id, diff)] = 1;
+      const bonusKey = coopBonusTaskId(id);
+      if (roll.dailyApplied) {
+        player.taskValues[bonusKey] = (player.taskValues[bonusKey] ?? 0) + 1;
+      }
+      const nextKey = coopDifficultyTaskId(id);
+      player.taskValues[nextKey] = Math.max(
+        player.taskValues[nextKey] ?? 0,
+        Math.min(diff + 1, catalog.highestDifficulty(id)),
+      );
+
+      const experienceUpdate = applyPlayerExperience(player, level.masterExp);
+      reconcileVigourRecovery(player, MONEY_VIGOUR, now);
+      if (experienceUpdate.vigourRecovery > 0) updatedMoneyIds.add(MONEY_VIGOUR);
+      const events: DomainEvent[] = [];
+      if (energyCost > 0) events.push({ type: "vigour.spent", amount: energyCost });
+      if (experienceUpdate.levelsGained > 0)
+        events.push({ type: "player.level_changed", level: player.level });
+      if (events.length > 0) this.#activities.dispatch(player, events);
+      const girlReconciliation = reconcileGirlAppearanceState(player, updatedItemGuids);
+      for (const girlId of girlReconciliation.updatedGirlIds) {
+        updatedGirlIds.add(girlId);
+      }
+      tasksChanged = true;
+      settlement = {
+        awards,
+        masterExp: level.masterExp,
+        // [INFER] Card experience is only reported, as the chapter reply does:
+        // no helper gives it to the formation cards, and every row has 0.
+        cardExp: level.cardExp,
+        firstClear: roll.firstClear,
+        dailyApplied: roll.dailyApplied,
+        bonusLeft: Math.max(0, level.times - (player.taskValues[bonusKey] ?? 0)),
+        energyCost,
+        updatedItems: [],
+        updatedMoney: [],
+        updatedGirls: [],
+        experienceUpdate,
+      };
+    });
+    if (!player) throw new Error(`Failed to pass co-op stage: ${account}`);
+    const snapshot = structuredClone(player);
+    if (!settlement) return { error, player: snapshot, tasksChanged };
+    settlement.updatedItems = snapshot.inventory.filter(({ guid }) =>
+      updatedItemGuids.has(guid),
+    );
+    settlement.updatedMoney = snapshot.money.filter(({ id: moneyId }) =>
+      updatedMoneyIds.has(moneyId),
+    );
+    settlement.updatedGirls = snapshot.girls.filter(({ girlId }) =>
+      updatedGirlIds.has(girlId),
+    );
+    this.#logger.info("player.coop_solo.passed", {
+      account,
+      id,
+      diff,
+      formationId,
+      energyCost: settlement.energyCost,
+      awards: settlement.awards,
+    });
+    return { error: 0, player: snapshot, tasksChanged: true, settlement };
   }
 
   async settleBounty(
