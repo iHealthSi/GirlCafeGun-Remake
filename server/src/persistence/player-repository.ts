@@ -7588,6 +7588,7 @@ export class PlayerRepository {
     awards: readonly Award[],
     masterExp: number,
     promiseFight?: PromiseFightEvent,
+    assisted = false,
   ): Promise<ChapterSettlement> {
     if (
       ![chapter, index, difficulty].every(
@@ -7651,6 +7652,7 @@ export class PlayerRepository {
             difficulty,
             stars: starMask,
             firstClear,
+            assisted,
           },
         ]);
         incrementDailyMissionProgress(player, 101);
