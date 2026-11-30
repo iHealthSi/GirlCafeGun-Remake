@@ -47,8 +47,23 @@ const GDPL_TYPES = new Set([1, 2, 3, 4, 8]);
  * the custom girl Neptune, card 1-27-1-1.
  */
 const LOCAL_ROWS: readonly RikiRow[] = [
-  { id: 12_701, type: 1, gdpl: [1, 27, 1, 1], storyCost: 0, eventStory: false },
+  {
+    id: 12_701,
+    type: 1,
+    gdpl: [1, 27, 1, 1],
+    storyCost: 0,
+    eventStory: false,
+    p: 1,
+    l: 1,
+  },
 ];
+
+/**
+ * P of the event stories of Dark Sphere Exploration (the club boss season
+ * cartoons): L is the stage. They open with the main story like the stages
+ * themselves (club-boss-data.ts CLUB_BOSS_STAGE_CHAPTERS).
+ */
+export const RIKI_DARK_SPHERE_GROUP = 301;
 
 export interface RikiRow {
   id: number;
@@ -59,6 +74,9 @@ export interface RikiRow {
   storyCost: number;
   /** Type 6 with P > 0 and L > 0 (Riki.lua InitChapterStory). */
   eventStory: boolean;
+  /** P and L: for an event story its event and its place in it (0 when not a number). */
+  p: number;
+  l: number;
 }
 
 function parseRows(text: string): RikiRow[] {
@@ -100,6 +118,8 @@ function parseRows(text: string): RikiRow[] {
       gdpl,
       storyCost: Math.max(0, number(cost) ?? 0),
       eventStory: rowType === TYPE_STORY && (parts[2] ?? 0) > 0 && (parts[3] ?? 0) > 0,
+      p: parts[2] ?? 0,
+      l: parts[3] ?? 0,
     });
   }
   return rows;

@@ -58,6 +58,8 @@ const PISTOL = 2001; // weapon 2-1-2-1
 const CG_3005 = 3005; // a CG that a RikiItem unlocks (task only)
 const NEPTUNE = 12_701; // patch_card_display.py row, card 1-27-1-1
 const EVENT_STORY = 6605; // type 6, P 23, L 1, RatdisNum 3
+const DARK_SPHERE_1 = 6363; // type 6, P 301 (club boss cartoons), L 1, RatdisNum 5
+const DARK_SPHERE_2 = 6364; // L 2
 const RIKI_COIN = 61;
 
 type TestStore = JsonStore<ReturnType<typeof makeInitialState>>;
@@ -366,6 +368,56 @@ it("BuyRikiStory charges RatdisNum Riki coins once, pushes the id first and answ
       expect(after.taskValues[rikiTaskKey(STARTER_IRENE)]).toBe(
         before.taskValues[rikiTaskKey(STARTER_IRENE)],
       );
+    },
+  );
+}, 20_000);
+
+it("BuyRikiStory sells a Dark Sphere Exploration story only once the main story opens its club boss stage", async () => {
+  const account = "riki-dark-sphere";
+  /** Stage <chapter>-12 (normal) passed. */
+  const cleared = (chapter: number) => ({
+    id: (chapter << 16) | (12 << 8) | 1,
+    star: (1 << 3) | 0b111,
+  });
+  await withGateway(
+    account,
+    async (store) => {
+      await store.update((state) => {
+        state.players[account]!.money.push({ id: RIKI_COIN, count: 20 });
+      });
+    },
+    async ({ call, store }) => {
+      const coins = () =>
+        store.snapshot().players[account]!.money.find(({ id }) => id === RIKI_COIN)!
+          .count;
+      // Before chapter 5: not sold, nothing charged
+      expect(clientCalls(await call("BuyRikiStory", { Id: DARK_SPHERE_1 }))).toEqual(
+        [],
+      );
+      expect(coins()).toBe(20);
+      expect(
+        store.snapshot().players[account]!.taskValues[rikiTaskKey(DARK_SPHERE_1)],
+      ).toBeUndefined();
+
+      await store.update((state) => {
+        state.players[account]!.levels.push(cleared(5));
+      });
+      expect(clientCalls(await call("BuyRikiStory", { Id: DARK_SPHERE_1 }))).toEqual([
+        { method: "RspBuyRikiStory", parameters: { Id: DARK_SPHERE_1 } },
+      ]);
+      expect(coins()).toBe(15);
+      // Stage 2 waits for chapter 14
+      expect(clientCalls(await call("BuyRikiStory", { Id: DARK_SPHERE_2 }))).toEqual(
+        [],
+      );
+      expect(coins()).toBe(15);
+      await store.update((state) => {
+        state.players[account]!.levels.push(cleared(14));
+      });
+      expect(clientCalls(await call("BuyRikiStory", { Id: DARK_SPHERE_2 }))).toEqual([
+        { method: "RspBuyRikiStory", parameters: { Id: DARK_SPHERE_2 } },
+      ]);
+      expect(coins()).toBe(10);
     },
   );
 }, 20_000);
