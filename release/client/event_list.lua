@@ -142,8 +142,8 @@ M.SERVED = { tower = true, micro = true, coop = true, music = true, anniversary 
 
 -- Event shops: the shop of an event opens with it. Shop ids by family and row Id, from the ShopId column of
 -- the event's top table (armed survey: the third value of Param; Tower.txt row 201, the rerun of row 1 that the
--- page leaves out, adds 30006 to row 1). Only shops whose goods all cost the event's own tokens: the Concert
--- shops 30013 and 30014 sell one goods each for 10 diamonds and stay closed. The server keeps the same shops
+-- page leaves out, adds 30006 to row 1). Every goods costs the event's own tokens, except one
+-- ticket pack per Concert shop (30013, 30014): 10 diamonds, the original price. The server keeps the same shops
 -- open at any date (server/src/game-data/shop-data.ts OPEN_EVENT_SHOPS).
 M.SHOPS = {
 	tower = { [1] = { 30001, 30006 }, [5] = { 30002 }, [9] = { 30003 }, [10] = { 30004 }, [12] = { 30017 },
@@ -152,6 +152,7 @@ M.SHOPS = {
 		[104] = { 30023 }, [105] = { 30030 }, [106] = { 30032 }, [107] = { 30035 }, [303] = { 30038 } },
 	coop = { [1] = { 30011 }, [2] = { 30012 }, [3] = { 30015 }, [4] = { 30019 }, [5] = { 30025 }, [7] = { 30039 },
 		[8] = { 30043 } },
+	music = { [1] = { 30013 }, [2] = { 30014 } },
 	anniversary = { [1] = { 30020 }, [2] = { 30021 } },
 	-- 30042: the second Anniversary hall (ShowType 1, UI_2ndAnniversaryShop), paid by the hub's Challenge row 5,
 	-- its bind activity and its missions.
