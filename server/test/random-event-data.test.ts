@@ -42,8 +42,8 @@ describe("random event data", () => {
     const row = (id: number) => randomEvent.randomEventRow(id)!;
     expect(randomEvent.randomEventAward(row(40))).toEqual([15, 2, 1, 1, 50]);
     expect(randomEvent.randomEventAward(row(2))).toEqual([15, 1, 1, 1, 2500]);
-    expect(randomEvent.randomEventAward(row(1))).toEqual([5, 1, 1, 2, 1]);
-    expect(randomEvent.randomEventAward(row(132))).toEqual([5, 1, 12, 2, 1]);
+    expect(randomEvent.randomEventAward(row(1))).toEqual([5, 1, 1, 2, 3]);
+    expect(randomEvent.randomEventAward(row(132))).toEqual([5, 1, 12, 2, 3]);
   });
 
   it("builds the client's event object with the girl's line cartoon", () => {
