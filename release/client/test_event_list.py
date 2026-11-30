@@ -15,8 +15,9 @@ run_fail(stock, patched, luacall) loads the four real logic scripts and LuaCall.
 Concert, Challenge and first Anniversary fight raise on the release scripts and run on the patched ones.
 run_shops(module, scripts, tables, rows) loads the real Lib, ShopTabLogicC and GoodsLogicC with the release's
 ShopTabList and GoodsList: a tapped event opens its shop tab and dated goods (strings and os.time tables), a hub
-opens all its shops, the Concert shops stay closed, the next tap and Restore close them again; EventList.SHOPS
-equals the ShopId columns of the top tables, and every goods of those shops costs tokens (no diamonds, gold, 0).
+opens all its shops (Concert too), the next tap and Restore close them again; EventList.SHOPS equals the
+ShopId columns of the top tables, and every goods of those shops costs tokens (no gold, no 0; diamonds only for the
+Concert ticket packs).
 run_bundle(built, stock, rows, setting) reads the scripts from a built lua.u and replays all of it.
 Command: python test_event_list.py <release APK or lua.u>
 """
@@ -520,16 +521,15 @@ def run_shops(module_source, scripts, texts, rows):
     assert result['tower1'] == 'true,true,false,30001,30006', result
     assert result['coop2'] == 'true,false,false', result
     assert result['anniversary'] == 'true,true,true,true,false', result
-    assert result['music'] == 'false,false,false,false', result
+    assert result['music'] == 'true,true,false,false', result
     assert result['anniversary2'] == 'true,true,true', result
     assert result['restored'] == 'false,false,false,false,false', result
-    # M.SHOPS is the tables' ShopId of every served row, without the Concert, plus 30006 (row 201) and 30042.
+    # M.SHOPS is the tables' ShopId of every served row, plus 30006 (row 201) and 30042.
     shops = {}
     for item in result['shops'].split(' '):
         key, row, ids = item.split(':')
         shops.setdefault(key, {})[int(row)] = [int(x) for x in ids.split('/')]
     expected = shop_ids_from_tables(texts)
-    expected.pop('music')
     expected['tower'].pop(201)
     expected['tower'][1].append(30006)
     for row in expected['anniversary2'].values():
@@ -542,10 +542,12 @@ def run_shops(module_source, scripts, texts, rows):
     for shop in opened:
         assert costs.get(shop), shop
         for goods_id, money_id, prices in costs[shop]:
+            if goods_id in (31301, 31401):
+                assert money_id == 3 and prices == [10], (shop, goods_id, money_id, prices)
+                continue
             assert money_id not in (2, 3, 12, 17, 18) and prices and min(prices) > 0, (shop, goods_id, money_id, prices)
-    for shop in (30013, 30014):
-        assert any(money_id == 3 for _, money_id, _ in costs[shop]), shop
-    return {'eventShopsOpenWithTheirEvent': len(opened), 'concertShopsClosed': True, 'shopDatesRestored': True}
+    assert 30013 in opened and 30014 in opened, opened
+    return {'eventShopsOpenWithTheirEvent': len(opened), 'concertShopsOpen': True, 'shopDatesRestored': True}
 
 
 def scripts_from_bundle(bundle, names=None):

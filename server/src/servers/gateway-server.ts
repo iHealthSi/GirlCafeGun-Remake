@@ -14,7 +14,14 @@ import {
   parseAssistRequest,
   type AssistCandidate,
 } from "../game-data/assist-data.js";
-import { makeBackgroundLuaResponse } from "../game-data/background-lua-data.js";
+import {
+  LUA_COMMAND_RANDOM_EVENT,
+  makeBackgroundLuaResponse,
+} from "../game-data/background-lua-data.js";
+import {
+  LUA_COMMAND_RANDOM_EVENT_COMPLETE,
+  randomEventMessage,
+} from "../game-data/random-event-data.js";
 import {
   LUA_COMMAND_CHANGE_BACKGROUND,
   LUA_COMMAND_CHANGE_DECORATE,
@@ -183,9 +190,16 @@ import { costumePack } from "../game-data/costume-shop-data.js";
 import { getPhoneLetterDefinition } from "../game-data/phone-message-data.js";
 import { PvpSessionManager, type PvpSession } from "../game-data/pvp-session.js";
 import { buildPvpEquipSolution } from "../game-data/pvp-solution.js";
-import { cafeRoomGirls } from "../game-data/cafe-runtime.js";
+import { cafeRoomGirls, cafeComfort } from "../game-data/cafe-runtime.js";
+import { CafeCatalog } from "../game-data/cafe-catalog.js";
+import {
+  buildNpcCafe,
+  isNpcCafeRoleId,
+  NPC_CAFE_ROLE_IDS,
+} from "../game-data/npc-cafe-data.js";
 import {
   parseHouseInfoRequest,
+  parseOtherHouseInfoRequest,
   parseUpdateHouseRequest,
   parseAddFurnitureRequest,
   parseAddHouseThemeRequest,
@@ -242,6 +256,8 @@ import {
   makeFormationUpdateNotification,
   makeGirlUpdateNotification,
   makeHouseInfoResponse,
+  makeHouseRandomResponse,
+  makeOtherHouseInfoResponse,
   makeUpdateHouseResponse,
   makeAddFurnitureResponse,
   makeAddHouseThemeResponse,
@@ -336,10 +352,6 @@ interface ConnectionContext {
     { response: unknown; notifications: CafeNotification[]; expiresAt: number }
   >;
   houseResponses: Map<string, { response: Buffer; expiresAt: number }>;
-  settlementResponses: Map<
-    string,
-    { response: Record<string, unknown>; expiresAt: number }
-  >;
   activeChapter: {
     chapter: number;
     index: number;
@@ -357,6 +369,20 @@ interface ConnectionContext {
     response: Record<string, unknown>;
   } | null;
 }
+
+/**
+ * Chapter results already answered, per account. They live in the gateway, not
+ * on the socket: the client keeps a result sent through DoSettle until a
+ * DoSettle reply arrives and sends it again later, also from a new socket after
+ * a reconnect. Such a resend (the same payload, battle stats included) gets the
+ * first reply back instead of a second payout. A server restart clears them.
+ * Bounty results stay per socket: their key holds no battle stats, and a Pass
+ * on a new socket with no Join pays one clear (bounty-multi-run.test.ts).
+ */
+type ChapterSettlements = Map<
+  string,
+  { response: Record<string, unknown>; expiresAt: number }
+>;
 
 interface HexPreview {
   hex: string;
@@ -998,6 +1024,16 @@ export function createGatewayServer({
       roomCloseSeconds: config.pvp.roomCloseSeconds,
     });
 
+  const chapterSettlements = new Map<string, ChapterSettlements>();
+  const chapterSettlementsOf = (account: string): ChapterSettlements => {
+    let settlements = chapterSettlements.get(account);
+    if (!settlements) {
+      settlements = new Map();
+      chapterSettlements.set(account, settlements);
+    }
+    return settlements;
+  };
+
   function encodePvpTeamRaw(session: PvpSession): Buffer {
     const team = session.team;
     return makePvpTeam({
@@ -1035,7 +1071,6 @@ export function createGatewayServer({
       cafeResponses: new Map(),
       petResponses: new Map(),
       houseResponses: new Map(),
-      settlementResponses: new Map(),
       activeChapter: null,
       activeBounty: null,
       lastBountySettlement: null,
@@ -1049,6 +1084,22 @@ export function createGatewayServer({
     let rikiCheckPending = false;
     let mailDate: string | null = null;
     let mailResetTimer: ReturnType<typeof setTimeout> | undefined;
+    // Pushes that PVP_APPLY_BEGIN_MATCH_REQ schedules for this socket. END_MATCH,
+    // EXIT_TEAM and the close of the socket cancel them, so a cancelled match
+    // gets no team data and no fight connect.
+    const pvpMatchTimers = new Set<ReturnType<typeof setTimeout>>();
+    function schedulePvpMatchPush(push: () => void, delayMs: number): void {
+      const timer = setTimeout(() => {
+        pvpMatchTimers.delete(timer);
+        if (socket.destroyed) return;
+        push();
+      }, delayMs);
+      pvpMatchTimers.add(timer);
+    }
+    function cancelPvpMatchPushes(): void {
+      for (const timer of pvpMatchTimers) clearTimeout(timer);
+      pvpMatchTimers.clear();
+    }
     logger.info("gateway.connected", { peer });
 
     function send(
@@ -1831,11 +1882,71 @@ export function createGatewayServer({
       }
 
       if (packet.command === COMMAND.HOUSE_RANDOM_REQ) {
-        send(COMMAND.HOUSE_RANDOM_RSP, packet.serial);
+        send(
+          COMMAND.HOUSE_RANDOM_RSP,
+          packet.serial,
+          makeHouseRandomResponse(NPC_CAFE_ROLE_IDS),
+        );
         logger.info("house.random.response", {
           peer,
           account: context.account,
-          roleCount: 0,
+          roleCount: NPC_CAFE_ROLE_IDS.length,
+        });
+        return;
+      }
+
+      if (packet.command === COMMAND.HOUSE_OTHER_REQ) {
+        const own = players.get(context.account);
+        let roleId: number;
+        try {
+          ({ roleId } = parseOtherHouseInfoRequest(packet.payload));
+        } catch (error) {
+          logger.warn("house.other.ignored", {
+            account: context.account,
+            roleId: undefined,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          return;
+        }
+        if (!own) {
+          logger.warn("house.other.ignored", {
+            account: context.account,
+            roleId,
+            reason: "Unauthenticated house request",
+          });
+          return;
+        }
+        if (roleId === own.roleId) {
+          logger.warn("house.other.ignored", {
+            account: context.account,
+            roleId,
+            reason: "Own house",
+          });
+          return;
+        }
+        if (!isNpcCafeRoleId(roleId)) {
+          logger.warn("house.other.ignored", {
+            account: context.account,
+            roleId,
+            reason: "Not an NPC café",
+          });
+          return;
+        }
+        const built = buildNpcCafe(
+          roleId,
+          own,
+          Date.now(),
+          cafeComfort(own, CafeCatalog.loadDefault()),
+        );
+        send(
+          COMMAND.HOUSE_OTHER_RSP,
+          packet.serial,
+          makeOtherHouseInfoResponse(roleId, built.roleName, built.house, built.cafe),
+        );
+        logger.info("house.other.response", {
+          account: context.account,
+          roleId,
+          furnitureCount: built.house.furniture.length,
         });
         return;
       }
@@ -1960,6 +2071,70 @@ export function createGatewayServer({
               account: context.account,
               missionId,
               reason: error.reason,
+            });
+          }
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_RANDOM_EVENT) {
+          const row = await players.requestRandomEvent(context.account);
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: LUA_COMMAND_RANDOM_EVENT,
+              tbParam: row ? { random_event_ID: randomEventMessage(row) } : {},
+            }),
+          );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            command: LUA_COMMAND_RANDOM_EVENT,
+            feature: "random_event.offer",
+            randomEventId: row?.id ?? null,
+          });
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_RANDOM_EVENT_COMPLETE) {
+          const result = await players.completeRandomEvent(context.account);
+          if (result) {
+            if (result.updatedItems.length > 0)
+              send(
+                COMMAND.ITEM_UPDATE_NTF,
+                0,
+                makeItemUpdateNotification(result.updatedItems),
+              );
+            for (const money of result.updatedMoney)
+              send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: LUA_COMMAND_RANDOM_EVENT_COMPLETE,
+                tbParam: { ret: true },
+              }),
+            );
+            logger.info("lua.callback", {
+              peer,
+              account: context.account,
+              command: LUA_COMMAND_RANDOM_EVENT_COMPLETE,
+              feature: "random_event.complete",
+              randomEventId: result.row.id,
+            });
+          } else {
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: LUA_COMMAND_RANDOM_EVENT_COMPLETE,
+                tbParam: { ret: false },
+              }),
+            );
+            logger.info("lua.callback", {
+              peer,
+              account: context.account,
+              command: LUA_COMMAND_RANDOM_EVENT_COMPLETE,
+              feature: "random_event.complete",
+              randomEventId: null,
             });
           }
           return;
@@ -5529,7 +5704,7 @@ export function createGatewayServer({
             const settlementKey = JSON.stringify(chapterCall.parameters);
             const settlementNow = Date.now();
             const cached = lookupCached(
-              context.settlementResponses,
+              chapterSettlementsOf(context.account),
               settlementKey,
               settlementNow,
             );
@@ -5694,7 +5869,7 @@ export function createGatewayServer({
             };
             context.activeChapter = null;
             rememberResponse(
-              context.settlementResponses,
+              chapterSettlementsOf(context.account),
               settlementKey,
               { response },
               Date.now() + SETTLEMENT_CACHE_TTL_MS,
@@ -6711,22 +6886,21 @@ export function createGatewayServer({
           packet.serial,
           makePvpBeginMatchResponse({ mapId: request.mapId, roleId, ret: 0 }),
         );
-        setTimeout(() => {
-          if (socket.destroyed) return;
+        schedulePvpMatchPush(() => {
           send(
             COMMAND.PVP_NOTIFY_TEAM_DATA,
             0,
             makePvpNotifyTeamData(roleId, encodePvpTeamRaw(session)),
           );
         }, 500);
-        setTimeout(() => {
-          if (socket.destroyed) return;
+        schedulePvpMatchPush(() => {
           sendPvpFightConnect(session, roleId);
         }, 1500);
         return;
       }
 
       if (packet.command === COMMAND.PVP_APPLY_END_MATCH_REQ) {
+        cancelPvpMatchPushes();
         const roleId = context.player?.roleId ?? 0;
         send(
           COMMAND.PVP_APPLY_END_MATCH_RSP,
@@ -6801,6 +6975,7 @@ export function createGatewayServer({
       }
 
       if (packet.command === COMMAND.PVP_APPLY_EXIT_TEAM_REQ) {
+        cancelPvpMatchPushes();
         const roleId = context.player?.roleId ?? 0;
         pvpSessions.exitTeam(roleId);
         send(
@@ -6963,6 +7138,7 @@ export function createGatewayServer({
     socket.on("end", () => logger.info("gateway.ended", { peer }));
     socket.on("close", () => {
       clearTimeout(mailResetTimer);
+      cancelPvpMatchPushes();
       const roleId = context.player?.roleId;
       if (roleId !== undefined && pvpSessions.exitTeam(roleId)) {
         logger.info("pvp.session.closed_with_connection", { peer, roleId });

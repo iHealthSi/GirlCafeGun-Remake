@@ -234,6 +234,13 @@ import {
   type EnergyActivityState,
 } from "../game-data/energy-activity-data.js";
 import { CafeCatalog } from "../game-data/cafe-catalog.js";
+import {
+  RANDOM_EVENT_COOLDOWN_MS,
+  pickRandomEvent,
+  randomEventAward,
+  randomEventRow,
+  type RandomEventRow,
+} from "../game-data/random-event-data.js";
 import { CafePetCatalog } from "../game-data/cafe-pet-catalog.js";
 import {
   CafePetRuntime,
@@ -811,6 +818,8 @@ export interface Player {
   dailyMissions?: DailyMissionState;
   /** Day (04:00 UTC+8) of the daily girl mission pick in tasks (5, 20000) and (5, 20001). */
   girlMission?: { operationalDate: string };
+  /** Café random event: the row offered and not yet completed, and when the last one was completed; old saves have none. */
+  randomEvent?: { pendingId: number | null; lastAt: number };
   dailySignUp: DailySignUpState;
   energyActivity?: EnergyActivityState;
   eightDaySignUp: EightDaySignUpState;
@@ -6729,6 +6738,13 @@ export interface GirlMissionRewardResult extends PromiseOperationResult {
   response: GirlMissionRewardResponse;
 }
 
+export interface RandomEventResult {
+  player: Player;
+  row: RandomEventRow;
+  updatedItems: InventoryItemState[];
+  updatedMoney: MoneyState[];
+}
+
 export class HeadpatError extends Error {
   constructor(
     readonly reason: string,
@@ -8536,6 +8552,99 @@ export class PlayerRepository {
       guideMissionsChanged,
       girlMissionChanged,
     };
+  }
+
+  /**
+   * LuaCall 170: the café random event. No event below café level 4, the
+   * same pending row while it is unclaimed, nothing for 30 minutes after a
+   * completion. `lastAt` is when the last one was completed; a pending row
+   * is re-sent as-is so the client can re-show it after a restart.
+   */
+  async requestRandomEvent(
+    account: string,
+    now = Date.now(),
+    random: () => number = Math.random,
+  ): Promise<RandomEventRow | null> {
+    let row: RandomEventRow | null = null;
+    await this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      if (
+        CafeCatalog.loadDefault().level(player.cafe.level ?? 1)?.OpenRandomMission !== 1
+      ) {
+        row = null;
+        return;
+      }
+      const pendingId = player.randomEvent?.pendingId;
+      if (pendingId !== undefined && pendingId !== null) {
+        const pending = randomEventRow(pendingId);
+        if (pending) {
+          row = pending;
+          return;
+        }
+        // The row no longer exists: clear it and treat as none.
+        player.randomEvent = {
+          pendingId: null,
+          lastAt: player.randomEvent?.lastAt ?? 0,
+        };
+      }
+      const lastAt = player.randomEvent?.lastAt ?? 0;
+      if (lastAt && now - lastAt < RANDOM_EVENT_COOLDOWN_MS) {
+        row = null;
+        return;
+      }
+      const picked = pickRandomEvent(
+        player.girls.map(({ girlId }) => girlId),
+        random,
+      );
+      if (picked) {
+        player.randomEvent = {
+          pendingId: picked.id,
+          lastAt: player.randomEvent?.lastAt ?? 0,
+        };
+        row = picked;
+        return;
+      }
+      row = null;
+    });
+    return row;
+  }
+
+  /**
+   * LuaCall 171: completes the pending café random event, paying its award
+   * once. Null when nothing is pending.
+   */
+  async completeRandomEvent(
+    account: string,
+    now = Date.now(),
+  ): Promise<RandomEventResult | null> {
+    let result: RandomEventResult | null = null;
+    await this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const pendingId = player.randomEvent?.pendingId;
+      if (pendingId === undefined || pendingId === null) return;
+      const row = randomEventRow(pendingId);
+      if (!row) {
+        player.randomEvent = {
+          pendingId: null,
+          lastAt: player.randomEvent?.lastAt ?? 0,
+        };
+        return;
+      }
+      const items = new Set<number>();
+      const money = new Set<number>();
+      grantAwards(player, [randomEventAward(row)], items, money);
+      player.randomEvent = { pendingId: null, lastAt: now };
+      const snapshot = structuredClone(player);
+      result = {
+        player: snapshot,
+        row,
+        updatedItems: snapshot.inventory.filter((item) => items.has(item.guid)),
+        updatedMoney: snapshot.money.filter((entry) => money.has(entry.id)),
+      };
+    });
+    return result;
   }
 
   /**
@@ -10713,18 +10822,7 @@ export class PlayerRepository {
     poolId: number,
     itemIds: readonly number[],
   ): Promise<Player> {
-    const low = itemIds[0] ?? 0;
-    const high = itemIds[1] ?? 0;
-    const packed = (low & 0xffff) | ((high & 0xffff) << 16);
-    return this.setTaskValues(account, [
-      { id: makeGachaTaskId(6001 + poolId), value: packed >>> 0 },
-      {
-        id: makeGachaTaskId(7001 + poolId),
-        value:
-          (this.get(account)?.taskValues[String(makeGachaTaskId(7001 + poolId))] ?? 0) +
-          1,
-      },
-    ]);
+    return this.#setCustomUp(account, 6001 + poolId, 7001 + poolId, itemIds);
   }
 
   async setWeaponGachaCustomUp(
@@ -10732,18 +10830,42 @@ export class PlayerRepository {
     poolId: number,
     itemIds: readonly number[],
   ): Promise<Player> {
+    return this.#setCustomUp(account, 4001 + poolId, 5001 + poolId, itemIds);
+  }
+
+  /**
+   * Stores the packed custom-UP choice and adds one to its change count in one
+   * store update. The count is read inside the update, so two changes sent
+   * back to back both count.
+   */
+  async #setCustomUp(
+    account: string,
+    selectionTask: number,
+    countTask: number,
+    itemIds: readonly number[],
+  ): Promise<Player> {
     const low = itemIds[0] ?? 0;
     const high = itemIds[1] ?? 0;
-    const packed = (low & 0xffff) | ((high & 0xffff) << 16);
-    return this.setTaskValues(account, [
-      { id: makeGachaTaskId(4001 + poolId), value: packed >>> 0 },
-      {
-        id: makeGachaTaskId(5001 + poolId),
-        value:
-          (this.get(account)?.taskValues[String(makeGachaTaskId(5001 + poolId))] ?? 0) +
-          1,
-      },
-    ]);
+    const packed = ((low & 0xffff) | ((high & 0xffff) << 16)) >>> 0;
+    const selectionId = makeGachaTaskId(selectionTask);
+    const countId = makeGachaTaskId(countTask);
+    let changes: TaskChange[] = [];
+    let player: Player | undefined;
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      changes = [
+        { id: selectionId, value: packed },
+        { id: countId, value: (player.taskValues[String(countId)] ?? 0) + 1 },
+      ];
+      for (const { id, value } of changes) {
+        if (isSkippedTaskWrite(id)) continue;
+        player.taskValues[String(id)] = value;
+      }
+    });
+    this.#logger.info("player.tasks.updated", { account, changes });
+    if (!player) throw new Error(`Failed to update player tasks: ${account}`);
+    return structuredClone(player);
   }
 
   async makeCoffee(
