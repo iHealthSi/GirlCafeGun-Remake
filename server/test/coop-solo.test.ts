@@ -7,6 +7,10 @@ import { expect, it } from "vitest";
 
 import { loadConfig } from "../src/config.js";
 import {
+  dailyMissionProgress,
+  makeDailyMissionTaskId,
+} from "../src/game-data/daily-mission-data.js";
+import {
   CoopSoloCatalog,
   coopBonusTaskId,
   coopDifficultyTaskId,
@@ -202,6 +206,13 @@ it("charges vigour at the pass, pays the first clear once and the fixed award al
     expect(amountOf(settlement.awards, "15-20-1-1")).toBe(6);
     expect(first.player.taskValues[coopPassTaskId(8, 1)]).toBe(1);
     expect(settlement.masterExp).toBe(10);
+    // Daily missions: 109 counts the spent vigour, 101 the cleared stage.
+    const mission = (id: number) =>
+      dailyMissionProgress(
+        first.player.taskValues[String(makeDailyMissionTaskId(id))] ?? 0,
+      );
+    expect(mission(109)).toBe(10);
+    expect(mission(101)).toBe(1);
 
     await repository.enterCoopSolo(account, 8, 1, 1);
     const second = await repository.passCoopSolo(account, 8, 1, 1, () => 0.5);

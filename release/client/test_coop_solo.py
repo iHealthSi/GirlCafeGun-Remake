@@ -30,7 +30,7 @@ stub = setmetatable({}, {
 })
 setmetatable(_G, { __index = function() return stub end })
 log = { sent = {}, opened = {}, pushed = {}, boxes = {}, strength = {}, started = {}, loaded = {}, curmap = {},
-        clicks = {}, create = 0, timers = 0 }
+        clicks = {}, create = 0, timers = 0, timerFns = {} }
 FC = { _isOnline = true, _isServer = false, MapId = 0, SolutionBegin = 4000, LevelType = 8,
        isEC = false, isTeamFight = false, IsServerLoadingEnd = false }
 setmetatable(FC, { __index = function(t, k)
@@ -88,7 +88,7 @@ Game = {
                      Ins = { InitFightingData = function() end } },
   AssetPreload = { SetChapterId = function() end, DO = function(f) f() end, BeginAsyncLoad = function() end },
   MessageBox = { Simple = function(s) log.boxes[#log.boxes + 1] = s end },
-  Timer = { Add = function() log.timers = log.timers + 1 end },
+  Timer = { Add = function(_, f) log.timers = log.timers + 1; log.timerFns[#log.timerFns + 1] = f end },
   Logger = { Error = function() end },
 }
 -- Any other field of these tables is a stub too.
@@ -111,6 +111,11 @@ assert(f.name == 'UI_Formation' and f.args[3] == 8 and f.args[4] == CONF, 'team 
 f.args[2]()
 local e = log.sent[1]
 assert(e.cmd == 9601 and e.tb.nId == 3 and e.tb.nDiff == 2 and e.tb.nFormationId == 4003, 'enter call')
+-- A refusal keeps the team screen: no load, and Fight asks again.
+LuaCall.tbCMD[9601](9601, { nError = 3 })
+assert(#log.loaded == 0 and FC._isOnline == true, 'refusal loads nothing')
+f.args[2]()
+assert(#log.sent == 2 and log.sent[2].cmd == 9601, 'Fight asks again after a refusal')
 LuaCall.tbCMD[9601](9601, { nRet = 0, nId = 3, nDiff = 2 })
 assert(FC._isOnline == false and FC._isServer == false and FC.MapId == 3 * 65536 + 2, 'fight config')
 assert(log.setIsOnline == false and me.currentEquipSolutionId == 4003, 'team and task 38/0')
@@ -137,6 +142,10 @@ if passCmd == 9602 then
 end
 local last = log.opened[#log.opened]
 win = last.name
+-- The 10 s fallback after an answer opens nothing more.
+local nAfterReply = #log.opened
+if passCmd == 9602 then for _, fn in ipairs(log.timerFns) do pcall(fn) end end
+assert(#log.opened == nAfterReply or passCmd ~= 9602, 'fallback after the answer')
 local awardN = last.args[1] and last.args[1][1] and last.args[1][1][5]
 local winConf = last.args[4] and last.args[4].tbLevelConfig and last.args[4].tbLevelConfig.Name
 m:OnFailed({})
@@ -186,6 +195,31 @@ def replay_fight(pvp_client, online):
     return (active,) + tuple(lua.execute(FIGHT))
 
 
+NO_ANSWER = r'''
+-- A clear whose 9602 answer never comes: the fallback timer opens the result screen once.
+local m = Map.class
+m:OnEnter()
+log.timerFns = {}
+m:OnPass()
+assert(log.sent[#log.sent].cmd == 9602, 'pass sent')
+local n = #log.opened
+for _, fn in ipairs(log.timerFns) do fn() end
+for _, fn in ipairs(log.timerFns) do fn() end
+assert(#log.opened == n + 1 and log.opened[#log.opened].name == 'UI_MissionSuccess', 'fallback screen once')
+assert(log.boxes[#log.boxes]:find('did not answer'), 'fallback message')
+LuaCall.tbCMD[9602](9602, { nRet = 0, tbAward = {} })
+return #log.opened == n + 1
+'''
+
+
+def replay_no_answer(pvp_client, online):
+    lua = runtime()
+    lua.execute(text(pvp_client))
+    lua.execute(SOLO)
+    lua.execute(text(online))
+    return lua.execute(NO_ANSWER)
+
+
 def replay_level_info(script):
     lua = runtime()
     lua.execute(text(script))
@@ -206,7 +240,8 @@ def run_scripts(stock):
     expected = (True, 20804, 450, 0, False, 9602, 7, 'UI_MissionSuccess', 5, 'Psionic Area',
                 'UI_MissionFailed', 9603, 'Psionic Area', False)
     assert fight == expected, fight
-    return {'levelInfoStockCreateTeamCalls': 2, 'levelInfoPatchedSolo': [3, 2],
+    assert replay_no_answer(patched['PvpClient.lua'], patched['Online.lua']) is True
+    return {'noAnswerFallbackOnce': True, 'levelInfoStockCreateTeamCalls': 2, 'levelInfoPatchedSolo': [3, 2],
             'stockOnlineMessageBoxes': stock_fight[3], 'stockWinScreen': stock_fight[7],
             'soloStrength': fight[1], 'soloTime': fight[2], 'soloMessageBoxes': fight[3],
             'soloWinScreen': fight[7], 'soloLossScreen': fight[10]}

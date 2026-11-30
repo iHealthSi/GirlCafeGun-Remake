@@ -32,8 +32,9 @@ Errors: 1 unknown stage (or Type other than 1, 2), 2 difficulty locked,
   `RandDropNum` weighted draws of RandomAward, DailyFixAward while task
   38/101+Id is below `Times` (then it counts up). Awards are merged by
   genre-detail-particular-level. MasterExp goes through the player level-up
-  code. CardExp is only reported: no helper gives card experience, and every
-  row has 0. [INFER]
+  code. Daily missions count the clear (101) and the vigour (109), as chapter
+  and bounty clears do. CardExp is only reported (addCardExperience is not wired);
+  every row has 0. [INFER]
 - A pass that finds too little vigour is refused with error 3 and keeps the run.
 - The next difficulty opens: task 38/1+Id becomes
   `max(old, min(Diff + 1, last Diff of the stage))`.

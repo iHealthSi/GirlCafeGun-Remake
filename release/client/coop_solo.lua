@@ -89,8 +89,8 @@ end
 
 function CoopSolo.OnEnter(tbParam)
 	local p = CoopSolo.pending;
-	CoopSolo.pending = nil;
 	if not p then return end
+	-- A refusal keeps the pending run: the team screen stays open and Fight asks again.
 	if not tbParam or (tbParam.nError and tbParam.nError ~= 0) then
 		local nError = tbParam and tbParam.nError or 0;
 		if nError == 3 then
@@ -102,6 +102,7 @@ function CoopSolo.OnEnter(tbParam)
 		end
 		return
 	end
+	CoopSolo.pending = nil;
 	local conf = PvpCommon:GetConfig(p.nId, p.nDiff);
 	CoopSolo.run = p;
 	PvpCommon:SetIsOnline(false);
@@ -140,18 +141,27 @@ function CoopSolo.OnStagePass(map)
 	local tbKill = {};
 	LevelManager:PackKillMonster(tbKill);
 	CoopSolo.Register();
+	CoopSolo.waitPass = true;
 	LuaCall:CallServer(CoopSolo.CMD_PASS, {
 		nId = run.nId, nDiff = run.nDiff, nUseTime = Game.GameMode.instance.GameUsedTime,
 		nFormationId = CoopSolo.TeamId(run.nId), tbKillMonster = tbKill,
 	}, 5);
+	-- No answer (a dropped socket, a server error): the result screen still opens, so the cleared field
+	-- never stays without a way out.
+	Game.Timer.Add(10, function()
+		if CoopSolo.waitPass then CoopSolo.OnPass({ nError = -1 }) end
+	end);
 end
 
 function CoopSolo.OnPass(tbParam)
+	if not CoopSolo.waitPass then return end
+	CoopSolo.waitPass = false;
 	tbParam = tbParam or {};
 	local tbAward = {};
 	for _, a in ipairs(tbParam.tbAward or {}) do tbAward[#tbAward + 1] = a end
 	if tbParam.nError and tbParam.nError ~= 0 then
-		Message('The server did not pay this run (error ' .. tostring(tbParam.nError) .. ').');
+		Message(tbParam.nError == -1 and 'The server did not answer: this run was not paid.'
+			or ('The server did not pay this run (error ' .. tostring(tbParam.nError) .. ').'));
 	end
 	CoopSolo.ShowWin(tbAward, tbParam.nMasterExp or 0, tbParam.nCardExp or 0);
 end
@@ -172,4 +182,5 @@ end
 function CoopSolo.OnLeave()
 	CoopSolo.run = nil;
 	CoopSolo.map = nil;
+	CoopSolo.waitPass = false;
 end
