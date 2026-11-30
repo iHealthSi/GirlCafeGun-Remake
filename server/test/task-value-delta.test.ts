@@ -69,7 +69,7 @@ function collect(socket: Socket): GamePacket[] {
 
 async function waitFor(
   packets: GamePacket[],
-  found: (packet: GamePacket) => boolean,
+  found: (packet: GamePacket, index: number) => boolean,
 ): Promise<number> {
   const start = Date.now();
   for (;;) {
@@ -129,7 +129,19 @@ describe("task value pushes", () => {
         ({ command }) => command === COMMAND.TASK_VALUE_RSP,
       );
       const stored = players.get(identity)!.taskValues;
-      expect(Object.keys(taskValues(packets[loginIndex]!)).length).toBeGreaterThan(1);
+      const fullCount = Object.keys(taskValues(packets[loginIndex]!)).length;
+      expect(fullCount).toBeGreaterThan(1);
+
+      // The phone sends LOGIN twice on one socket at every start (server.log
+      // 2026-11-28, peer 127.0.0.1:36964): the second login list is full too.
+      const secondLogin = packets.length;
+      socket.write(makePacket(COMMAND.LOGIN_REQ, 2, fieldBytes(1, account)));
+      const secondIndex = await waitFor(
+        packets,
+        ({ command }, index) =>
+          index >= secondLogin && command === COMMAND.TASK_VALUE_RSP,
+      );
+      expect(Object.keys(taskValues(packets[secondIndex]!)).length).toBe(fullCount);
 
       // Signature change: task (1, 29) "changes left" moves; nothing else.
       const before = packets.length;

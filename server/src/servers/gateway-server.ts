@@ -1095,8 +1095,9 @@ export function createGatewayServer({
     // null until the first list of the socket, which is always full.
     let sentTaskValues: Map<string, number> | null = null;
     /**
-     * Sends task values. The first list of a socket, an answer to a request
-     * (serial other than 0) and a `full` list carry every value; any other push
+     * Sends task values. The first list of a socket, the login list (the phone
+     * logs in twice per socket), an answer to a request (serial other than 0)
+     * and a `full` list carry every value; any other push
      * carries only the values that differ from what this socket sent before, and
      * nothing when none differ. A key the server dropped stays on the client, as
      * it did with full lists: the client never removes a key.
@@ -1502,6 +1503,8 @@ export function createGatewayServer({
 
       if (packet.command === COMMAND.VERIFY_REQ) {
         loggedIn = false;
+        // A new VERIFY starts a new session on this socket: its login list is full.
+        sentTaskValues = null;
         mailDate = null;
         clearTimeout(mailResetTimer);
         context.verifiedAccount = null;
@@ -1548,7 +1551,7 @@ export function createGatewayServer({
           clientUserState: firstNumber(fields, 9),
         });
 
-        sendTaskValues(0, context.player.taskValues);
+        sendTaskValues(0, context.player.taskValues, true);
         await new Promise((resolve) => setTimeout(resolve, 20));
         send(
           COMMAND.LIVE2D_ENABLE_LEVEL_NTF,
