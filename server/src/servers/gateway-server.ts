@@ -5193,7 +5193,7 @@ export function createGatewayServer({
             );
           };
           const syncTasks = (taskValues: Record<string, number>): void => {
-            send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(taskValues));
+            sendTaskValues(0, taskValues);
           };
           if (luaCommand === LUA_COMMAND_COOP_FAIL) {
             const result = await players.failCoopSolo(context.account);
