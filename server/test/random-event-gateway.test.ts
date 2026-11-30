@@ -171,7 +171,7 @@ describe("café random events (LuaCall 170, 171)", () => {
       const owned = players.get(identity)!.girls.map(({ girlId }) => girlId);
       expect(owned).toContain(event.Detail);
       expect(event.Plot).toMatch(/^girl\d\d\/girl\d\d_line\d\d$/);
-      expect(event.GDPLN).toMatch(/^(15-2-1-1-50|15-1-1-1-2500|5-1-\d+-2-1)$/);
+      expect(event.GDPLN).toMatch(/^(15-2-1-1-50|15-1-1-1-2500|5-1-\d+-2-3)$/);
 
       // The client asks again every second at minute :00: the same event.
       expect(await call(170, { type: "ZhengDian" })).toEqual(offered);

@@ -171,15 +171,17 @@ export function randomEventRow(id: number): RandomEventRow | undefined {
 
 /**
  * The row's award: diamonds (1) and gold (2) as money items, affection (3) as
- * one of the girl's gift items.
+ * three of the girl's gift items.
  * [INFER] house rule, not in the table: the client shows the reward from GDPLN
- * and no item stands for affection points, so a kind 3 row pays one gift item
- * (`5-1-<girlId>-2-<count>`, like the birthday present) instead of raw points.
+ * and no item stands for affection points, so a kind 3 row (200 affection) pays
+ * three of the girl's gift items (60 affection exp each, 75 as her favourite:
+ * girl-gift-data.ts) instead of raw points
+ * (`5-1-<girlId>-2-<count>`, like the birthday present).
  */
 export function randomEventAward(row: RandomEventRow): BaseAward {
   if (row.kind === 1) return Object.freeze([15, 2, 1, 1, row.amount]) as BaseAward;
   if (row.kind === 2) return Object.freeze([15, 1, 1, 1, row.amount]) as BaseAward;
-  if (row.kind === 3) return Object.freeze([5, 1, row.girlId, 2, 1]) as BaseAward;
+  if (row.kind === 3) return Object.freeze([5, 1, row.girlId, 2, 3]) as BaseAward;
   throw new Error(`Unknown random event award kind ${row.kind}`);
 }
 
