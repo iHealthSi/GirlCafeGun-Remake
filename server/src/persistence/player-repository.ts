@@ -198,6 +198,7 @@ import {
   dailyMission,
   dailyMissionActiveAward,
   dailyMissionActivePoints,
+  dailyMissionOperationalDate,
   dailyMissionProgress,
   hasClaimedDailyMission,
   hasClaimedDailyMissionActiveAward,
@@ -212,6 +213,16 @@ import {
   DAILY_MISSION_ACTIVE_POINT_TASK_ID,
   type DailyMissionState,
 } from "../game-data/daily-mission-data.js";
+import {
+  addGirlMissionProgress,
+  applyGirlMissionPick,
+  currentGirlMission,
+  GIRL_MISSION_TASK_KEYS,
+  girlMissionRewardText,
+  girlMissionTaskKey,
+  pickGirlMission,
+  type GirlMissionKind,
+} from "../game-data/girl-mission-data.js";
 import { AutoUseItemCatalog } from "../game-data/auto-use-item-data.js";
 import {
   changeBackground,
@@ -557,6 +568,8 @@ export interface Player {
   mail?: MailboxState;
   gacha: GachaState;
   dailyMissions?: DailyMissionState;
+  /** Day (04:00 UTC+8) of the daily girl mission pick in tasks (5, 20000) and (5, 20001). */
+  girlMission?: { operationalDate: string };
   dailySignUp: DailySignUpState;
   energyActivity?: EnergyActivityState;
   eightDaySignUp: EightDaySignUpState;
@@ -691,6 +704,8 @@ export interface GirlGiftResult {
   achievementsChanged: boolean;
   /** Guide mission 40018 moved: the client needs the task values again. */
   guideMissionsChanged: boolean;
+  /** The daily girl mission moved: the client needs the task values again. */
+  girlMissionChanged: boolean;
 }
 
 export class GirlGiftError extends Error {
@@ -2784,11 +2799,119 @@ function applyCafeStaff(player: Player, rows: unknown, now: number): number[][][
   promiseState(player, now);
   reconcilePromise(player, PromiseCatalog.loadDefault(), now);
   player.promise!.assignments = assignments;
+  const waitersBefore = cafeWaiterIds(player);
   player.cafe.roomGirlsList = normalized;
   player.cafe.rooms = completeHouseRooms(player.cafe.rooms);
   for (const [index, room] of player.cafe.rooms.entries())
     room.girlIds = normalized[index]!.map((girl) => girl.girlId);
+  for (const girlId of cafeWaiterIds(player))
+    if (!waitersBefore.has(girlId)) girlMissionProgress(player, "waiter", girlId, now);
   return normalized.map((row) => row.map(({ girlId, modelId }) => [girlId, modelId]));
+}
+
+/** Row 0 of the café roster: the girls who work as waitresses (UI_CafeAssign). */
+function cafeWaiterIds(player: Player): Set<number> {
+  return new Set((player.cafe.roomGirlsList?.[0] ?? []).map(({ girlId }) => girlId));
+}
+
+/**
+ * Picks the day's girl mission once per day (the daily-mission day: 04:00
+ * UTC+8, `dailyMissionOperationalDate`). Without an eligible girl the day stays
+ * unpicked, so a later call that day tries again.
+ */
+function reconcileGirlMission(player: Player, now = Date.now()): boolean {
+  const operationalDate = dailyMissionOperationalDate(now);
+  if (player.girlMission?.operationalDate === operationalDate) return false;
+  // A main girl the player does not own becomes girls[0] at the next
+  // reconcileGirlAppearanceState (a new save has none yet): count her as main.
+  const storedMainGirl = player.taskValues[String(MAIN_GIRL_TASK_ID)] ?? 0;
+  const mainGirl = player.girls.some(({ girlId }) => girlId === storedMainGirl)
+    ? storedMainGirl
+    : (player.girls[0]?.girlId ?? 0);
+  const waiters = cafeWaiterIds(player);
+  const pick = pickGirlMission(
+    `${player.roleId}:${operationalDate}`,
+    player.girls.map((girl) => ({
+      girlId: girl.girlId,
+      atMaxAffection: girl.level >= girlAffectionMaxLevel(girl.girlId),
+      isMainGirl: girl.girlId === mainGirl,
+      isWaiter: waiters.has(girl.girlId),
+    })),
+    ([chapter, index, difficulty]) => {
+      const level = player.levels.find(
+        ({ id }) => id === makeLevelId(chapter, index, difficulty),
+      );
+      return level !== undefined && level.star >>> 3 > 0;
+    },
+  );
+  const before = GIRL_MISSION_TASK_KEYS.map((key) => player.taskValues[key] ?? 0);
+  applyGirlMissionPick(player.taskValues, pick);
+  if (pick) player.girlMission = { operationalDate };
+  return GIRL_MISSION_TASK_KEYS.some(
+    (key, index) => (player.taskValues[key] ?? 0) !== before[index],
+  );
+}
+
+/**
+ * A won stage counts for each girl whose character card led the team; the
+ * card's detail is its girl (as in promiseFightProgress).
+ */
+function girlMissionFightProgress(
+  player: Player,
+  fight: PromiseFightEvent | undefined,
+  now: number,
+): void {
+  if (!fight) return;
+  const girlIds = new Set<number>();
+  for (const guid of fight.cardGuids) {
+    const card = player.inventory.find(
+      (item) => item.guid === guid && item.genre === 1,
+    );
+    if (card) girlIds.add(card.detail);
+  }
+  for (const girlId of girlIds) girlMissionProgress(player, "fight", girlId, now);
+}
+
+/** Counts an action for the day's girl mission; true when a task value changed. */
+function girlMissionProgress(
+  player: Player,
+  kind: GirlMissionKind,
+  girlId: number,
+  now: number,
+): boolean {
+  const rolledOver = reconcileGirlMission(player, now);
+  return addGirlMissionProgress(player.taskValues, kind, girlId) || rolledOver;
+}
+
+export class GirlMissionError extends Error {
+  constructor(
+    readonly reason:
+      | "invalid_request"
+      | "player_not_found"
+      | "not_current_mission"
+      | "not_finished"
+      | "already_claimed"
+      | "girl_not_owned",
+  ) {
+    super(`Girl mission rejected: ${reason}`);
+    this.name = "GirlMissionError";
+  }
+}
+
+export interface GirlMissionRewardResponse {
+  reward: string;
+  love: {
+    girlID: number;
+    nOldLevel: number;
+    nOldExp: number;
+    nNewLevel: number;
+    nNewExp: number;
+    nAdd: number;
+  };
+}
+
+export interface GirlMissionRewardResult extends PromiseOperationResult {
+  response: GirlMissionRewardResponse;
 }
 
 export class HeadpatError extends Error {
@@ -3202,6 +3325,7 @@ export class PlayerRepository {
         );
       }
       incrementDailyMissionProgress(player, 105, 1, now);
+      girlMissionProgress(player, "headpat", girlId, now);
       const completedTaskIds = promiseIncrement(player, "TouchHead", girlId, 1);
       reconcilePromise(player, PromiseCatalog.loadDefault(), now);
       const response: HeadpatResponse = {
@@ -3822,6 +3946,7 @@ export class PlayerRepository {
         reconcileRuneState(player);
         reconcileRuneSkills(player);
         reconcileDailyMissions(player);
+        reconcileGirlMission(player, now);
         reconcileDailySignUp(player);
         reconcileEightDaySignUp(player);
         reconcileBounty(player);
@@ -3879,6 +4004,7 @@ export class PlayerRepository {
       reconcileInventoryLockState(player);
       reconcileRuneState(player);
       reconcileDailyMissions(player);
+      reconcileGirlMission(player, now);
       reconcileGirlAppearanceState(player);
       reconcileGirlFetterUnlocks(player);
       reconcileBounty(player);
@@ -3942,6 +4068,7 @@ export class PlayerRepository {
       convertDeadAutoUseStacks(player);
       reconcileRuneState(player);
       reconcileDailyMissions(player, now);
+      reconcileGirlMission(player, now);
       reconcileDailySignUp(player, now);
       reconcileEnergyActivity(player, now);
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
@@ -3998,6 +4125,9 @@ export class PlayerRepository {
       );
       const roster = reconcileGirlAppearanceState(player, items);
       reconcileGirlFetterUnlocks(player);
+      // The 04:00 mail refresh of a running session also starts the next
+      // girl mission day, so the café shows the new girl without a relogin.
+      const girlMissionChanged = reconcileGirlMission(player, now);
       const snapshot = structuredClone(player);
       return {
         player: snapshot,
@@ -4007,7 +4137,8 @@ export class PlayerRepository {
         updatedGirls: snapshot.girls.filter(({ girlId }) =>
           roster.updatedGirlIds.has(girlId),
         ),
-        taskValuesChanged: roster.tasksChanged || energyTasksChanged,
+        taskValuesChanged:
+          roster.tasksChanged || energyTasksChanged || girlMissionChanged,
       };
     });
   }
@@ -4040,6 +4171,7 @@ export class PlayerRepository {
       }
       reconcilePromise(player, PromiseCatalog.loadDefault(), now);
       player.taskValues[String(MAIN_GIRL_TASK_ID)] = girlId;
+      girlMissionProgress(player, "mainGirl", girlId, now);
     });
     if (!player) throw new Error(`Failed to set main girl: ${account}`);
     this.#logger.info("player.main_girl.updated", { account, girlId });
@@ -4246,6 +4378,7 @@ export class PlayerRepository {
     let fetterUnlocks: GirlFetterUnlock[] = [];
     let achievementsChanged = false;
     let guideMissionsChanged = false;
+    let girlMissionChanged = false;
     await this.#store.update((state) => {
       player = state.players[account];
       if (!player) throw new Error(`Unknown player account: ${account}`);
@@ -4319,6 +4452,7 @@ export class PlayerRepository {
       const giftMissionBefore = player.taskValues[giftMissionKey];
       recordGuideGift(player);
       guideMissionsChanged = player.taskValues[giftMissionKey] !== giftMissionBefore;
+      girlMissionChanged = girlMissionProgress(player, "gift", girlId, now);
 
       const taskValues = player.taskValues;
       unlockedSecretIds.push(
@@ -4391,7 +4525,98 @@ export class PlayerRepository {
       fetterUnlocks,
       achievementsChanged,
       guideMissionsChanged,
+      girlMissionChanged,
     };
+  }
+
+  /**
+   * LuaCall 174: the day's girl mission reward. `nId` is the mission id of task
+   * (5, 20001), not a girl id. Pays the row's awardsList, adds AddGirlLove to
+   * the day's girl and sets the claim bit, so CheckInfoState returns 2 and the
+   * bubble goes. The reply is what GirlMissionManager:OnReward reads.
+   */
+  async claimGirlMissionReward(
+    account: string,
+    missionId: number,
+    now = Date.now(),
+  ): Promise<GirlMissionRewardResult> {
+    if (!Number.isSafeInteger(missionId) || missionId <= 0)
+      throw new GirlMissionError("invalid_request");
+    // A day change is kept even when the claim below is refused, so the
+    // refusal can send the new day's task values.
+    if (
+      this.get(account)?.girlMission?.operationalDate !==
+      dailyMissionOperationalDate(now)
+    )
+      await this.#store.update((state) => {
+        const player = state.players[account];
+        if (player) reconcileGirlMission(player, now);
+      });
+    let result: GirlMissionRewardResult | undefined;
+    await this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new GirlMissionError("player_not_found");
+      reconcileGirlMission(player, now);
+      const current = currentGirlMission(player.taskValues);
+      if (!current || current.mission.id !== missionId)
+        throw new GirlMissionError("not_current_mission");
+      const key = girlMissionTaskKey(missionId);
+      const value = player.taskValues[key] ?? 0;
+      if (hasClaimedDailyMission(value)) throw new GirlMissionError("already_claimed");
+      const progress = dailyMissionProgress(value);
+      if (progress < current.mission.target) throw new GirlMissionError("not_finished");
+      const girl = player.girls.find(({ girlId }) => girlId === current.girlId);
+      if (!girl) throw new GirlMissionError("girl_not_owned");
+
+      const items = new Set<number>(),
+        money = new Set<number>(),
+        girls = new Set<number>([girl.girlId]);
+      grantAwards(player, current.mission.awards, items, money);
+      reconcilePromise(player, PromiseCatalog.loadDefault(), now);
+      const oldLevel = girl.level,
+        oldExperience = girl.exp;
+      const gain = addGirlAffection(
+        girl.girlId,
+        oldLevel,
+        oldExperience,
+        current.mission.affection,
+      );
+      if (gain) {
+        girl.level = gain.newLevel;
+        girl.exp = gain.newExperience;
+        unlockGirlLevelSecrets(player, girl.girlId, gain.oldLevel, gain.newLevel);
+        reconcileGirlFetterUnlocks(player, girl.girlId);
+        this.#activities.dispatch(
+          player,
+          [{ type: "girl.affection_changed", girlId: girl.girlId, level: girl.level }],
+          now,
+        );
+      }
+      player.taskValues[key] = makeDailyMissionTaskValue(progress, true);
+      const response: GirlMissionRewardResponse = {
+        reward: girlMissionRewardText(current.mission.awards),
+        love: {
+          girlID: girl.girlId,
+          nOldLevel: oldLevel,
+          nOldExp: oldExperience,
+          nNewLevel: girl.level,
+          nNewExp: girl.exp,
+          nAdd: gain?.addedExperience ?? 0,
+        },
+      };
+      result = {
+        ...promiseResult(player, response, items, money, girls),
+        response,
+      };
+    });
+    if (!result) throw new Error(`Failed to claim girl mission: ${account}`);
+    this.#logger.info("player.girl_mission.claimed", {
+      account,
+      missionId,
+      girlId: result.response.love.girlID,
+      affection: result.response.love.nAdd,
+    });
+    return result;
   }
 
   async claimGirlLevelAward(
@@ -4595,6 +4820,7 @@ export class PlayerRepository {
         1,
         (task) => (task.traintype ?? -1) < 0 || task.traintype === config.type,
       );
+      girlMissionProgress(player, "training", girlId, now);
       goldReward = config.crystalReward;
       let gold = player.money.find(({ id }) => id === MONEY_GOLD);
       if (!gold) {
@@ -7537,6 +7763,7 @@ export class PlayerRepository {
       incrementDailyMissionProgress(player, 101);
       incrementDailyMissionProgress(player, 103);
       incrementDailyMissionProgress(player, 109, energyCost);
+      girlMissionFightProgress(player, promiseFight, now);
 
       experienceUpdate = applyPlayerExperience(player, level.masterExp);
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
@@ -7660,6 +7887,7 @@ export class PlayerRepository {
           },
         ]);
         incrementDailyMissionProgress(player, 101);
+        girlMissionFightProgress(player, promiseFight, now);
       }
       experienceUpdate = applyPlayerExperience(player, masterExp);
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
