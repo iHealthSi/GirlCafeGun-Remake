@@ -155,7 +155,8 @@ export function reconcileCoopSoloDay(
   if (state.day === today) return false;
   state.day = today;
   let changed = false;
-  for (let id = 1; id <= 100; id++) {
+  // PvpCommon.TaskTimeIds = {101, 200}: the client reads 101 + Id only inside that range.
+  for (let id = 0; id <= 99; id++) {
     const key = coopBonusTaskId(id);
     if ((player.taskValues[key] ?? 0) !== 0) {
       player.taskValues[key] = 0;

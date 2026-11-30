@@ -12347,7 +12347,8 @@ export class PlayerRepository {
         error = COOP_ERROR_NO_RUN;
         return;
       }
-      // The run stays when vigour fell short since Enter, so the client can retry.
+      // Vigour fell short since Enter (Enter checks it): no charge, no pay; the run
+      // stays, the client shows the error with an empty result and ends the run.
       if (coopVigour(player) < level.vigour) {
         error = COOP_ERROR_VIGOUR;
         return;
@@ -12362,6 +12363,10 @@ export class PlayerRepository {
       }
       vigour.count -= energyCost;
       updatedMoneyIds.add(MONEY_VIGOUR);
+      // Daily missions, as chapter and bounty clears count them: 109 spent vigour,
+      // 101 one cleared stage ([INFER] a co-op clear counts like a chapter clear).
+      incrementDailyMissionProgress(player, 101);
+      incrementDailyMissionProgress(player, 109, energyCost);
 
       const roll = rollCoopAwards(level, player, random);
       const awards = mergeAwards(roll.awards);
@@ -12393,8 +12398,8 @@ export class PlayerRepository {
       settlement = {
         awards,
         masterExp: level.masterExp,
-        // [INFER] Card experience is only reported, as the chapter reply does:
-        // no helper gives it to the formation cards, and every row has 0.
+        // [INFER] Card experience is only reported, as the chapter reply does; every
+        // row has CardExp 0, so no card gains it (addCardExperience is not wired here).
         cardExp: level.cardExp,
         firstClear: roll.firstClear,
         dailyApplied: roll.dailyApplied,
