@@ -247,10 +247,6 @@ interface ConnectionContext {
     { response: unknown; notifications: CafeNotification[]; expiresAt: number }
   >;
   houseResponses: Map<string, { response: Buffer; expiresAt: number }>;
-  settlementResponses: Map<
-    string,
-    { response: Record<string, unknown>; expiresAt: number }
-  >;
   activeChapter: {
     chapter: number;
     index: number;
@@ -268,6 +264,19 @@ interface ConnectionContext {
     response: Record<string, unknown>;
   } | null;
 }
+
+/**
+ * Chapter results already answered, per account. They live in the gateway, not
+ * on the socket: the client keeps a result sent through DoSettle until a
+ * DoSettle reply arrives and sends it again later, also from a new socket after
+ * a reconnect. Such a resend (the same payload, battle stats included) gets the
+ * first reply back instead of a second payout. A server restart clears them.
+ * Bounty results stay per socket: their key holds no battle stats.
+ */
+type ChapterSettlements = Map<
+  string,
+  { response: Record<string, unknown>; expiresAt: number }
+>;
 
 interface HexPreview {
   hex: string;
@@ -791,6 +800,16 @@ export function createGatewayServer({
       roomCloseSeconds: config.pvp.roomCloseSeconds,
     });
 
+  const chapterSettlements = new Map<string, ChapterSettlements>();
+  const chapterSettlementsOf = (account: string): ChapterSettlements => {
+    let settlements = chapterSettlements.get(account);
+    if (!settlements) {
+      settlements = new Map();
+      chapterSettlements.set(account, settlements);
+    }
+    return settlements;
+  };
+
   function encodePvpTeamRaw(session: PvpSession): Buffer {
     const team = session.team;
     return makePvpTeam({
@@ -828,7 +847,6 @@ export function createGatewayServer({
       cafeResponses: new Map(),
       petResponses: new Map(),
       houseResponses: new Map(),
-      settlementResponses: new Map(),
       activeChapter: null,
       activeBounty: null,
       lastBountySettlement: null,
@@ -4501,7 +4519,7 @@ export function createGatewayServer({
             // replays of the same level produce different stats and must
             // settle normally.
             const settlementKey = JSON.stringify(chapterCall.parameters);
-            const cached = context.settlementResponses.get(settlementKey);
+            const cached = chapterSettlementsOf(context.account).get(settlementKey);
             if (cached && cached.expiresAt > Date.now() && !context.activeChapter) {
               send(
                 COMMAND.NTF_S2C_CALL,
@@ -4655,7 +4673,7 @@ export function createGatewayServer({
               },
             };
             context.activeChapter = null;
-            context.settlementResponses.set(settlementKey, {
+            chapterSettlementsOf(context.account).set(settlementKey, {
               response,
               expiresAt: Date.now() + SETTLEMENT_CACHE_TTL_MS,
             });
