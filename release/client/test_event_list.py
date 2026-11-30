@@ -15,8 +15,9 @@ run_fail(stock, patched, luacall) loads the four real logic scripts and LuaCall.
 Concert, Challenge and first Anniversary fight raise on the release scripts and run on the patched ones.
 run_shops(module, scripts, tables, rows) loads the real Lib, ShopTabLogicC and GoodsLogicC with the release's
 ShopTabList and GoodsList: a tapped event opens its shop tab and dated goods (strings and os.time tables), a hub
-opens all its shops, the Concert shops stay closed, the next tap and Restore close them again; EventList.SHOPS
-equals the ShopId columns of the top tables, and every goods of those shops costs tokens (no diamonds, gold, 0).
+opens all its shops (Concert too), the next tap and Restore close them again; EventList.SHOPS equals the
+ShopId columns of the top tables, and every goods of those shops costs tokens (no gold, no 0; diamonds only for the
+Concert ticket packs).
 run_bundle(built, stock, rows, setting) reads the scripts from a built lua.u and replays all of it.
 Command: python test_event_list.py <release APK or lua.u>
 """
