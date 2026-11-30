@@ -29,12 +29,29 @@ function changedTaskIds(
   before: Readonly<Record<string, number>>,
   after: Readonly<Record<string, number>>,
 ): number[] {
-  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
-  return [...keys]
-    .filter((key) => before[key] !== after[key])
-    .map(Number)
-    .filter(Number.isSafeInteger)
-    .sort((left, right) => left - right);
+  const changed: number[] = [];
+  for (const key in after) {
+    if (Object.hasOwn(after, key) && before[key] !== after[key]) {
+      pushTaskId(changed, key);
+    }
+  }
+  for (const key in before) {
+    // A key that `after` no longer has; keys in both were compared above.
+    if (
+      Object.hasOwn(before, key) &&
+      !Object.hasOwn(after, key) &&
+      before[key] !== undefined
+    ) {
+      pushTaskId(changed, key);
+    }
+  }
+  if (changed.length > 1) changed.sort((left, right) => left - right);
+  return changed;
+}
+
+function pushTaskId(ids: number[], key: string): void {
+  const id = Number(key);
+  if (Number.isSafeInteger(id)) ids.push(id);
 }
 
 export class ActivityRegistry<Player extends ActivityPlayerState> {
@@ -120,11 +137,11 @@ export class ActivityEngine<Player extends ActivityPlayerState> {
 
   #drain(player: Player, queue: DomainEvent[], context: ActivityContext): number {
     let handledEvents = 0;
-    while (queue.length > 0) {
+    for (let head = 0; head < queue.length; head += 1) {
       if (handledEvents >= MAX_EVENT_CASCADE) {
         throw new Error(`Activity event cascade exceeded ${MAX_EVENT_CASCADE} events`);
       }
-      const event = queue.shift();
+      const event = queue[head];
       if (!event) break;
       handledEvents += 1;
       for (const handler of this.registry.forEvent(event.type)) {
