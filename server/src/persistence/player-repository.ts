@@ -824,6 +824,8 @@ export interface Player {
   clubEverJoined?: boolean;
   /** Club boss season of the claim flags (club-boss-data.ts). */
   clubBossFlagsSeason?: number;
+  /** Club boss stage of the claim flags (club-boss-data.ts). */
+  clubBossFlagsStage?: number;
   /** The open or last event tower run (resent settlements replay its reply). */
   eventTower?: EventTowerState;
   /** The same for the named-field event towers (micro, armed survey, mixed online, buff, linkage, anniversary). */
@@ -9751,6 +9753,8 @@ export class PlayerRepository {
         player.clubEverJoined = true;
         markClubAchievement(player);
         reconcileClub(player, now);
+        // The boss upkeep ran before the club existed: its stage (or the lock) goes in this payload.
+        applyClubAwards(player, reconcileClubBoss(player, now), now);
         return reply(clubPayload(created, clubSelf(player), now));
       }
       case LUA_COMMAND_CLUB_DISCOVER:
