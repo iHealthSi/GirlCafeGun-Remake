@@ -49,7 +49,7 @@ describe("NPC cafés", () => {
     expect(npc.isNpcCafeRoleId(990_000_000)).toBe(false);
   });
 
-  it("builds a café from the player's own: player furniture only, all three rooms, girls in the café room", () => {
+  it("builds a café from the player's own: player furniture only, all three rooms, girls up to the level's limit", () => {
     const id = npc.NPC_CAFE_ROLE_IDS[0]!;
     const cafe = npc.buildNpcCafe(id, player(), 1_700_000_000_123, 120);
     expect(cafe.roleName.length).toBeGreaterThan(0);
@@ -64,10 +64,15 @@ describe("NPC cafés", () => {
     expect(rooms).toHaveLength(3);
     expect(rooms[1]).toEqual([]);
     expect(rooms[2]).toEqual([]);
-    expect(rooms[0]!.length).toBe(3);
+    // A café of level 4 or 5 holds one girl in the café room, level 6 two
+    // (ncafelevels.txt CafeUnlockNum).
+    expect(rooms[0]!.length).toBe(cafe.cafe.level >= 6 ? 2 : 1);
     const owned = new Map(player().girls.map((girl) => [girl.girlId, girl.modelId]));
     for (const girl of rooms[0]!) expect(girl.modelId).toBe(owned.get(girl.girlId));
-    expect(new Set(rooms[0]!.map(({ girlId }) => girlId)).size).toBe(3);
+    expect(new Set(rooms[0]!.map(({ girlId }) => girlId)).size).toBe(rooms[0]!.length);
+    const sixth = npc.buildNpcCafe(npc.NPC_CAFE_ROLE_IDS[2]!, player(), 0, 0);
+    expect(sixth.cafe.level).toBe(6);
+    expect(sixth.cafe.roomgirlslist![0]).toHaveLength(2);
     // The café room lists the same girls; the other rooms are empty.
     expect(cafe.house.rooms[0]!.girlIds).toEqual(rooms[0]!.map(({ girlId }) => girlId));
     expect(cafe.house.rooms[1]!.girlIds).toEqual([]);
