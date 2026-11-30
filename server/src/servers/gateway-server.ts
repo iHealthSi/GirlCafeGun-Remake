@@ -1054,6 +1054,22 @@ export function createGatewayServer({
     let rikiCheckPending = false;
     let mailDate: string | null = null;
     let mailResetTimer: ReturnType<typeof setTimeout> | undefined;
+    // Pushes that PVP_APPLY_BEGIN_MATCH_REQ schedules for this socket. END_MATCH,
+    // EXIT_TEAM and the close of the socket cancel them, so a cancelled match
+    // gets no team data and no fight connect.
+    const pvpMatchTimers = new Set<ReturnType<typeof setTimeout>>();
+    function schedulePvpMatchPush(push: () => void, delayMs: number): void {
+      const timer = setTimeout(() => {
+        pvpMatchTimers.delete(timer);
+        if (socket.destroyed) return;
+        push();
+      }, delayMs);
+      pvpMatchTimers.add(timer);
+    }
+    function cancelPvpMatchPushes(): void {
+      for (const timer of pvpMatchTimers) clearTimeout(timer);
+      pvpMatchTimers.clear();
+    }
     logger.info("gateway.connected", { peer });
 
     function send(
@@ -6827,22 +6843,21 @@ export function createGatewayServer({
           packet.serial,
           makePvpBeginMatchResponse({ mapId: request.mapId, roleId, ret: 0 }),
         );
-        setTimeout(() => {
-          if (socket.destroyed) return;
+        schedulePvpMatchPush(() => {
           send(
             COMMAND.PVP_NOTIFY_TEAM_DATA,
             0,
             makePvpNotifyTeamData(roleId, encodePvpTeamRaw(session)),
           );
         }, 500);
-        setTimeout(() => {
-          if (socket.destroyed) return;
+        schedulePvpMatchPush(() => {
           sendPvpFightConnect(session, roleId);
         }, 1500);
         return;
       }
 
       if (packet.command === COMMAND.PVP_APPLY_END_MATCH_REQ) {
+        cancelPvpMatchPushes();
         const roleId = context.player?.roleId ?? 0;
         send(
           COMMAND.PVP_APPLY_END_MATCH_RSP,
@@ -6917,6 +6932,7 @@ export function createGatewayServer({
       }
 
       if (packet.command === COMMAND.PVP_APPLY_EXIT_TEAM_REQ) {
+        cancelPvpMatchPushes();
         const roleId = context.player?.roleId ?? 0;
         pvpSessions.exitTeam(roleId);
         send(
@@ -7079,6 +7095,7 @@ export function createGatewayServer({
     socket.on("end", () => logger.info("gateway.ended", { peer }));
     socket.on("close", () => {
       clearTimeout(mailResetTimer);
+      cancelPvpMatchPushes();
       const roleId = context.player?.roleId;
       if (roleId !== undefined && pvpSessions.exitTeam(roleId)) {
         logger.info("pvp.session.closed_with_connection", { peer, roleId });
