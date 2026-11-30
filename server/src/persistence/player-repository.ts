@@ -5922,18 +5922,7 @@ export class PlayerRepository {
     poolId: number,
     itemIds: readonly number[],
   ): Promise<Player> {
-    const low = itemIds[0] ?? 0;
-    const high = itemIds[1] ?? 0;
-    const packed = (low & 0xffff) | ((high & 0xffff) << 16);
-    return this.setTaskValues(account, [
-      { id: makeGachaTaskId(6001 + poolId), value: packed >>> 0 },
-      {
-        id: makeGachaTaskId(7001 + poolId),
-        value:
-          (this.get(account)?.taskValues[String(makeGachaTaskId(7001 + poolId))] ?? 0) +
-          1,
-      },
-    ]);
+    return this.#setCustomUp(account, 6001 + poolId, 7001 + poolId, itemIds);
   }
 
   async setWeaponGachaCustomUp(
@@ -5941,18 +5930,42 @@ export class PlayerRepository {
     poolId: number,
     itemIds: readonly number[],
   ): Promise<Player> {
+    return this.#setCustomUp(account, 4001 + poolId, 5001 + poolId, itemIds);
+  }
+
+  /**
+   * Stores the packed custom-UP choice and adds one to its change count in one
+   * store update. The count is read inside the update, so two changes sent
+   * back to back both count.
+   */
+  async #setCustomUp(
+    account: string,
+    selectionTask: number,
+    countTask: number,
+    itemIds: readonly number[],
+  ): Promise<Player> {
     const low = itemIds[0] ?? 0;
     const high = itemIds[1] ?? 0;
-    const packed = (low & 0xffff) | ((high & 0xffff) << 16);
-    return this.setTaskValues(account, [
-      { id: makeGachaTaskId(4001 + poolId), value: packed >>> 0 },
-      {
-        id: makeGachaTaskId(5001 + poolId),
-        value:
-          (this.get(account)?.taskValues[String(makeGachaTaskId(5001 + poolId))] ?? 0) +
-          1,
-      },
-    ]);
+    const packed = ((low & 0xffff) | ((high & 0xffff) << 16)) >>> 0;
+    const selectionId = makeGachaTaskId(selectionTask);
+    const countId = makeGachaTaskId(countTask);
+    let changes: TaskChange[] = [];
+    let player: Player | undefined;
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      changes = [
+        { id: selectionId, value: packed },
+        { id: countId, value: (player.taskValues[String(countId)] ?? 0) + 1 },
+      ];
+      for (const { id, value } of changes) {
+        if (isSkippedTaskWrite(id)) continue;
+        player.taskValues[String(id)] = value;
+      }
+    });
+    this.#logger.info("player.tasks.updated", { account, changes });
+    if (!player) throw new Error(`Failed to update player tasks: ${account}`);
+    return structuredClone(player);
   }
 
   async makeCoffee(
