@@ -394,6 +394,7 @@ import {
 import {
   CLUB_BOSS_COMMANDS,
   clubBossCommand,
+  openClubBossStages,
   reconcileClubBoss,
 } from "../game-data/club-boss-data.js";
 import {
@@ -585,6 +586,7 @@ import {
   markRikiCodex,
   reconcileRikiCodex,
   RikiCodexCatalog,
+  RIKI_DARK_SPHERE_GROUP,
   RIKI_STORY_MONEY_ID,
   rikiTaskKey,
 } from "../game-data/riki-codex-data.js";
@@ -7934,13 +7936,15 @@ export class PlayerRepository {
   /**
    * BuyRikiStory {Id}: unlocks an event story of the codex for its RatdisNum
    * Riki coins (riki-codex-data.ts, [INFER]). An unlocked story is not charged
-   * again and answers "owned".
+   * again and answers "owned". A Dark Sphere Exploration story whose club boss
+   * stage the main story has not opened yet answers "locked" (no reply: the
+   * dialog closes; club-boss-data.ts CLUB_BOSS_STAGE_CHAPTERS).
    */
   async buyRikiStory(
     account: string,
     id: number,
   ): Promise<{
-    status: "bought" | "owned" | "not_for_sale" | "insufficient_funds";
+    status: "bought" | "owned" | "not_for_sale" | "locked" | "insufficient_funds";
     player: Player;
     updatedMoney: MoneyState[];
   }> {
@@ -7949,7 +7953,7 @@ export class PlayerRepository {
       if (!player) throw new Error(`Unknown player account: ${account}`);
       const updatedMoneyIds = new Set<number>();
       const finish = (
-        status: "bought" | "owned" | "not_for_sale" | "insufficient_funds",
+        status: "bought" | "owned" | "not_for_sale" | "locked" | "insufficient_funds",
       ) => {
         const snapshot = structuredClone(player);
         return {
@@ -7965,6 +7969,8 @@ export class PlayerRepository {
         : null;
       if (!row?.eventStory || row.storyCost <= 0) return finish("not_for_sale");
       if ((player.taskValues[rikiTaskKey(id)] ?? 0) > 0) return finish("owned");
+      if (row.p === RIKI_DARK_SPHERE_GROUP && row.l > openClubBossStages(player.levels))
+        return finish("locked");
       const wallet = player.money.find((money) => money.id === RIKI_STORY_MONEY_ID);
       if (!wallet || wallet.count < row.storyCost) return finish("insufficient_funds");
       wallet.count -= row.storyCost;
