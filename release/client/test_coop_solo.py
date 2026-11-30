@@ -273,8 +273,16 @@ def run_bundle(built):
 
 def run_settings(source):
     """Build the solo strength rows on a released setting.u and check them. -> (encoded, proof)."""
-    import asset_tools as w
     encoded, proof = g.build(source)
+    check_settings(source, encoded)
+    return encoded, proof
+
+
+def check_settings(source, encoded):
+    """source: setting.u before the recipe; encoded: a setting.u built from it (this recipe alone, or
+    patch_settings.build with it). BaseStrength holds the stock rows unchanged plus one solo row per co-op
+    strength id: HP / 4, every other field of the stock row."""
+    import asset_tools as w
     _, raw, _, _ = w.unity.decode(source)
     _, new_raw, _, _ = w.unity.decode(encoded)
     old = w.typed_tables(raw, {'BaseStrength'})['BaseStrength']['value']
@@ -291,7 +299,7 @@ def run_settings(source):
             assert hp4 == max(1, (hp + 2) // 4), (sid, hp, hp4)
         for f in ('Attack', 'Defence', 'CritRate', 'AddMoveSpeedRate', 'ContainingEnergy', 'Break', 'ID'):
             assert solo[f] == base[f], (sid, f)
-    return encoded, proof
+    return {'soloRows': len(g.SOLO_STRENGTH), 'stockRowsUnchanged': n, 'hpFactor': '%d/%d' % g.HP_FACTOR}
 
 
 if __name__ == '__main__':

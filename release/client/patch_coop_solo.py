@@ -143,6 +143,24 @@ def coop_strengths(levels_text):
 LEVELS_PATH = 'assets/_game/settinggen/pvp/levels.txt'
 
 
+def solo_replacement(env, raw):
+    """-> ({BaseStrength object id: new bytes}, solo rows, new table value)."""
+    import asset_tools as w
+    levels = env.container[LEVELS_PATH].deref().read_typetree()['m_Script']
+    assert coop_strengths(levels) == set(SOLO_STRENGTH), sorted(coop_strengths(levels))
+    table = w.typed_tables(raw, {'BaseStrength'})['BaseStrength']
+    value, rows = solo_table(table['value'])
+    return {table['object']['path_id']: w.replace_native(raw, table, value)}, rows, value
+
+
+def settings_objects(env, raw):
+    """Replacement for the BaseStrength table of a loaded setting.u -> (replacements, proof).
+    env: UnityPy environment of the plain bundle; raw: its serialized file (patch_settings.build has both).
+    asset_tools.configure(apk) must have run (IL2CPP type data of BaseStrengthTb)."""
+    replacements, rows, _ = solo_replacement(env, raw)
+    return replacements, {'soloStrengthRows': rows, 'hpFactor': '%d/%d' % HP_FACTOR}
+
+
 def build(source):
     """Patch a released setting.u (encrypted bundle bytes) -> (encrypted bytes, proof). Only BaseStrength changes.
     asset_tools.configure(apk) must have run (IL2CPP type data of BaseStrengthTb)."""
@@ -150,11 +168,7 @@ def build(source):
     meta, raw, encrypted, plain = w.unity.decode(source)
     assert encrypted
     env = w.unity.UnityPy.load(plain)
-    levels = env.container[LEVELS_PATH].deref().read_typetree()['m_Script']
-    assert coop_strengths(levels) == set(SOLO_STRENGTH), sorted(coop_strengths(levels))
-    table = w.typed_tables(raw, {'BaseStrength'})['BaseStrength']
-    value, rows = solo_table(table['value'])
-    replacements = {table['object']['path_id']: w.replace_native(raw, table, value)}
+    replacements, rows, value = solo_replacement(env, raw)
     changed = w.unity.pipeline.repack_objects(raw, replacements)
     assert len(meta['nodes']) == 1
     _, _, flags, cab = meta['nodes'][0]
