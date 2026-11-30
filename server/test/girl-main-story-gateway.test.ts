@@ -292,8 +292,10 @@ describe("girl main story LuaCall", () => {
         nId: linkGirlId,
         nValue: linkMainStoryBitfield,
       });
+      // No task push: the stored value did not change and the client holds it
+      // since the login list; pushes carry only changed values (runbook P-01).
       expect(packets.some((packet) => packet.command === COMMAND.TASK_VALUE_RSP)).toBe(
-        true,
+        false,
       );
       expect(test.players.get(account)!.taskValues[linkMainStoryKey]).toBe(
         linkMainStoryBitfield,
