@@ -24,7 +24,7 @@ import {
 import { fieldBytes } from "../src/protocol/protobuf.js";
 import { createGatewayServer } from "../src/servers/gateway-server.js";
 
-// Runbook B-03 (2026-11-30): PVP_APPLY_BEGIN_MATCH_REQ schedules the team data
+// PVP_APPLY_BEGIN_MATCH_REQ schedules the team data
 // push (500 ms) and the fight connect (1500 ms) with plain setTimeout calls
 // that nothing cancels. A player who cancels matching (END_MATCH) or leaves the
 // team (EXIT_TEAM) right away still gets PVP_NOTIFY_TEAM_DATA and, after a

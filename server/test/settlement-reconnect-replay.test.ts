@@ -26,7 +26,7 @@ import {
 import { decodeFields, fieldBytes, firstString } from "../src/protocol/protobuf.js";
 import { createGatewayServer } from "../src/servers/gateway-server.js";
 
-// Runbook B-02 (2026-11-30): the replay cache of chapter and bounty results
+// The replay cache of chapter and bounty results
 // lived on the socket. The client keeps a result sent through DoSettle (252)
 // until a DoSettle reply arrives (GameManager.lua:116-150, LuaCall.lua:3231-3240)
 // and sends it again later. When the reply was lost with the socket, the

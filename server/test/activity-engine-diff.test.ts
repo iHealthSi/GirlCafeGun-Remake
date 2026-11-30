@@ -8,7 +8,7 @@ import {
 } from "../src/activities/activity-engine.js";
 import type { DomainEvent } from "../src/activities/domain-events.js";
 
-// Runbook P-02 (2026-11-30): the engine's change list and event order, pinned
+// The engine's change list and event order, pinned
 // before the diff and the queue drain were rewritten without Set/shift.
 
 const cleared = (chapter: number): DomainEvent => ({

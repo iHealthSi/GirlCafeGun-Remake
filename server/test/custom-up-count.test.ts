@@ -12,7 +12,7 @@ import {
   PlayerRepository,
 } from "../src/persistence/player-repository.js";
 
-// Runbook B-01 (2026-11-30): setGachaCustomUp / setWeaponGachaCustomUp read the
+// SetGachaCustomUp / setWeaponGachaCustomUp read the
 // old change count with get() before their store update was queued, so two
 // calls that reach the repository before the first write both stored 1.
 

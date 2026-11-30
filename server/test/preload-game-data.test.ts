@@ -4,7 +4,7 @@ import { CafeCatalog } from "../src/game-data/cafe-catalog.js";
 import type { Logger } from "../src/logger.js";
 import * as preload from "../src/game-data/preload.js";
 
-// Runbook P-05 (2026-11-30): game-data catalogs read their tables on the first
+// Game-data catalogs read their tables on the first
 // request that needs them. preloadGameData loads them once at server start; a
 // broken table is logged and skipped, never fatal.
 
@@ -31,26 +31,19 @@ function recordingLogger(): { logger: Logger; logged: Logged[] } {
 }
 
 describe("preloadGameData", () => {
-  it("lists the 18 lazy catalogs by name", () => {
+  it("lists the 11 lazy catalogs by name", () => {
     expect(preload.GAME_DATA_LOADERS.map(({ name }) => name)).toEqual([
       "activity-achievement",
-      "anniversary",
       "auto-use-item",
       "cafe",
       "cafe-pet",
       "card-break",
       "character-card",
-      "event-mission",
-      "event-tower",
       "girl-fetter",
       "girl-promise",
-      "item-box",
-      "named-tower",
-      "riki-codex",
       "rune",
       "weapon-breakthrough",
       "weapon-skill",
-      "yen-pack",
     ]);
   });
 
@@ -62,7 +55,7 @@ describe("preloadGameData", () => {
     expect(logged.map(({ level, event }) => `${level} ${event}`)).toEqual([
       "info game_data.preloaded",
     ]);
-    expect(logged[0]!.fields).toMatchObject({ loaded: 18, failed: 0 });
+    expect(logged[0]!.fields).toMatchObject({ loaded: 11, failed: 0 });
     // The loaders cache: the same instance comes back afterwards.
     expect(CafeCatalog.loadDefault()).toBe(CafeCatalog.loadDefault());
   });
