@@ -103,9 +103,16 @@ import { costumePack } from "../game-data/costume-shop-data.js";
 import { getPhoneLetterDefinition } from "../game-data/phone-message-data.js";
 import { PvpSessionManager, type PvpSession } from "../game-data/pvp-session.js";
 import { buildPvpEquipSolution } from "../game-data/pvp-solution.js";
-import { cafeRoomGirls } from "../game-data/cafe-runtime.js";
+import { cafeRoomGirls, cafeComfort } from "../game-data/cafe-runtime.js";
+import { CafeCatalog } from "../game-data/cafe-catalog.js";
+import {
+  buildNpcCafe,
+  isNpcCafeRoleId,
+  NPC_CAFE_ROLE_IDS,
+} from "../game-data/npc-cafe-data.js";
 import {
   parseHouseInfoRequest,
+  parseOtherHouseInfoRequest,
   parseUpdateHouseRequest,
   parseAddFurnitureRequest,
   parseAddHouseThemeRequest,
@@ -156,6 +163,8 @@ import {
   makeFormationUpdateNotification,
   makeGirlUpdateNotification,
   makeHouseInfoResponse,
+  makeHouseRandomResponse,
+  makeOtherHouseInfoResponse,
   makeUpdateHouseResponse,
   makeAddFurnitureResponse,
   makeAddHouseThemeResponse,
@@ -1561,11 +1570,71 @@ export function createGatewayServer({
       }
 
       if (packet.command === COMMAND.HOUSE_RANDOM_REQ) {
-        send(COMMAND.HOUSE_RANDOM_RSP, packet.serial);
+        send(
+          COMMAND.HOUSE_RANDOM_RSP,
+          packet.serial,
+          makeHouseRandomResponse(NPC_CAFE_ROLE_IDS),
+        );
         logger.info("house.random.response", {
           peer,
           account: context.account,
-          roleCount: 0,
+          roleCount: NPC_CAFE_ROLE_IDS.length,
+        });
+        return;
+      }
+
+      if (packet.command === COMMAND.HOUSE_OTHER_REQ) {
+        const own = players.get(context.account);
+        let roleId: number;
+        try {
+          ({ roleId } = parseOtherHouseInfoRequest(packet.payload));
+        } catch (error) {
+          logger.warn("house.other.ignored", {
+            account: context.account,
+            roleId: undefined,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          return;
+        }
+        if (!own) {
+          logger.warn("house.other.ignored", {
+            account: context.account,
+            roleId,
+            reason: "Unauthenticated house request",
+          });
+          return;
+        }
+        if (roleId === own.roleId) {
+          logger.warn("house.other.ignored", {
+            account: context.account,
+            roleId,
+            reason: "Own house",
+          });
+          return;
+        }
+        if (!isNpcCafeRoleId(roleId)) {
+          logger.warn("house.other.ignored", {
+            account: context.account,
+            roleId,
+            reason: "Not an NPC café",
+          });
+          return;
+        }
+        const built = buildNpcCafe(
+          roleId,
+          own,
+          Date.now(),
+          cafeComfort(own, CafeCatalog.loadDefault()),
+        );
+        send(
+          COMMAND.HOUSE_OTHER_RSP,
+          packet.serial,
+          makeOtherHouseInfoResponse(roleId, built.roleName, built.house, built.cafe),
+        );
+        logger.info("house.other.response", {
+          account: context.account,
+          roleId,
+          furnitureCount: built.house.furniture.length,
         });
         return;
       }
