@@ -101,6 +101,13 @@ import {
   type EnergyActivityState,
 } from "../game-data/energy-activity-data.js";
 import { CafeCatalog } from "../game-data/cafe-catalog.js";
+import {
+  RANDOM_EVENT_COOLDOWN_MS,
+  pickRandomEvent,
+  randomEventAward,
+  randomEventRow,
+  type RandomEventRow,
+} from "../game-data/random-event-data.js";
 import { CafePetCatalog } from "../game-data/cafe-pet-catalog.js";
 import {
   CafePetRuntime,
@@ -557,6 +564,8 @@ export interface Player {
   mail?: MailboxState;
   gacha: GachaState;
   dailyMissions?: DailyMissionState;
+  /** Café random event: the row offered and not yet completed, and when the last one was completed; old saves have none. */
+  randomEvent?: { pendingId: number | null; lastAt: number };
   dailySignUp: DailySignUpState;
   energyActivity?: EnergyActivityState;
   eightDaySignUp: EightDaySignUpState;
@@ -2789,6 +2798,13 @@ function applyCafeStaff(player: Player, rows: unknown, now: number): number[][][
   return normalized.map((row) => row.map(({ girlId, modelId }) => [girlId, modelId]));
 }
 
+export interface RandomEventResult {
+  player: Player;
+  row: RandomEventRow;
+  updatedItems: InventoryItemState[];
+  updatedMoney: MoneyState[];
+}
+
 export class HeadpatError extends Error {
   constructor(
     readonly reason: string,
@@ -3138,6 +3154,99 @@ export class PlayerRepository {
       );
     });
     return result!;
+  }
+
+  /**
+   * LuaCall 170: the café random event. No event below café level 4, the
+   * same pending row while it is unclaimed, nothing for 30 minutes after a
+   * completion. `lastAt` is when the last one was completed; a pending row
+   * is re-sent as-is so the client can re-show it after a restart.
+   */
+  async requestRandomEvent(
+    account: string,
+    now = Date.now(),
+    random: () => number = Math.random,
+  ): Promise<RandomEventRow | null> {
+    let row: RandomEventRow | null = null;
+    await this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      if (
+        CafeCatalog.loadDefault().level(player.cafe.level ?? 1)?.OpenRandomMission !== 1
+      ) {
+        row = null;
+        return;
+      }
+      const pendingId = player.randomEvent?.pendingId;
+      if (pendingId !== undefined && pendingId !== null) {
+        const pending = randomEventRow(pendingId);
+        if (pending) {
+          row = pending;
+          return;
+        }
+        // The row no longer exists: clear it and treat as none.
+        player.randomEvent = {
+          pendingId: null,
+          lastAt: player.randomEvent?.lastAt ?? 0,
+        };
+      }
+      const lastAt = player.randomEvent?.lastAt ?? 0;
+      if (lastAt && now - lastAt < RANDOM_EVENT_COOLDOWN_MS) {
+        row = null;
+        return;
+      }
+      const picked = pickRandomEvent(
+        player.girls.map(({ girlId }) => girlId),
+        random,
+      );
+      if (picked) {
+        player.randomEvent = {
+          pendingId: picked.id,
+          lastAt: player.randomEvent?.lastAt ?? 0,
+        };
+        row = picked;
+        return;
+      }
+      row = null;
+    });
+    return row;
+  }
+
+  /**
+   * LuaCall 171: completes the pending café random event, paying its award
+   * once. Null when nothing is pending.
+   */
+  async completeRandomEvent(
+    account: string,
+    now = Date.now(),
+  ): Promise<RandomEventResult | null> {
+    let result: RandomEventResult | null = null;
+    await this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const pendingId = player.randomEvent?.pendingId;
+      if (pendingId === undefined || pendingId === null) return;
+      const row = randomEventRow(pendingId);
+      if (!row) {
+        player.randomEvent = {
+          pendingId: null,
+          lastAt: player.randomEvent?.lastAt ?? 0,
+        };
+        return;
+      }
+      const items = new Set<number>();
+      const money = new Set<number>();
+      grantAwards(player, [randomEventAward(row)], items, money);
+      player.randomEvent = { pendingId: null, lastAt: now };
+      const snapshot = structuredClone(player);
+      result = {
+        player: snapshot,
+        row,
+        updatedItems: snapshot.inventory.filter((item) => items.has(item.guid)),
+        updatedMoney: snapshot.money.filter((entry) => money.has(entry.id)),
+      };
+    });
+    return result;
   }
 
   /** One accepted gameplay interaction commits stock, affection and missions together. */
