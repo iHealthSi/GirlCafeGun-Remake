@@ -1,0 +1,11 @@
+{
+  "sourceSettingSha256": "f0c6351ce9be11296c75c3b7cef1c3775080798219e0fb2b06c722647afe4ab2",
+  "sourceSetting": "assets/setting.u of the GCG Offline 0.1.3 release APK",
+  "files": {
+    "levels.txt": {
+      "source": "setting.u: Pvp/Levels.txt (byte copy of the extracted table; UTF-8 tab table, 3 header rows)",
+      "sha256": "5f1be37830eb53d71f55a7febf81418ae72be6dfff4b7b1159ecfe64864c8eb4",
+      "bytes": 48433
+    }
+  }
+}

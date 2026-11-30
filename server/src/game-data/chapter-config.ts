@@ -32,7 +32,7 @@ export interface ChapterLevelConfig {
   cardExp: number;
 }
 
-function integer(value: string | undefined): number {
+export function integer(value: string | undefined): number {
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : 0;
 }
@@ -48,7 +48,7 @@ function parseAwards(value: string | undefined): number[][] {
     );
 }
 
-function baseAward(values: readonly number[]): BaseAward {
+export function baseAward(values: readonly number[]): BaseAward {
   return [values[0]!, values[1]!, values[2]!, values[3]!, values[4]!];
 }
 
