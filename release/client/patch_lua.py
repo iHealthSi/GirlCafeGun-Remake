@@ -1,6 +1,7 @@
 """Remove developer Lua and bind release login to the private Android bridge."""
 from pathlib import Path
 import hashlib, re, struct, sys
+import patch_event_list
 import patch_gacha
 import patch_gamepad
 import patch_offline_links
@@ -65,6 +66,7 @@ def patch_script(name, data):
     if name in patch_offline_links.LUA_NAMES:result=patch_offline_links.lua_script(name,result)
     if name in patch_gacha_skip.LUA_NAMES:result=patch_gacha_skip.lua_script(name,result)
     if name in patch_gameplay_fixes.LUA_NAMES:result=patch_gameplay_fixes.lua_script(name,result)
+    if name in patch_event_list.LUA_NAMES:result=patch_event_list.lua_script(name,result)
     return result
 
 NAMES={'UI_Login.lua','GameManager.lua','Preload.lua','GM.lua','UI_GM.lua','LuaHotFixCSharp.lua','develop.lua','S2CCall.lua','LuaCall.lua','UI_User.lua','GMActivity.lua','GachaCommon.lua','UI_GachaHistory.lua'}
@@ -75,6 +77,7 @@ NAMES |= patch_offline_web.LUA_NAMES
 NAMES |= patch_offline_links.LUA_NAMES
 NAMES |= patch_gacha_skip.LUA_NAMES
 NAMES |= patch_gameplay_fixes.LUA_NAMES
+NAMES |= patch_event_list.LUA_NAMES
 
 def build(source):
     cipher,unity,builder=load_reviewed_parsers()
