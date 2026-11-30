@@ -143,6 +143,11 @@ import {
   LUA_COMMAND_GIRL_MISSION_FINISH,
   LUA_COMMAND_GIRL_MISSION_REWARD,
 } from "../game-data/girl-mission-data.js";
+import {
+  LUA_COMMAND_GIRL_TEST_AWARD_ONE,
+  LUA_COMMAND_GIRL_TEST_AWARD_SOME,
+  LUA_COMMAND_GIRL_TEST_LEVEL_PASS,
+} from "../game-data/girl-test-data.js";
 import { cafePetList, CafePetOperationError } from "../game-data/cafe-pets.js";
 import { LUA_COMMAND_GIRL_BIRTHDAY } from "../game-data/girl-birthday-data.js";
 import type { CafeNotification } from "../game-data/cafe-runtime.js";
@@ -1962,6 +1967,130 @@ export function createGatewayServer({
               reason: error.reason,
             });
           }
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_GIRL_TEST_LEVEL_PASS) {
+          const outer = (call?.parameters ?? {}) as Record<string, unknown>;
+          const parameters =
+            outer.tbParam && typeof outer.tbParam === "object"
+              ? (outer.tbParam as Record<string, unknown>)
+              : {};
+          const levelId = Number(parameters.levelID);
+          const passType = Number(parameters.passType);
+          const info = parameters.info;
+          const result = await players.girlTestLevelPass(context.account, {
+            levelId,
+            passType,
+            info,
+          });
+          context.player = result.player;
+          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+          if (result.updatedItems.length > 0)
+            send(
+              COMMAND.ITEM_UPDATE_NTF,
+              0,
+              makeItemUpdateNotification(result.updatedItems),
+            );
+          for (const money of result.updatedMoney)
+            send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: LUA_COMMAND_GIRL_TEST_LEVEL_PASS,
+              tbParam: result.awards.length > 0 ? { Award: result.awards[0] } : {},
+            }),
+          );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            command: LUA_COMMAND_GIRL_TEST_LEVEL_PASS,
+            feature: "girl_test.level_pass",
+            levelId,
+            passType,
+          });
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_GIRL_TEST_AWARD_ONE) {
+          const outer = (call?.parameters ?? {}) as Record<string, unknown>;
+          const parameters =
+            outer.tbParam && typeof outer.tbParam === "object"
+              ? (outer.tbParam as Record<string, unknown>)
+              : {};
+          const rewardId = Number(parameters.rewardID);
+          const result = await players.claimGirlTestRewards(context.account, [
+            rewardId,
+          ]);
+          context.player = result.player;
+          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+          if (result.updatedItems.length > 0)
+            send(
+              COMMAND.ITEM_UPDATE_NTF,
+              0,
+              makeItemUpdateNotification(result.updatedItems),
+            );
+          for (const money of result.updatedMoney)
+            send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: LUA_COMMAND_GIRL_TEST_AWARD_ONE,
+              tbParam: {
+                ID: rewardId,
+                Award: result.paid[0]?.awards ?? [],
+              },
+            }),
+          );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            command: LUA_COMMAND_GIRL_TEST_AWARD_ONE,
+            feature: "girl_test.award",
+            rewardId,
+          });
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_GIRL_TEST_AWARD_SOME) {
+          const outer = (call?.parameters ?? {}) as Record<string, unknown>;
+          const parameters =
+            outer.tbParam && typeof outer.tbParam === "object"
+              ? (outer.tbParam as Record<string, unknown>)
+              : {};
+          const raw = parameters.rewardIDS;
+          const rewardIds = Array.isArray(raw)
+            ? raw.map((id) => Number(id)).filter((id) => Number.isSafeInteger(id))
+            : [];
+          const result = await players.claimGirlTestRewards(context.account, rewardIds);
+          context.player = result.player;
+          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+          if (result.updatedItems.length > 0)
+            send(
+              COMMAND.ITEM_UPDATE_NTF,
+              0,
+              makeItemUpdateNotification(result.updatedItems),
+            );
+          for (const money of result.updatedMoney)
+            send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: LUA_COMMAND_GIRL_TEST_AWARD_SOME,
+              tbParam: {
+                AwardResult: Object.fromEntries(
+                  result.paid.map(({ rewardId, awards }) => [String(rewardId), awards]),
+                ),
+              },
+            }),
+          );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            command: LUA_COMMAND_GIRL_TEST_AWARD_SOME,
+            feature: "girl_test.award",
+            rewardIds,
+          });
           return;
         }
         const outerParameters =
