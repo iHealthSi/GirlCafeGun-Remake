@@ -2,8 +2,9 @@
 
 ## Status
 
-Server side only, automated tests only. Not tried on a phone. The client part
-(`release/client`) is a separate change.
+Automated tests only. Not tried in play. The client part is the recipe
+`release/client/patch_coop_solo.py` (Lua through `patch_lua.py`, the solo
+strength rows through `patch_settings.py`, checks in `build.py`).
 
 ## What it does
 
