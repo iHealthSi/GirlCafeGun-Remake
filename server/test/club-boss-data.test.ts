@@ -297,6 +297,12 @@ describe("club boss story gate", () => {
     expect(locked.taskValues[gridFlag]).toBe(0);
     expect(locked.taskValues[participateFlag]).toBe(0);
     expect(clubBossPayload(locked.club!, self(locked), now + DAY).stageid).toBe(0);
+    // chapter 5 cleared later that day: stage 1 opens, and the clubmates, who
+    // fought on the old map today, do not fight again
+    locked.levels.push(...cleared(5));
+    upkeep(locked, now + 120_000);
+    expect(locked.club!.boss!.stage).toBe(1);
+    expect(locked.club!.boss!.grids).toEqual({});
 
     // chapter 5 cleared, cartoon 1 seen: stage 1 on a new map the same day; no
     // claim carried over, and the clubmates do not fight twice today
@@ -318,6 +324,25 @@ describe("club boss story gate", () => {
     expect(opened.club!.boss!.stage).toBe(1);
     expect(JSON.stringify(opened.club!.boss!.grids)).toBe(map);
     expect(opened.taskValues[gridFlag]).toBe(1);
+  });
+
+  it("gives a club made again in the season on another stage no claims of the old map", () => {
+    const now = seasonStart(0);
+    const gridFlag = String((1 << 16) | (CLUB_BOSS_GRID_AWARD_TASK_BASE + 1));
+    const player = withClub(now);
+    upkeep(player, now);
+    expect(player.club!.boss!.stage).toBe(1);
+    player.taskValues[gridFlag] = 1;
+    // the cartoon of stage 1 played; the club dissolved and made again
+    player.taskValues[CLUB_BOSS_STORY_TASK] = markClubBossStoryPlayed(0, 1);
+    player.club = createClubState(
+      player,
+      parseCreateClubRequest(CREATE_REQUEST),
+      now + DAY,
+    );
+    upkeep(player, now + DAY);
+    expect(player.club.boss!.stage).toBe(2);
+    expect(player.taskValues[gridFlag]).toBe(0);
   });
 });
 

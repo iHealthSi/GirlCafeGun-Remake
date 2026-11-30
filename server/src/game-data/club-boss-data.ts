@@ -268,6 +268,8 @@ interface BossPlayer {
    * its claims.
    */
   clubBossFlagsSeason?: number;
+  /** Stage of the claim flags: a club made again in the season on another stage starts with none. */
+  clubBossFlagsStage?: number;
   /** Main-story progress: opens the stages (CLUB_BOSS_STAGE_CHAPTERS). */
   levels?: readonly ClubBossLevelRecord[];
 }
@@ -406,10 +408,19 @@ export function reconcileClubBoss(player: BossPlayer, now: number): BaseAward[] 
           today,
         );
   club.boss = state;
-  // A map of this season with a stage gave way to another one.
-  const swapped = state !== last && last?.season === season.index && last.stage > 0;
+  // Another map of the same season: the clubmates' fights of its days stay counted.
+  const swapped = state !== last && last?.season === season.index;
   if (swapped) state.simulatedDates = [...last.simulatedDates];
-  if (player.clubBossFlagsSeason !== season.index || swapped) {
+  // The claim flags belong to one stage's map (the level and row ids repeat
+  // on every stage): a new map of the season, or a club made again on another
+  // stage, starts with none.
+  const otherStage =
+    (swapped && last.stage > 0) ||
+    (state.stage > 0 &&
+      player.clubBossFlagsStage !== undefined &&
+      player.clubBossFlagsStage !== state.stage);
+  if (state.stage > 0) player.clubBossFlagsStage = state.stage;
+  if (player.clubBossFlagsSeason !== season.index || otherStage) {
     player.clubBossFlagsSeason = season.index;
     for (const key of Object.keys(player.taskValues)) {
       const id = Number(key);

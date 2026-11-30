@@ -559,6 +559,8 @@ export interface Player {
   clubEverJoined?: boolean;
   /** Club boss season of the claim flags (club-boss-data.ts). */
   clubBossFlagsSeason?: number;
+  /** Club boss stage of the claim flags (club-boss-data.ts). */
+  clubBossFlagsStage?: number;
 }
 
 export interface PersistedState {
