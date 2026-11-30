@@ -35,7 +35,9 @@ ONLINE = HERE / 'coop_solo_online.lua'
 LUA_NAMES = {'Online.lua', 'PvpClient.lua', 'UI_LevelInfoRaid.lua'}
 
 # The released diagnostic Online.lua (Remake 0.1.3 lua.u). Another text means upstream changed it: review again.
-ONLINE_STOCK_SHA256 = "ca7dddd34df878504384c8133c992b898ccdc7129b776136549460a7e4d34a79"
+# Hash of the text with LF line ends: the file is CRLF (raw bytes ca7dddd3...), and patch_lua.patch_script hands
+# every recipe the LF text.
+ONLINE_STOCK_SHA256 = "018aa7c1ee8dccc05822546f58bd8ff9efc7025b585f375362b8296acbe13657"
 ONLINE_STOCK_MARKERS = ("local tbClass = Map.Register('Online');", 'FIXDBG_ONLINE', 'forceFightStart@15s')
 
 # Strength ids of the co-op stages (Pvp/Levels.txt rows of Type 1 and 2); the settings stage checks the list.
@@ -75,7 +77,7 @@ def lua_script(name, source):
     if name == 'Online.lua':
         assert all(m in text for m in ONLINE_STOCK_MARKERS), 'Online.lua is not the released diagnostic build'
         if ONLINE_STOCK_SHA256:
-            assert hashlib.sha256(source).hexdigest() == ONLINE_STOCK_SHA256, 'Online.lua changed upstream'
+            assert hashlib.sha256(text.encode('utf8')).hexdigest() == ONLINE_STOCK_SHA256, 'Online.lua changed upstream'
         text = ONLINE.read_text(encoding='utf8')
     elif name == 'PvpClient.lua':
         assert 'CoopSolo' not in text
