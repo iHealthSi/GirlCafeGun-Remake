@@ -283,10 +283,9 @@ export function isGoodsInWindow(goods: GoodsConfig, nowSeconds: number): boolean
  * Event shops (ShopType 3) that stay open here whatever the dates of `shoptabs.txt` and of their goods. The
  * offline client opens a past event from its event list page and, with it, that event's shop (the same list is
  * `M.SHOPS` in `release/client/event_list.lua`); the server is not told which event is open. Each shop below sells
- * only for tokens of its own event (no diamonds, gold or price 0: `event-shops.test.ts`), so keeping it open gives
- * nothing for free. Shop ids: the `ShopId` column of the event's top table (armed survey: the third value of
- * `Param`). Left closed: the Concert shops 30013 and 30014 (one goods each costs 10 diamonds) and the shops of
- * events with no server part (lottery 30029/30044, harvest 30018, battle pass 30008/30009, Lida supply 30007/30026).
+ * only for tokens of its own event (no gold or price 0: `event-shops.test.ts`), except the Concert ticket packs 31301 and 31401: 10 diamonds,
+ * the original price (opened 2026-11-30). Shop ids: the `ShopId` column of the event's top table (armed survey: the third value of
+ * `Param`). Left closed: the shops of events with no server part (lottery 30029/30044, harvest 30018, battle pass 30008/30009, Lida supply 30007/30026).
  * The monopoly event shares 30023 and 30028 with variegated tower 4 and the Railgun collab, so its dice goods 32267
  * sells too (for tokens; the monopoly board is not served).
  */
@@ -296,6 +295,8 @@ export const OPEN_EVENT_SHOPS: ReadonlySet<number> = new Set([
   30037, 30045, 30005, 30010, 30016, 30023, 30030, 30032, 30035, 30038,
   // Armed survey rows 1, 2, 3, 4, 5, 7, 8.
   30011, 30012, 30015, 30019, 30025, 30039, 30043,
+  // Concert rows 1, 2: one goods of each sells 20 support tickets for 10 diamonds.
+  30013, 30014,
   // First Anniversary 1, 2; second Anniversary 1, 2 and its hall; Railgun collab; War Chess 1, 2; joint events.
   30020,
   30021, 30040, 30041, 30042, 30028, 30046, 30047, 30092, 30024,

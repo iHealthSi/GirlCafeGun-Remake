@@ -18,8 +18,8 @@ const NOW = new Date("2026-11-21T12:00:00+08:00").getTime();
 const NOW_SECONDS = Math.floor(NOW / 1_000);
 
 describe("event shops kept open (OPEN_EVENT_SHOPS)", () => {
-  it("are event shops whose goods all cost tokens, never diamonds, gold or nothing", () => {
-    expect(OPEN_EVENT_SHOPS.size).toBe(39);
+  it("are event shops whose goods all cost tokens, except the Concert ticket packs", () => {
+    expect(OPEN_EVENT_SHOPS.size).toBe(41);
     for (const shopId of OPEN_EVENT_SHOPS) {
       const tab = catalog.getTab(shopId);
       expect(tab, `tab ${shopId}`).not.toBeNull();
@@ -28,6 +28,11 @@ describe("event shops kept open (OPEN_EVENT_SHOPS)", () => {
       const goods = catalog.goodsForShop(shopId);
       expect(goods.length, `goods of ${shopId}`).toBeGreaterThan(0);
       for (const config of goods) {
+        // The Concert ticket packs: 20 support tickets for 10 diamonds, the original price.
+        if (config.goodsId === 31_301 || config.goodsId === 31_401) {
+          expect([config.moneyType, config.sellingPrice]).toEqual([3, [10]]);
+          continue;
+        }
         expect(COMMON_MONEY.has(config.moneyType), `goods ${config.goodsId}`).toBe(
           false,
         );
@@ -47,16 +52,16 @@ describe("event shops kept open (OPEN_EVENT_SHOPS)", () => {
     }
   });
 
-  it("leaves the Concert shops closed: one goods of each costs 10 diamonds", () => {
+  it("opens the Concert shops: one goods of each costs 10 diamonds", () => {
     for (const shopId of [30_013, 30_014]) {
-      expect(OPEN_EVENT_SHOPS.has(shopId)).toBe(false);
+      expect(OPEN_EVENT_SHOPS.has(shopId)).toBe(true);
       const diamond = catalog
         .goodsForShop(shopId)
         .filter(({ moneyType }) => moneyType === 3);
       expect(
         diamond.map(({ goodsId, sellingPrice }) => [goodsId, sellingPrice]),
       ).toEqual([[shopId === 30_013 ? 31_301 : 31_401, [10]]]);
-      expect(shopOpenNow(catalog.getTab(shopId)!, NOW_SECONDS)).toBe(false);
+      expect(shopOpenNow(catalog.getTab(shopId)!, NOW_SECONDS)).toBe(true);
     }
     // The diamond and gold shop of the Lida supply activity stays closed too.
     expect(shopOpenNow(catalog.getTab(30_007)!, NOW_SECONDS)).toBe(false);
@@ -165,8 +170,8 @@ describe("event shops kept open (OPEN_EVENT_SHOPS)", () => {
     ]);
   });
 
-  it("lists and sells an event shop's goods for its token, and refuses the closed Concert shop", async () => {
-    const { repository } = await fixture({ money: { 5: 1_000, 6: 1_000 } });
+  it("lists and sells an event shop's goods for its token, and the Concert ticket pack for diamonds", async () => {
+    const { repository } = await fixture({ money: { 3: 100, 5: 1_000, 6: 1_000 } });
     const list = await repository.getShopGoodsList(account, catalog, 30_001, NOW);
     expect(list.isOpen).toBe(true);
     expect(list.goodsList).toHaveLength(catalog.goodsForShop(30_001).length);
@@ -195,9 +200,12 @@ describe("event shops kept open (OPEN_EVENT_SHOPS)", () => {
     expect(money(current(repository), 5)).toBeLessThan(before);
 
     const concert = await repository.getShopGoodsList(account, catalog, 30_013, NOW);
-    expect(concert).toMatchObject({ isOpen: false, goodsList: [] });
-    await expect(
-      repository.buyShopGoods(account, catalog, 30_013, 31_301, 1, NOW),
-    ).rejects.toThrow();
+    expect(concert.isOpen).toBe(true);
+    expect(concert.goodsList).toHaveLength(catalog.goodsForShop(30_013).length);
+    const diamonds = money(current(repository), 3);
+    const tickets = money(current(repository), 36);
+    await repository.buyShopGoods(account, catalog, 30_013, 31_301, 1, NOW);
+    expect(money(current(repository), 3)).toBe(diamonds - 10);
+    expect(money(current(repository), 36)).toBe(tickets + 20);
   });
 });
