@@ -66,6 +66,7 @@ import {
 } from "../game-data/chapter-config.js";
 import { LUA_COMMAND_CAFE_FURNITURE_COUNT } from "../game-data/cafe-data.js";
 import { cafePetList, CafePetOperationError } from "../game-data/cafe-pets.js";
+import { LUA_COMMAND_GIRL_BIRTHDAY } from "../game-data/girl-birthday-data.js";
 import type { CafeNotification } from "../game-data/cafe-runtime.js";
 import {
   LUA_COMMAND_WRITE_GUIDE_LOG,
@@ -3239,7 +3240,9 @@ export function createGatewayServer({
             );
             sendPromiseUpdates(
               result,
-              luaCommand === 229 || result.achievementsChanged === true,
+              luaCommand === 229 ||
+                result.achievementsChanged === true ||
+                result.taskValuesChanged === true,
             );
             send(
               COMMAND.NTF_S2C_CALL,
@@ -3620,7 +3623,7 @@ export function createGatewayServer({
           luaCommand !== null &&
           [
             14, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 123, 124, 125,
-            126, 127, 135, 137, 138, 240,
+            126, 127, 134, 135, 136, 137, 138, 240,
           ].includes(luaCommand)
         ) {
           const retryKey =
@@ -3678,17 +3681,22 @@ export function createGatewayServer({
             });
           } catch (error) {
             if (!(error instanceof CafeOperationError)) throw error;
-            send(
-              COMMAND.NTF_S2C_CALL,
-              0,
-              makeServerLuaCall("LuaCall", {
-                sCmd: luaCommand,
-                tbParam:
-                  luaCommand === 113 && players.get(context.account)
-                    ? cafeRoomGirls(players.get(context.account)!)
-                    : error.response,
-              }),
-            );
+            // A refused birthday present gets no reply: the client raises a Lua
+            // error on any reply without nRet 0 (NCafeNet.RspGetBirthdayPresent,
+            // ncafenet.lua:440-449; "no return value on error", luacall.lua:1598-1599),
+            // and its call shows no blocking mask (ncafenet.lua:436).
+            if (luaCommand !== LUA_COMMAND_GIRL_BIRTHDAY)
+              send(
+                COMMAND.NTF_S2C_CALL,
+                0,
+                makeServerLuaCall("LuaCall", {
+                  sCmd: luaCommand,
+                  tbParam:
+                    luaCommand === 113 && players.get(context.account)
+                      ? cafeRoomGirls(players.get(context.account)!)
+                      : error.response,
+                }),
+              );
             if (luaCommand === 113)
               send(
                 COMMAND.NTF_S2C_CALL,

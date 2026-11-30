@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { BaseAward } from "./chapter-config.js";
 import type { CafeCatalog } from "./cafe-catalog.js";
 import { cafePetDownload } from "./cafe-pets.js";
+import { claimGirlBirthday, LUA_COMMAND_GIRL_BIRTHDAY } from "./girl-birthday-data.js";
 import type { Player } from "../persistence/player-repository.js";
 
 export interface CafeRuntimeHooks {
@@ -98,6 +99,8 @@ function params(value: unknown): Record<string, unknown> {
  * The café panels show that value, so it must follow `player.cafe.level`.
  */
 export const CAFE_LEVEL_TASK_KEY = String((1 << 16) | 32);
+/** The girl sent to visit other cafés (task group 49, id 1; cafelogic.lua:28-29). */
+export const CAFE_VISIT_GIRL_TASK_ID = (49 << 16) | 1;
 export function syncCafeLevelTask(player: Player): void {
   const level = player.cafe.level ?? 1;
   if (player.taskValues[CAFE_LEVEL_TASK_KEY] !== level)
@@ -846,6 +849,34 @@ export class CafeRuntime {
         this.business.hot -= config.NeedHot;
         this.hooks.grant(config.LevelAwards);
         response = { hot: this.business.hot };
+        break;
+      }
+      case 134: {
+        // Visit girl: `{ GirlId }` (UI_CafeVisitSetting.lua:101-102,
+        // UI_CafeVisitMain.lua:560-561). The client reads it back from task (49, 1)
+        // (`CafeLogic.EntrustTask, CafeLogic.VisitGirl`, cafelogic.lua:28-29) and
+        // shows the "set" message on any reply without nError (luacall.lua:2008-2021).
+        // Same rule as the C# build (HouseFeature.cs OnSetVisiteGirl).
+        const girlId = request.GirlId;
+        if (
+          !positive(girlId) ||
+          !this.player.girls.some((girl) => girl.girlId === girlId)
+        )
+          throw new CafeOperationError("invalid_visit_girl", command);
+        this.player.taskValues[String(CAFE_VISIT_GIRL_TASK_ID)] = girlId;
+        response = {};
+        break;
+      }
+      case LUA_COMMAND_GIRL_BIRTHDAY: {
+        const result = claimGirlBirthday(
+          this.player,
+          request.girlId,
+          this.now * 1_000,
+          (awards) => this.hooks.grant(awards),
+        );
+        if (typeof result === "string")
+          throw new CafeOperationError(`birthday_${result}`, command);
+        response = { nRet: 0 };
         break;
       }
       case 138: {
