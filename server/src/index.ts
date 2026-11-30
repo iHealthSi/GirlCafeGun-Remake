@@ -15,6 +15,7 @@ import { createGatewayServer } from "./servers/gateway-server.js";
 import { createHttpServer } from "./servers/http-server.js";
 import { createPvpFightServers } from "./servers/pvp-fight-server.js";
 import { PvpSessionManager } from "./game-data/pvp-session.js";
+import { preloadGameData } from "./game-data/preload.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const config = await loadConfig(projectRoot);
@@ -93,6 +94,10 @@ logger.info("server.started", {
   timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   utcOffsetMinutes: -new Date().getTimezoneOffset(),
 });
+
+// Read the game tables now, not on the first request that needs them. A
+// missing or broken table is logged here and fails only its own feature.
+preloadGameData(logger);
 
 let shuttingDown = false;
 async function closeServer(server: Server): Promise<void> {
