@@ -14,7 +14,14 @@ import {
   HEAD_FRAME_TASK_GROUP,
   LUA_COMMAND_SET_HEAD_FRAME,
 } from "../game-data/auto-use-item-data.js";
-import { makeBackgroundLuaResponse } from "../game-data/background-lua-data.js";
+import {
+  LUA_COMMAND_RANDOM_EVENT,
+  makeBackgroundLuaResponse,
+} from "../game-data/background-lua-data.js";
+import {
+  LUA_COMMAND_RANDOM_EVENT_COMPLETE,
+  randomEventMessage,
+} from "../game-data/random-event-data.js";
 import {
   LUA_COMMAND_CHANGE_BACKGROUND,
   LUA_COMMAND_CHANGE_DECORATE,
@@ -2050,6 +2057,70 @@ export function createGatewayServer({
               account: context.account,
               missionId,
               reason: error.reason,
+            });
+          }
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_RANDOM_EVENT) {
+          const row = await players.requestRandomEvent(context.account);
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: LUA_COMMAND_RANDOM_EVENT,
+              tbParam: row ? { random_event_ID: randomEventMessage(row) } : {},
+            }),
+          );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            command: LUA_COMMAND_RANDOM_EVENT,
+            feature: "random_event.offer",
+            randomEventId: row?.id ?? null,
+          });
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_RANDOM_EVENT_COMPLETE) {
+          const result = await players.completeRandomEvent(context.account);
+          if (result) {
+            if (result.updatedItems.length > 0)
+              send(
+                COMMAND.ITEM_UPDATE_NTF,
+                0,
+                makeItemUpdateNotification(result.updatedItems),
+              );
+            for (const money of result.updatedMoney)
+              send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: LUA_COMMAND_RANDOM_EVENT_COMPLETE,
+                tbParam: { ret: true },
+              }),
+            );
+            logger.info("lua.callback", {
+              peer,
+              account: context.account,
+              command: LUA_COMMAND_RANDOM_EVENT_COMPLETE,
+              feature: "random_event.complete",
+              randomEventId: result.row.id,
+            });
+          } else {
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: LUA_COMMAND_RANDOM_EVENT_COMPLETE,
+                tbParam: { ret: false },
+              }),
+            );
+            logger.info("lua.callback", {
+              peer,
+              account: context.account,
+              command: LUA_COMMAND_RANDOM_EVENT_COMPLETE,
+              feature: "random_event.complete",
+              randomEventId: null,
             });
           }
           return;
