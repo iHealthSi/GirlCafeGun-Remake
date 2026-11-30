@@ -18,7 +18,9 @@ The page is http://127.0.0.1:4330 (this computer only). `Ctrl+C` stops it.
   editor uses).
 - **Release APK** (`--apk`, or `GCG_APK`), optional:
   - It gives the card names. The card table in `setting.u` is a binary object whose layout is in the APK's code;
-    `release/client/asset_tools.py` reads it from there.
+    `release/client/asset_tools.py` reads it from there. The tool looks for that folder in `GCG_CLIENT_DIR`, then in
+    its own repository, then (a copy inside the Offline repository) in `repos/GirlCafeGun-Remake*/release/client`.
+    Not found: the models are listed as "Model N", and the start log says why.
   - It also gives the Live2D models that only the APK holds: custom girl Neptune (girl 27) and outfit 9101 of girl 7.
   - Without it, card models are listed by outfit and id.
 - Needs Python 3.10+ with the packages of `release/client/requirements.txt`, and a browser with WebGL. The first
