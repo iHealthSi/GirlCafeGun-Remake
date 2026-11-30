@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import * as randomEvent from "../src/game-data/random-event-data.js";
 
-// Runbook L-07 (2026-11-30, Alex: build girl random events): the café random
+// The café random
 // event (RandomEvent.lua). LuaCall 170 asks for an event, the reply's
 // random_event_ID = {ID, Type, Detail, Plot, GDPLN} (randomevent.lua:71-80,
 // 123-188, 290, 344); 171 completes it. Rows: girl/randomevent.txt of the

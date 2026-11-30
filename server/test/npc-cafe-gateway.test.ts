@@ -32,7 +32,7 @@ import {
 } from "../src/protocol/protobuf.js";
 import { createGatewayServer } from "../src/servers/gateway-server.js";
 
-// Runbook L-07 (2026-11-30): HOUSE_RANDOM_REQ (1109) lists the NPC cafés and
+// HOUSE_RANDOM_REQ (1109) lists the NPC cafés and
 // HOUSE_OTHER_REQ (1107) answers OtherHouseInfoRsp (1108) for one of them
 // (roleid, rolename, houseinfo, cafeinfo, entrusttime: gsproto_OtherHouseInfoRsp.cs).
 // A role id that is no NPC café, or the player's own, gets no reply: the client

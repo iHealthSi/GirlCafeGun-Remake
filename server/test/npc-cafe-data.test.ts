@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import * as npc from "../src/game-data/npc-cafe-data.js";
 
-// Runbook L-07 (2026-11-30, Alex: build café visits to NPC cafés): the café
+// The café
 // visit screen's Random button picks a role id from the HouseRandomListRsp
 // (pf 1110) list and asks pf 1107 for that café (ui_cafevisitmain.lua:614-633).
 // Offline there are no other players, so the server offers made-up cafés.

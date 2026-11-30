@@ -26,7 +26,7 @@ import {
 import { decodeFields, fieldBytes, firstString } from "../src/protocol/protobuf.js";
 import { createGatewayServer } from "../src/servers/gateway-server.js";
 
-// Runbook L-07 (2026-11-30): LuaCall 170 offers a café random event when the
+// LuaCall 170 offers a café random event when the
 // café level opens them (ncafelevels.txt OpenRandomMission, level 4 and up;
 // randomevent.lua:89), the same event again while it is pending, and nothing
 // for 30 minutes after one was completed. LuaCall 171 pays it: {ret: true};
