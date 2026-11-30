@@ -97,12 +97,48 @@ M.FAMILIES = {
 	{ key = 'warchess', label = 'War Chess',
 		rows = function() return WarChessTower and WarChessTower.tbTotalConfig end,
 		enter = function() WarChessTower:GetTower() end },
+	-- Girl Trial (UI_GirlTest, runbook L-02): five trial stages of period 1. The stock way in is a gacha
+	-- banner's Try button (Gacha:JumpTo 'ToGirlTest'), which no banner row has. The period row keeps its
+	-- dates as strings, so the page gets a row of its own with the start in seconds. The server answers 202
+	-- with period 1; GirlTestLogic:IsOpen() then needs stage 2-6 cleared.
+	{ key = 'girltest', label = 'Girl Trial',
+		rows = function()
+			local period = GirlTestConfig and GirlTestConfig.tb_GirlTest and GirlTestConfig.tb_GirlTest[1]
+			if not period then return nil end
+			if not M.girlTestRows then
+				local d = period.tb_begintime or {}
+				M.girlTestRows = { [1] = { Id = 1, Name = 'Girl Trial', EndTime = 0, ClearTime = 0,
+					BeginTime = os.time({ year = tonumber(d[1]) or 2019, month = tonumber(d[2]) or 1,
+						day = tonumber(d[3]) or 1, hour = 0 }) } }
+			end
+			return M.girlTestRows
+		end,
+		enter = function()
+			local open, reason = GirlTestLogic:IsOpen()
+			if not open then
+				-- The messages of Gacha:JumpTo('ToGirlTest').
+				if reason == 1 then
+					Game.MessageBox.Simple(Text('ui.NotOpen'))
+				else
+					Game.MessageBox.Simple(string.format(Text('ui.UnlockTips'), 2, 6))
+				end
+				return
+			end
+			-- The text table has no ui.activity.GirlTest1 or .info: show "Free Trial" (an existing text) instead.
+			local period = GirlTestConfig.tb_GirlTest[1]
+			for _, field in ipairs({ 'Name', 'Info' }) do
+				local key = 'ui.' .. tostring(period[field])
+				local text = Text(key)
+				if text == nil or text == '' or text == key then period[field] = 'UI_NormalActivity.GoMusic' end
+			end
+			UI.CloseAndOpen('UI_GirlTest')
+		end },
 }
 
 -- Families whose server part exists. A family off this list stays off the page: its calls would get no
 -- reply and its screens would wait for ever.
 M.SERVED = { tower = true, micro = true, coop = true, music = true, anniversary = true, mix = true, buff = true,
-	linkage = true, anniversary2 = true, warchess = true }
+	linkage = true, anniversary2 = true, warchess = true, girltest = true }
 
 -- Event shops: the shop of an event opens with it. Shop ids by family and row Id, from the ShopId column of
 -- the event's top table (armed survey: the third value of Param; Tower.txt row 201, the rerun of row 1 that the
