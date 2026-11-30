@@ -1,3 +1,4 @@
+import { CafeCatalog } from "./cafe-catalog.js";
 import {
   completeHouseRooms,
   type HouseCafeSnapshot,
@@ -14,9 +15,10 @@ import type {
  * Made-up NPC cafés for the café visit screen (Random button). Offline there are
  * no other players, so the server builds a café from the player's own café
  * (furniture the client already loads), with another owner name, a level near
- * the player's, and up to three of the player's girls in the café room.
+ * the player's, and as many of the player's girls in the café room as a café of
+ * that level holds (ncafelevels.txt CafeUnlockNum: 1 up to level 5, 2 up to 10).
  * Client side: ui_cafevisitmain.lua:614-633 (Random picks a role id and asks
- * pf 1107), ncafe.lua:199-228 (builds the visit). C# build notes
+ * pf 1107), ncafe.lua:199-228 (asks for the list again). C# build notes
  * (VisitCafeFeature.cs): system furniture (objId below 1000) must not be sent,
  * the client builds it; roomgirlslist must be exactly 3 wraps (café, rest,
  * dorm) or the client crashes.
@@ -58,10 +60,12 @@ export function buildNpcCafe(
   comfort: number,
 ): { roleName: string; house: HouseData; cafe: HouseCafeSnapshot } {
   const index = npcCafeIndex(roleId);
+  const level = Math.min(30, Math.max(1, (player.cafe.level ?? 1) + (index % 3) - 1));
 
   const girls = [...player.girls].sort((a, b) => a.girlId - b.girlId);
   const n = girls.length;
-  const count = Math.min(3, n);
+  const limit = CafeCatalog.loadDefault().level(level)?.CafeUnlockNum ?? 1;
+  const count = Math.min(3, limit, n);
   const chosen: { girlId: number; modelId: number }[] = [];
   for (let i = 0; i < count; i++) {
     const girl: GirlState = girls[(index + i) % n]!;
@@ -76,14 +80,13 @@ export function buildNpcCafe(
     ...room,
     girlIds: room.roomId === 1 ? chosen.map((girl) => girl.girlId) : [],
     friendGirlId: 0,
-    furnitureIds: [...room.furnitureIds],
+    furnitureIds: room.furnitureIds.filter((objId) => objId >= 1000),
   }));
 
   const themes: HouseThemeState[] = (player.cafe.themes ?? []).map((theme) => ({
     ...theme,
   }));
 
-  const level = Math.min(30, Math.max(1, (player.cafe.level ?? 1) + (index % 3) - 1));
   const hot = 100 + ((index * 37) % 400);
 
   const cafe: HouseCafeSnapshot = {
