@@ -253,18 +253,18 @@ function itemCount(player: Player, gdpl: readonly number[]): number {
 }
 
 describe("girl birthday present (LuaCall 136)", () => {
-  it("uses the game day that turns at 04:00 UTC+8 and the year of that day", () => {
-    expect(girlBirthdayDate(Date.UTC(2026, 11, 1, 20))).toEqual({
+  it("uses the UTC+8 calendar date, the zone the client shifts to after login", () => {
+    expect(girlBirthdayDate(Date.UTC(2026, 11, 1, 16))).toEqual({
       year: 2026,
       month: 12,
       day: 2,
     });
-    expect(girlBirthdayDate(Date.UTC(2026, 11, 1, 19, 59, 59))).toEqual({
+    expect(girlBirthdayDate(Date.UTC(2026, 11, 1, 15, 59, 59))).toEqual({
       year: 2026,
       month: 12,
       day: 1,
     });
-    expect(girlBirthdayDate(Date.UTC(2026, 11, 31, 20))).toEqual({
+    expect(girlBirthdayDate(Date.UTC(2026, 11, 31, 16))).toEqual({
       year: 2027,
       month: 1,
       day: 1,
@@ -278,7 +278,7 @@ describe("girl birthday present (LuaCall 136)", () => {
     };
     const paid: unknown[] = [];
     const grant = (awards: unknown) => paid.push(awards);
-    expect(claimGirlBirthday(player, 10, Date.UTC(2026, 11, 1, 19, 59), grant)).toBe(
+    expect(claimGirlBirthday(player, 10, Date.UTC(2026, 11, 1, 15, 59), grant)).toBe(
       "not_birthday",
     );
     expect(claimGirlBirthday(player, 2, Date.UTC(2026, 11, 28, 2), grant)).toBe(
@@ -290,7 +290,7 @@ describe("girl birthday present (LuaCall 136)", () => {
     );
     expect(paid).toEqual([]);
     player.taskValues[girlBirthdayTaskKey(10)] = 2025;
-    const row = claimGirlBirthday(player, 10, Date.UTC(2026, 11, 1, 20), grant);
+    const row = claimGirlBirthday(player, 10, Date.UTC(2026, 11, 1, 16), grant);
     expect(row).toMatchObject({ girlId: 10, month: 12, day: 2 });
     expect(paid).toEqual([GIRL_BIRTHDAYS.find((entry) => entry.girlId === 10)!.awards]);
     expect(player.taskValues[girlBirthdayTaskKey(10)]).toBe(2026);
@@ -460,4 +460,22 @@ describe("Oath task values (LuaCall 235, 239)", () => {
       await f.cleanup();
     }
   }, 20_000);
+});
+
+describe("girl birthday present date (UTC+8)", () => {
+  it("is paid at 2026-12-01T16:30Z (12-02 00:30 UTC+8) and refused at 2026-12-02T16:30Z", () => {
+    const player = {
+      girls: [{ girlId: 10 }],
+      taskValues: {} as Record<string, number>,
+    };
+    const paid: unknown[] = [];
+    const grant = (awards: unknown) => paid.push(awards);
+    expect(
+      claimGirlBirthday(player, 10, Date.parse("2026-12-02T16:30:00Z"), grant),
+    ).toBe("not_birthday");
+    expect(
+      claimGirlBirthday(player, 10, Date.parse("2026-12-01T16:30:00Z"), grant),
+    ).toMatchObject({ girlId: 10 });
+    expect(paid).toHaveLength(1);
+  });
 });
