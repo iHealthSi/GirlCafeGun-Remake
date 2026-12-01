@@ -462,6 +462,10 @@ import {
   type ClubState,
 } from "../game-data/club-data.js";
 import {
+  claimSudokuBoard,
+  type SudokuClaimRefusal,
+} from "../game-data/birthday-board-claims.js";
+import {
   ACHIEVEMENT_TASK_GROUP,
   achievementProgress,
   ACTIVITY_ACHIEVEMENT_TASK_GROUP,
@@ -1303,6 +1307,17 @@ export interface AchievementAwardResult {
   group: number;
   achievementId: number;
   awards: readonly BaseAward[];
+  updatedItems: InventoryItemState[];
+  updatedMoney: MoneyState[];
+  updatedGirls: GirlState[];
+}
+
+export interface SudokuBoardClaimResult {
+  player: Player;
+  /** Null when the claim was refused; the save is then unchanged. */
+  claimed: { indices: number[]; awards: BaseAward[] } | null;
+  refusal: SudokuClaimRefusal | null;
+  changedTaskIds: number[];
   updatedItems: InventoryItemState[];
   updatedMoney: MoneyState[];
   updatedGirls: GirlState[];
@@ -2375,7 +2390,12 @@ function awardMoneyId(genre: number, detail: number): number | null {
  * A claim must not pay an AutoUse item that this server has no rule for: it
  * would stay in the inventory as a stack that does nothing.
  */
-function isGrantableAward([genre, detail, particular, level]: BaseAward): boolean {
+export function isGrantableAward([
+  genre,
+  detail,
+  particular,
+  level,
+]: BaseAward): boolean {
   if (awardMoneyId(genre, detail) !== null) return true;
   const effect = AutoUseItemCatalog.loadDefault().effect(
     genre,
@@ -2557,6 +2577,36 @@ interface TowerOutcome {
   experience: PlayerExperienceUpdate | null;
   /** Something the log should show (a walk cut short), not sent to the client. */
   note?: Record<string, unknown>;
+  /** Domain events of the request, dispatched inside the store update. */
+  events?: DomainEvent[];
+}
+
+/** The girls of the cards (a card's detail is its girl). */
+function cardGirlIds(player: Player, guids: readonly number[]): number[] {
+  const girlIds = new Set<number>();
+  for (const guid of guids) {
+    const card = player.inventory.find(
+      (item) => item.guid === guid && item.genre === 1,
+    );
+    if (card) girlIds.add(card.detail);
+  }
+  return [...girlIds];
+}
+
+/**
+ * A won, non-story tower stage counts for the birthday board missions (types 103,
+ * 105 and 147). A resent pass answers from the cached reply and never gets here.
+ */
+function towerCleared(
+  player: Player,
+  outcome: TowerOutcome,
+  run: { activityType: number; cardGuids: readonly number[] },
+): void {
+  (outcome.events ??= []).push({
+    type: "tower.cleared",
+    activityType: run.activityType,
+    girlIds: cardGirlIds(player, run.cardGuids),
+  });
 }
 
 function towerTask(player: Player, group: number, key: number): number {
@@ -2919,6 +2969,7 @@ function applyEventTowerRequest(
         outcome.experience = applyPlayerExperience(player, level.masterExp);
         if (outcome.experience.vigourRecovery > 0) outcome.moneyIds.add(MONEY_VIGOUR);
       }
+      if (level.type !== 2) towerCleared(player, outcome, run);
       if (level.type !== 2 && run.cardGuids.length > 0) {
         try {
           promiseFightProgress(
@@ -3515,6 +3566,7 @@ function applyCardTowerRequest(
         countMoney(awards);
         setEpBit({ diff: level.node, levelId: level.levelId });
         consumeBuffs(3);
+        towerCleared(player, outcome, run);
         recordTowerFight(player, run);
         if (chosen()?.type === CARD_TYPE.sp) endRound(level.node);
         else deal();
@@ -5114,6 +5166,7 @@ function applyNamedTowerRequest(
         outcome.experience = applyPlayerExperience(player, level.masterExp);
         if (outcome.experience.vigourRecovery > 0) outcome.moneyIds.add(MONEY_VIGOUR);
       }
+      if (level.type !== 2) towerCleared(player, outcome, run);
       if (level.type !== 2 && run.cardGuids.length > 0)
         recordTowerFight(player, {
           id: run.id,
@@ -5908,13 +5961,20 @@ function reconcileMaximumFightPower(player: Player): boolean {
   return true;
 }
 
+/**
+ * Takes the pull's price. Returns the diamond price that a ticket replaced (0 when
+ * the pull was paid in money): the board's help text says that a Supply Permit or
+ * Weapon Supply Request counts for the Earth Coin mission (type 149) at 150 / 1500
+ * (character pools) and 90 / 900 (weapon pools); the tables give the same
+ * ExchangeRate x 1 or x 10 (gacha.txt).
+ */
 function deductGachaCost(
   player: Player,
   pool: GachaPool,
   ten: boolean,
   updatedItemGuids: Set<number>,
   updatedMoneyIds: Set<number>,
-): void {
+): number {
   const itemCost = ten ? pool.costTen : pool.costOne;
   if (itemCost) {
     const [genre, detail, particular, templateLevel, count] = itemCost;
@@ -5929,7 +5989,7 @@ function deductGachaCost(
     if (ticket) {
       ticket.count -= count;
       updatedItemGuids.add(ticket.guid);
-      return;
+      return pool.exchangeRate * (ten ? 10 : 1);
     }
     if (pool.cashType === 1) {
       throw new InsufficientGachaCurrencyError(pool.id);
@@ -5953,7 +6013,7 @@ function deductGachaCost(
       paid.count -= paidCost;
       updatedMoneyIds.add(MONEY_PAY_DIAMOND);
     }
-    return;
+    return 0;
   }
 
   if (pool.cashType > 1) {
@@ -5964,7 +6024,7 @@ function deductGachaCost(
     }
     money.count -= required;
     updatedMoneyIds.add(pool.cashType);
-    return;
+    return 0;
   }
 
   throw new InsufficientGachaCurrencyError(pool.id);
@@ -6751,14 +6811,8 @@ function girlMissionFightProgress(
   now: number,
 ): void {
   if (!fight) return;
-  const girlIds = new Set<number>();
-  for (const guid of fight.cardGuids) {
-    const card = player.inventory.find(
-      (item) => item.guid === guid && item.genre === 1,
-    );
-    if (card) girlIds.add(card.detail);
-  }
-  for (const girlId of girlIds) girlMissionProgress(player, "fight", girlId, now);
+  for (const girlId of cardGirlIds(player, fight.cardGuids))
+    girlMissionProgress(player, "fight", girlId, now);
 }
 
 /** Counts an action for the day's girl mission; true when a task value changed. */
@@ -6855,8 +6909,18 @@ export class MomentSelectionError extends Error {
   }
 }
 
+type RepositoryStore = Pick<JsonStore<PersistedState>, "read" | "update" | "snapshot">;
+
+/** Free plus paid diamonds (money 3 and 12) of a player. */
+function diamondTotal(player: Player): number {
+  let total = 0;
+  for (const { id, count } of player.money)
+    if (id === MONEY_DIAMOND || id === MONEY_PAY_DIAMOND) total += count;
+  return total;
+}
+
 export class PlayerRepository {
-  readonly #store: JsonStore<PersistedState>;
+  readonly #store: RepositoryStore;
   readonly #defaults: AppConfig["playerDefaults"];
   readonly #logger: Logger;
   readonly #welcomeGifts: boolean;
@@ -6869,7 +6933,32 @@ export class PlayerRepository {
     logger,
     welcomeGifts = false,
   }: PlayerRepositoryOptions) {
-    this.#store = store;
+    // One place counts the diamonds spent (birthday board type 149, C#
+    // `spent:FreeDiamond + spent:PayDiamond`): every update compares the
+    // balance of each player before and after its mutator. A refused (thrown)
+    // update dispatches nothing.
+    this.#store = {
+      read: (reader) => store.read(reader),
+      snapshot: () => store.snapshot(),
+      update: (mutator) =>
+        store.update(async (draft) => {
+          const before = new Map<string, number>();
+          for (const [account, player] of Object.entries(draft.players))
+            before.set(account, diamondTotal(player));
+          const result = await mutator(draft);
+          for (const [account, player] of Object.entries(draft.players)) {
+            const spent =
+              (before.get(account) ?? diamondTotal(player)) - diamondTotal(player);
+            if (spent > 0)
+              this.#activities.dispatch(
+                player,
+                [{ type: "diamonds.spent", amount: spent }],
+                Date.now(),
+              );
+          }
+          return result;
+        }),
+    };
     this.#defaults = defaults;
     this.#logger = logger;
     this.#welcomeGifts = welcomeGifts;
@@ -7220,6 +7309,8 @@ export class PlayerRepository {
           now,
         );
       }
+      // Birthday board type 51 counts every head pat, also at the affection cap.
+      this.#activities.dispatch(player, [{ type: "girl.head_patted", girlId }], now);
       incrementDailyMissionProgress(player, 105, 1, now);
       girlMissionProgress(player, "headpat", girlId, now);
       const completedTaskIds = promiseIncrement(player, "TouchHead", girlId, 1);
@@ -9115,7 +9206,7 @@ export class PlayerRepository {
       this.#activities.dispatch(
         player,
         [
-          { type: "girl.training_finished", girlId },
+          { type: "girl.training_finished", girlId, trainingId: config.type },
           { type: "girl.affection_changed", girlId, level: girl.level },
         ],
         now,
@@ -9785,6 +9876,64 @@ export class PlayerRepository {
       group,
       achievementId,
       awards,
+      updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
+      updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
+      updatedGirls: snapshot.girls.filter(({ girlId }) => updatedGirlIds.has(girlId)),
+    };
+  }
+
+  /**
+   * Claims lines of a sudoku board (NormalActivityGetAward with nIndex): the 15
+   * girl birthday boards and Sandbox Deduction. A refusal leaves the save
+   * unchanged and returns the reason.
+   */
+  async claimSudokuBoard(
+    account: string,
+    request: { activityId: number; index: number | undefined; getAll: boolean },
+    now = Date.now(),
+  ): Promise<SudokuBoardClaimResult> {
+    const catalog = ActivityAchievementCatalog.loadDefault();
+    const updatedItemGuids = new Set<number>();
+    const updatedMoneyIds = new Set<number>();
+    const updatedGirlIds = new Set<number>();
+    let player: Player | undefined;
+    let claimed: SudokuBoardClaimResult["claimed"] = null;
+    let refusal: SudokuClaimRefusal | null = null;
+    const changedTaskIds: number[] = [];
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const before = { ...player.taskValues };
+      reconcileEightDaySignUp(player);
+      const result = claimSudokuBoard(
+        player,
+        catalog,
+        request,
+        now,
+        (awards) => {
+          grantAwards(player as Player, awards, updatedItemGuids, updatedMoneyIds);
+          const reconciliation = reconcileGirlAppearanceState(
+            player as Player,
+            updatedItemGuids,
+          );
+          for (const girlId of reconciliation.updatedGirlIds)
+            updatedGirlIds.add(girlId);
+        },
+        isGrantableAward,
+      );
+      if (result.ok) claimed = { indices: result.indices, awards: result.awards };
+      else refusal = result.reason;
+      for (const key of Object.keys(player.taskValues))
+        if (player.taskValues[key] !== before[key]) changedTaskIds.push(Number(key));
+      changedTaskIds.sort((left, right) => left - right);
+    });
+    if (!player) throw new Error(`Failed to claim sudoku board: ${account}`);
+    const snapshot = structuredClone(player);
+    return {
+      player: snapshot,
+      claimed,
+      refusal,
+      changedTaskIds,
       updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
       updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
       updatedGirls: snapshot.girls.filter(({ girlId }) => updatedGirlIds.has(girlId)),
@@ -10977,7 +11126,18 @@ export class PlayerRepository {
     const roll = await this.#store.update((state) => {
       player = state.players[account];
       if (!player) throw new Error(`Unknown player account: ${account}`);
-      deductGachaCost(player, pool, ten, updatedItemGuids, updatedMoneyIds);
+      const ticketDiamonds = deductGachaCost(
+        player,
+        pool,
+        ten,
+        updatedItemGuids,
+        updatedMoneyIds,
+      );
+      // The balance wrapper sees no diamond leave for a ticket pull: count it here.
+      if (ticketDiamonds > 0)
+        this.#activities.dispatch(player, [
+          { type: "diamonds.spent", amount: ticketDiamonds },
+        ]);
       const roll =
         typeof resolveRoll === "function" ? resolveRoll(player) : resolveRoll;
 
@@ -12760,10 +12920,14 @@ export class PlayerRepository {
       if (experienceUpdate.vigourRecovery > 0) {
         updatedMoneyIds.add(MONEY_VIGOUR);
       }
+      const bountyGirlIds = promiseFight
+        ? cardGirlIds(player, promiseFight.cardGuids)
+        : undefined;
       const bountyEvents: DomainEvent[] = Array.from({ length: runs }, () => ({
         type: "bounty.cleared" as const,
         activityId: level.activityId,
         difficulty: level.difficulty,
+        ...(bountyGirlIds ? { girlIds: bountyGirlIds } : {}),
       }));
       if (energyCost > 0)
         bountyEvents.push({ type: "vigour.spent", amount: energyCost });
@@ -12827,6 +12991,8 @@ export class PlayerRepository {
           const draft = state.players[account];
           if (!draft) throw new Error(`Unknown player account: ${account}`);
           outcome = applyEventTowerRequest(draft, request, catalog, random);
+          if (outcome.events?.length)
+            this.#activities.dispatch(draft, outcome.events, Date.now());
           player = draft;
         });
       }
@@ -12898,6 +13064,8 @@ export class PlayerRepository {
           const draft = state.players[account];
           if (!draft) throw new Error(`Unknown player account: ${account}`);
           outcome = applyNamedTowerRequest(draft, request, catalog, random);
+          if (outcome.events?.length)
+            this.#activities.dispatch(draft, outcome.events, Date.now());
           player = draft;
         });
       }
@@ -13096,6 +13264,9 @@ export class PlayerRepository {
             stars: starMask,
             firstClear,
             assisted,
+            ...(promiseFight
+              ? { girlIds: cardGirlIds(player, promiseFight.cardGuids) }
+              : {}),
           },
         ]);
         incrementDailyMissionProgress(player, 101);

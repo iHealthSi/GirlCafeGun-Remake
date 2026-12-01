@@ -256,6 +256,7 @@ import {
   type PlayerRepository,
   WeaponDecompositionError,
 } from "../persistence/player-repository.js";
+import { isSudokuBoardActivity } from "../game-data/birthday-board-claims.js";
 import { unlockedRikiIds } from "../game-data/riki-codex-data.js";
 import { COMMAND, commandName } from "../protocol/commands.js";
 import {
@@ -2731,6 +2732,64 @@ export function createGatewayServer({
               : {};
           const activityId = Number(parameters.nActivityId);
           const achievementId = Number(parameters.nId);
+          if (parameters.bClickTarget === true) {
+            // Activity 20 cell tap: the client writes task group 27 itself.
+            logger.info("activity.board.cell_tap", {
+              account: context.account,
+              activityId,
+              id: achievementId,
+            });
+            return;
+          }
+          if (
+            isSudokuBoardActivity(activityId) &&
+            typeof parameters.nIndex === "number"
+          ) {
+            const result = await players.claimSudokuBoard(context.account, {
+              activityId,
+              index: parameters.nIndex,
+              getAll: parameters.bGetAll === true,
+            });
+            context.player = result.player;
+            if (result.changedTaskIds.length > 0)
+              sendTaskValues(0, result.player.taskValues);
+            if (result.updatedItems.length > 0) {
+              send(
+                COMMAND.ITEM_UPDATE_NTF,
+                0,
+                makeItemUpdateNotification(result.updatedItems),
+              );
+            }
+            for (const money of result.updatedMoney) {
+              send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+            }
+            sendGirlUpdates(result.updatedGirls);
+            // A refusal still answers, so the board redraws without a pop-up.
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("NormalActivityMsg", {
+                nType: 6,
+                tbReward: (result.claimed?.awards ?? []).map((award) => [...award]),
+              }),
+            );
+            if (result.claimed) {
+              logger.info("activity.board.claimed", {
+                account: context.account,
+                activityId,
+                indices: result.claimed.indices,
+                awards: result.claimed.awards,
+              });
+            } else {
+              logger.warn("activity.board.rejected", {
+                account: context.account,
+                activityId,
+                index: parameters.nIndex,
+                reason: result.refusal,
+              });
+            }
+            return;
+          }
           if (activityId === ENERGY_ACTIVITY_ID) {
             const result = await players.claimEnergyActivity(context.account);
             sendPromiseUpdates(result, true);

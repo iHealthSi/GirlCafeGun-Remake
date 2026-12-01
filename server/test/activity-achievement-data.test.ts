@@ -70,8 +70,9 @@ describe("activity achievement tables", () => {
     // ActivityList rows with Sort != 0 and no end date that have an achievement
     // list: Template2 pages, the Soduku board and the eight-day sign-up.
     expect(catalog.shownActivityIds(now, Math.floor(now / 1_000))).toEqual([
-      2, 3, 14, 15, 16, 20, 29, 108,
+      2, 3, 14, 15, 16, 20, 29, 108, 242,
     ]);
+    // 242 is girl 12's birthday board, open in its yearly window (2026-11-13).
     expect(catalog.activity(2)?.template).toBe(2);
     expect(catalog.activity(20)?.template).toBe(6);
     expect(catalog.activity(29)?.template).toBe(12);
@@ -318,6 +319,7 @@ describe("counted event page achievements", () => {
       countedAchievementIncrement(other(58), {
         type: "girl.training_finished",
         girlId: 7,
+        trainingId: 1,
       }),
     ).toBe(1); // type 29
     expect(
