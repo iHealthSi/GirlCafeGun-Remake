@@ -244,6 +244,14 @@ import {
   makeEightDaySignUpTaskId,
   makeEightDaySignUpTaskValue,
 } from "../game-data/eight-day-sign-up-data.js";
+import {
+  makeRecruitPlanTaskId,
+  RecruitPlanCatalog,
+  recruitDayFlag,
+  recruitPlanBought,
+  setRecruitDayFlag,
+  type RecruitPlan,
+} from "../game-data/recruit-plan-data.js";
 import type {
   GachaAward,
   GachaPool,
@@ -566,6 +574,13 @@ export interface Player {
   promise?: PromiseState;
   /** Card skin, list mark and chat bubble (look-data.ts). */
   profileLook?: ProfileLookState;
+  /** Bought recruit plans by activity id (recruit-plan-data.ts). */
+  recruitPlans?: Record<string, RecruitPlanState>;
+}
+
+export interface RecruitPlanState {
+  /** Game day (dailySignUpOperationalDate) that opened the last plan day. */
+  lastOpenDate: string;
 }
 
 export interface PersistedState {
@@ -815,6 +830,29 @@ export interface CostumePackResult {
   updatedMoney: MoneyState[];
   updatedItems: InventoryEntryState[];
   updatedTaskIds: number[];
+}
+
+export interface RecruitPlanPurchaseResult {
+  player: Player;
+  plan: RecruitPlan;
+  updatedMoney: MoneyState[];
+}
+
+export interface RecruitPlanClaimResult {
+  player: Player;
+  plan: RecruitPlan;
+  days: number[];
+  awards: BaseAward[];
+  updatedItems: InventoryItemState[];
+  updatedMoney: MoneyState[];
+  updatedGirls: GirlState[];
+}
+
+export class RecruitPlanError extends Error {
+  constructor(readonly reason: "unknown_plan" | "not_bought" | "not_claimable") {
+    super(`Recruit plan error: ${reason}`);
+    this.name = "RecruitPlanError";
+  }
 }
 
 export class IBShopError extends Error {
@@ -1696,6 +1734,32 @@ function reconcileEightDaySignUp(
       player.eightDaySignUp.cumulativeDays,
       hasClaimedEightDaySignUpReward(current),
     );
+  }
+}
+
+/** Opens the first locked day of a plan (flag 1) and records the game day. */
+function openNextRecruitPlanDay(
+  player: Player,
+  plan: RecruitPlan,
+  today: string,
+): void {
+  const next = plan.days.find(
+    ({ day }) => recruitDayFlag(player.taskValues, plan, day) === 0,
+  );
+  if (next) setRecruitDayFlag(player.taskValues, plan, next.day, 1);
+  (player.recruitPlans ??= {})[String(plan.id)] = { lastOpenDate: today };
+}
+
+/**
+ * A login on a new game day opens the next day of every bought recruit plan
+ * (recruit-plan-data.ts: "log in for a total of N days").
+ */
+function reconcileRecruitPlans(player: Player, now: number): void {
+  const today = dailySignUpOperationalDate(now);
+  for (const plan of RecruitPlanCatalog.loadDefault().plans()) {
+    if (!recruitPlanBought(player.taskValues, plan)) continue;
+    if (player.recruitPlans?.[String(plan.id)]?.lastOpenDate === today) continue;
+    openNextRecruitPlanDay(player, plan, today);
   }
 }
 
@@ -3940,6 +4004,7 @@ export class PlayerRepository {
       reconcileEnergyActivity(player, now);
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
       reconcileEightDaySignUp(player, now, true);
+      reconcileRecruitPlans(player, now);
       reconcileBounty(player, now);
       reconcileChapterStarTaskValues(player);
       reconcileMaximumFightPower(player);
@@ -5459,6 +5524,115 @@ export class PlayerRepository {
       updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
       updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
       updatedTaskIds: [...updatedTaskIds],
+    };
+  }
+
+  /**
+   * Buys the recruit plan of a PurchaseIBShop pack (DoRecharge Type 1) for
+   * Earth Coins, once per account: sets the plan's bought flag and buy time,
+   * the pack's purchase count, and opens day 1 (recruit-plan-data.ts).
+   */
+  async buyRecruitPlan(
+    account: string,
+    packId: number,
+    now = Date.now(),
+    catalog = RecruitPlanCatalog.loadDefault(),
+  ): Promise<RecruitPlanPurchaseResult> {
+    const plan = catalog.planForPack(packId);
+    if (!plan) throw new IBShopError("unknown_item");
+    let player: Player | undefined;
+    const updatedMoneyIds = new Set<number>();
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const ibTaskId = String(makeIBShopTaskId(plan.packId));
+      if (
+        (player.taskValues[ibTaskId] ?? 0) >= 1 ||
+        recruitPlanBought(player.taskValues, plan)
+      ) {
+        throw new IBShopError("limit_reached");
+      }
+      try {
+        deductShopMoney(player, MONEY_DIAMOND, plan.cost, updatedMoneyIds);
+      } catch (error) {
+        if (error instanceof ShopError) throw new IBShopError("insufficient_diamonds");
+        throw error;
+      }
+      player.taskValues[ibTaskId] = 1;
+      player.taskValues[String(makeRecruitPlanTaskId(plan.buyFlagTask))] = 1;
+      player.taskValues[String(makeRecruitPlanTaskId(plan.buyTimeTask))] = Math.floor(
+        now / 1000,
+      );
+      openNextRecruitPlanDay(player, plan, dailySignUpOperationalDate(now));
+      incrementDailyMissionProgress(player, 108, 1, now);
+    });
+    if (!player) throw new Error(`Failed to buy recruit plan: ${account}`);
+    const snapshot = structuredClone(player);
+    this.#logger.info("player.ib_shop.recruit_plan_bought", {
+      account,
+      packId: plan.packId,
+      activityId: plan.id,
+      cost: plan.cost,
+    });
+    return {
+      player: snapshot,
+      plan,
+      updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
+    };
+  }
+
+  /**
+   * LuaCall 386: claims one open day of a bought recruit plan, or with
+   * `all` every open day, and marks it claimed (flag 2).
+   */
+  async claimRecruitPlanDays(
+    account: string,
+    activityId: number,
+    day: number,
+    all: boolean,
+    catalog = RecruitPlanCatalog.loadDefault(),
+  ): Promise<RecruitPlanClaimResult> {
+    const plan = catalog.plan(activityId);
+    if (!plan) throw new RecruitPlanError("unknown_plan");
+    let player: Player | undefined;
+    const days: number[] = [];
+    const awards: BaseAward[] = [];
+    const updatedItemGuids = new Set<number>();
+    const updatedMoneyIds = new Set<number>();
+    const updatedGirlIds = new Set<number>();
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      if (!recruitPlanBought(player.taskValues, plan))
+        throw new RecruitPlanError("not_bought");
+      for (const entry of plan.days) {
+        if (!all && entry.day !== day) continue;
+        if (recruitDayFlag(player.taskValues, plan, entry.day) !== 1) continue;
+        days.push(entry.day);
+        awards.push(...entry.awards.map((award) => [...award] as BaseAward));
+      }
+      if (days.length === 0) throw new RecruitPlanError("not_claimable");
+      for (const claimed of days)
+        setRecruitDayFlag(player.taskValues, plan, claimed, 2);
+      grantAwards(player, awards, updatedItemGuids, updatedMoneyIds);
+      const girls = reconcileGirlAppearanceState(player, updatedItemGuids);
+      for (const girlId of girls.updatedGirlIds) updatedGirlIds.add(girlId);
+    });
+    if (!player) throw new Error(`Failed to claim recruit plan: ${account}`);
+    const snapshot = structuredClone(player);
+    this.#logger.info("player.recruit_plan.claimed", {
+      account,
+      activityId: plan.id,
+      days,
+    });
+    return {
+      player: snapshot,
+      plan,
+      days,
+      awards,
+      updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
+      updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
+      updatedGirls: snapshot.girls.filter(({ girlId }) => updatedGirlIds.has(girlId)),
     };
   }
 
