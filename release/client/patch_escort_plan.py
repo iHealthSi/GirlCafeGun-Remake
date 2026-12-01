@@ -25,8 +25,9 @@ lua.u, NormalActivityConfig.lua: CheckTime opens activity 149 (ActivityList Time
 first 30 days after the save was made, and after that only while a bought plan has days left (template 26 rule
 at the end of CheckTime). Alex (2026-12-02): no time limit. A recruit plan (template 26) whose pack costs Earth
 Coins now stays open until its last day is claimed; any other plan keeps the stock check (EarthCoinPlanOpen
-returns nil; pcall: an error keeps the stock check too). patch_birthday_boards.py adds a line after the same two
-lines of CheckTime; both keep the anchor, so the order of the two recipes does not matter.
+returns nil; pcall: an error keeps the stock check too). The block goes in front of the time checks (lines 3-4
+of CheckTime); patch_birthday_boards.py inserts after lines 1-2, so the order of the two recipes does not matter
+and each recipe's lines stay where its test looks for them.
 """
 import copy
 
@@ -53,16 +54,19 @@ TIMER_NEW = TIMER_OLD + (
     '\t\tself.nTimer = nil;\n'
     '\t\treturn\n'
     '\tend\n')
+# Lines 3-4 of CheckTime (unique in the file): patch_birthday_boards.py inserts after lines 1-2 and its test wants
+# its line right after them, so this block goes in front of the time checks instead.
 CHECK_TIME_OLD = (
-    'function NormalActivityConfig:CheckTime( tbConfig, bShowTime )\n'
-    '    if not tbConfig then return false end\n'
+    '    local nTime = GetTime();--当前时间\n'
+    '    if not tbConfig.nTimeMode or tbConfig.nTimeMode == 0 then--时间段\n'
 )
-CHECK_TIME_NEW = CHECK_TIME_OLD + (
+CHECK_TIME_BLOCK = (
     '    if tbConfig.nTemplate == 26 then -- offline: a recruit plan sold for Earth Coins has no time limit\n'
     '        local bOk, bOpen = pcall(self.EarthCoinPlanOpen, self, tbConfig)\n'
     '        if bOk and bOpen ~= nil then return bOpen end\n'
     '    end\n'
 )
+CHECK_TIME_NEW = CHECK_TIME_BLOCK + CHECK_TIME_OLD
 CONFIG_FUNCTIONS = '''
 
 -- Offline (gcg2, patch_escort_plan.py): a recruit plan (template 26) whose pack costs Earth Coins

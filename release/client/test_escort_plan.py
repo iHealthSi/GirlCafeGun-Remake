@@ -221,8 +221,7 @@ def run_bundle(built):
     for name, script in scripts_from_bundle(built).items():
         text = script.decode('utf8')
         if name == g.CONFIG_NAME:
-            # The birthday recipe may add its line after the same anchor; the change itself must be there.
-            assert g.CHECK_TIME_NEW.split('\n', 2)[2] in text, 'NormalActivityConfig.lua lacks the Escort Plan change'
+            assert g.CHECK_TIME_NEW in text, 'NormalActivityConfig.lua lacks the Escort Plan change'
             for args, _, want in CONFIG_CASES:
                 assert replay_config(text, *args) == want, (args, replay_config(text, *args))
             continue
