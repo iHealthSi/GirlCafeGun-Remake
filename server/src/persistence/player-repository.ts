@@ -5989,7 +5989,9 @@ function deductGachaCost(
     if (ticket) {
       ticket.count -= count;
       updatedItemGuids.add(ticket.guid);
-      return pool.exchangeRate * (ten ? 10 : 1);
+      // A ticket stands for diamonds only in a pool that also sells the pull for
+      // diamonds (CashType 0); ticket-only pools (CashType 1) count nothing.
+      return pool.cashType === 0 ? pool.exchangeRate * (ten ? 10 : 1) : 0;
     }
     if (pool.cashType === 1) {
       throw new InsufficientGachaCurrencyError(pool.id);

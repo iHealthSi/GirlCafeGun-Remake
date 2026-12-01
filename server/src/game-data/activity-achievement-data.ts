@@ -568,7 +568,12 @@ export function reconcileBirthdayBoards(
     for (let index = 0; index <= board.lines; index += 1) {
       clear(String(makeAchievementTaskId(SUDOKU_MARK_TASK_GROUP, markBase + index)));
     }
-    for (const achievementId of catalog.activityAchievementIds(board.activityId)) {
+    // Only the board's own cells (its SodukuActivity rows): ActivityTemplate5 has a
+    // stray row with id 277 (Darwin Test missions 2701-2720) that must not reset.
+    const cells = new Set(
+      catalog.sudokuLines(board.activityId).flatMap((line) => line.achievementIds),
+    );
+    for (const achievementId of cells) {
       clear(
         String(makeAchievementTaskId(ACTIVITY_ACHIEVEMENT_TASK_GROUP, achievementId)),
       );
