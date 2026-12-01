@@ -238,12 +238,3 @@ export function setRecruitDayFlag(
   const value = taskValues[taskId] ?? 0;
   taskValues[taskId] = ((value & ~(3 << shift)) | (flag << shift)) >>> 0;
 }
-
-/** Task ids the server owns for a plan (the client may not write them). */
-export function recruitPlanServerTasks(plan: RecruitPlan): number[] {
-  const award =
-    plan.awardFlagTask < RECRUIT_PLAN_BIT_FLAGS_FROM
-      ? plan.days.map(({ day }) => plan.awardFlagTask + day - 1)
-      : [plan.awardFlagTask];
-  return [plan.buyFlagTask, plan.buyTimeTask, ...award];
-}
