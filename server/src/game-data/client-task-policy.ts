@@ -98,7 +98,11 @@ const CLIENT_GROUPS: ReadonlyMap<number, (taskId: number) => boolean> = new Map(
   [68, only(1001)],
   [65, anyTask], // Online_CoopEvent.TaskGroup
   [72, anyTask], // OriginalLogic.TASK_GID
-  [73, anyTask], // FundActivityLogic, RecruitKRLogic, WeaponWeeklyCardLogic red flags
+  // FundActivityLogic 104, WeaponWeeklyCardLogic 224 and RecruitKRLogic red flags
+  // (TenDaysRecruit RedFlagTask, 500-599). TenDaysRecruit BuyFlagTask (600-649),
+  // BuyTimeTask (650-699) and AwardFlagTask (700-999) are the server's
+  // (recruit-plan-data.ts); RecruitKRLogic:SetBuyFlag has no client caller.
+  [73, (taskId: number) => taskId < 600 || taskId > 999],
   [75, anyTask], // GameManager.ADJUST_TASK_GROUP
   [81, only(30301)], // UI_2ndAnniversaryBoard.HasReadOpenCartoon; the anniversary records are the server's
   [82, anyTask], // OnlineTeamBattle.GID
