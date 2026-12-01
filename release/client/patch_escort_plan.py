@@ -18,6 +18,15 @@ UI_RecruitCommon.lua (the same screen of the other plans):
   sprite of the prefab) shows the Earth Coin icon (MoneyDef 3) instead. pcall: a missing node leaves the stock
   look.
 - ClickBuyBtn: asks "Buy this plan for N Earth Coins?" before IBLogic:DoBuyBox. Stock buys on the first tap.
+- ShowTimer: an Earth Coin plan has no time limit (below), so the screen hides its countdown; the help button
+  stays until the plan is bought.
+
+lua.u, NormalActivityConfig.lua: CheckTime opens activity 149 (ActivityList TimeMode 1, EndTime 30) only for the
+first 30 days after the save was made, and after that only while a bought plan has days left (template 26 rule
+at the end of CheckTime). Alex (2026-12-02): no time limit. A recruit plan (template 26) whose pack costs Earth
+Coins now stays open until its last day is claimed; any other plan keeps the stock check (EarthCoinPlanOpen
+returns nil; pcall: an error keeps the stock check too). patch_birthday_boards.py adds a line after the same two
+lines of CheckTime; both keep the anchor, so the order of the two recipes does not matter.
 """
 import copy
 
@@ -31,7 +40,41 @@ EARTH_COINS = '-2'
 # 0-based columns of PurchaseIBShop.txt (header row 3)
 ID, GDPL, CURRENCY, COST_COL, UNIT, LIMIT_TYPE, LIMIT_TIMES = 0, 8, 9, 10, 11, 20, 21
 
-LUA_NAMES = {'UI_RecruitKR.lua', 'UI_RecruitCommon.lua'}
+UI_NAMES = {'UI_RecruitKR.lua', 'UI_RecruitCommon.lua'}
+CONFIG_NAME = 'NormalActivityConfig.lua'
+LUA_NAMES = UI_NAMES | {CONFIG_NAME}
+
+TIMER_OLD = 'function tbClass:ShowTimer()\n'
+TIMER_NEW = TIMER_OLD + (
+    '\tif self:GiftCostsEarthCoins(RecruitKRLogic:GetGiftId(self.nId)) then -- offline: no time limit, no countdown\n'
+    '\t\tself.transRootTime.gameObject:SetActive(false);\n'
+    '\t\tself.btnHelp.gameObject:SetActive(not self:IsActived());\n'
+    '\t\tGame.Timer.Delete(self.nTimer);\n'
+    '\t\tself.nTimer = nil;\n'
+    '\t\treturn\n'
+    '\tend\n')
+CHECK_TIME_OLD = (
+    'function NormalActivityConfig:CheckTime( tbConfig, bShowTime )\n'
+    '    if not tbConfig then return false end\n'
+)
+CHECK_TIME_NEW = CHECK_TIME_OLD + (
+    '    if tbConfig.nTemplate == 26 then -- offline: a recruit plan sold for Earth Coins has no time limit\n'
+    '        local bOk, bOpen = pcall(self.EarthCoinPlanOpen, self, tbConfig)\n'
+    '        if bOk and bOpen ~= nil then return bOpen end\n'
+    '    end\n'
+)
+CONFIG_FUNCTIONS = '''
+
+-- Offline (gcg2, patch_escort_plan.py): a recruit plan (template 26) whose pack costs Earth Coins
+-- (PurchaseIBShop Currency -2) stays open until its last day is claimed, with no time limit.
+-- nil for any other plan: CheckTime then runs its stock check.
+function NormalActivityConfig:EarthCoinPlanOpen(tbConfig)
+    local tbPlan = RecruitKRLogic:GetConfig(tbConfig.nId)
+    local tbGift = tbPlan and tbPlan.nGiftId and IBLogic:GetIBShopInfo(tbPlan.nGiftId)
+    if not tbGift or tbGift.Currency ~= -2 then return nil end
+    return not RecruitKRLogic:IsGetAllReward(tbConfig.nId)
+end
+'''
 
 PRICE_OLD = '\t\tself.txtBuyNum.text = IBLogic:GetGiftPrice(RecruitKRLogic:GetGiftId(self.nId))\n'
 PRICE_NEW = PRICE_OLD + '\t\tself:ShowGiftCurrency() -- offline: Earth Coin price sign\n'
@@ -80,12 +123,18 @@ def replace_one(text, old, new):
 
 
 def lua_script(name, data):
-    """UI_RecruitKR.lua, UI_RecruitCommon.lua: Earth Coin price sign and a confirm before buying."""
+    """UI_RecruitKR.lua, UI_RecruitCommon.lua: Earth Coin price sign, a confirm before buying, no countdown.
+    NormalActivityConfig.lua: an Earth Coin plan has no time limit."""
     assert name in LUA_NAMES, name
     text = data.decode('utf8').replace('\r\n', '\n')
+    if name == CONFIG_NAME:
+        assert 'EarthCoinPlanOpen' not in text, 'already patched'
+        text = replace_one(text, CHECK_TIME_OLD, CHECK_TIME_NEW)
+        return (text.rstrip('\n') + '\n' + CONFIG_FUNCTIONS).encode('utf8')
     assert 'GiftCostsEarthCoins' not in text, 'already patched'
     text = replace_one(text, PRICE_OLD, PRICE_NEW)
     text = replace_one(text, BUY_OLD, BUY_NEW)
+    text = replace_one(text, TIMER_OLD, TIMER_NEW)
     return (text.rstrip('\n') + '\n' + FUNCTIONS).encode('utf8')
 
 
