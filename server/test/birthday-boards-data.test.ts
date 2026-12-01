@@ -174,6 +174,19 @@ describe("birthday board yearly reset", () => {
       achievementProgress(target.taskValues[cellKey(lineCells(252, 1)[0]!)] ?? 0),
     ).toBeGreaterThan(0);
   });
+
+  it("clears only the board's own cells, not ActivityTemplate5 missions under the same id (277)", () => {
+    // ActivityTemplate5.txt has a stray row with id 277 that lists the Darwin
+    // Test missions 2701-2720; board 277 (girl 3) opens 2027-03-16 04:00 UTC+8.
+    const now = Date.parse("2027-03-20T10:00:00Z");
+    const target = player();
+    target.taskValues[cellKey(2701)] = 7;
+    completeCells(target, lineCells(277, 0));
+    reconcileBirthdayBoards(target, catalog, now);
+    expect(target.taskValues[cellKey(2701)]).toBe(7);
+    for (const id of lineCells(277, 0))
+      expect(target.taskValues[cellKey(id)] ?? 0).toBe(0);
+  });
 });
 
 describe("sudoku board claims", () => {

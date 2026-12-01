@@ -240,6 +240,40 @@ describe("birthday board counters", () => {
     expect(current.inventory.find(({ guid }) => guid === 900_002)?.count).toBe(0);
     expect(progress(current, cell)).toBe(3_000);
     expect(pool.exchangeRate * 10).toBe(1_500);
+    expect(pool.cashType).toBe(0);
+  });
+
+  it("a ticket pull in a ticket-only pool (CashType 1) counts nothing (type 149)", async () => {
+    at("2026-06-14T04:00:00Z"); // board 401
+    const { repository, store } = await fixture();
+    const gachaCatalog = GachaCatalog.loadDefault();
+    const pool = gachaCatalog.get(666)!;
+    expect(pool.cashType).toBe(1);
+    const [genre, detail, particular, level, count] = pool.costTen!;
+    await store.update((state) =>
+      addItem(
+        state.players[account]!,
+        900_003,
+        [genre, detail, particular, level],
+        count,
+      ),
+    );
+    await repository.performGacha(
+      account,
+      pool,
+      true,
+      gachaCatalog.roll(
+        666,
+        true,
+        { pity: 0, upPity: 0, total: 0 },
+        new Set(),
+        [],
+        () => 0,
+      ),
+    );
+    const current = repository.get(account)!;
+    expect(current.inventory.find(({ guid }) => guid === 900_003)?.count).toBe(0);
+    expect(progress(current, cellOfType(401, 149))).toBe(0);
   });
 });
 
