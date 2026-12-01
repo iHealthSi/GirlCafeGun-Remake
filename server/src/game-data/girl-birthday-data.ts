@@ -71,19 +71,18 @@ export function girlBirthdayTaskKey(girlId: number): string {
 }
 
 /**
- * The calendar date the birthday check uses: the game day, which turns at 04:00
- * UTC+8 (`GetLocalDay4AM`, lib.lua:1705-1710, with ServerStatus.Zone 8).
- * [INFER] The client itself compares the phone's local date (`os.date` in
- * `GirlCommon.IsGirlBirthday`, girlcommon.lua:1427-1438; year from `Time2Date`,
- * lib.lua:1748-1752); the server cannot see the phone's zone. The game day equals
- * the local date of a phone at UTC+4.
+ * The calendar date the birthday check uses: the UTC+8 wall-clock date. The client
+ * compares `os.date` (`GirlCommon.IsGirlBirthday`, girlcommon.lua:1427-1438), and
+ * after login it shifts os.time and os.date to the server zone, which is 8
+ * (preload.lua:246-282, `__doEntryMain` 340-360; save field `serverZone`), so the
+ * phone's own zone does not matter.
  */
 export function girlBirthdayDate(nowMs: number): {
   year: number;
   month: number;
   day: number;
 } {
-  const shifted = new Date(nowMs + 4 * 3_600_000);
+  const shifted = new Date(nowMs + 8 * 3_600_000);
   return {
     year: shifted.getUTCFullYear(),
     month: shifted.getUTCMonth() + 1,
