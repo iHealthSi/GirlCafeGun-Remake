@@ -9,6 +9,8 @@ export interface LevelClearedEvent {
   story?: boolean;
   /** True when a helper (AssistId above 0) fought along: AchieveType 109 counts it. */
   assisted?: boolean;
+  /** The girls of the cards that fought (a card's detail is its girl); omitted when unknown. */
+  girlIds?: readonly number[];
 }
 
 export interface PlayerLevelChangedEvent {
@@ -36,9 +38,30 @@ export interface GirlGiftSentEvent {
   count: number;
 }
 
+/** A girl trained; `trainingId` is the training type (1 = 1 hour ... 4 = 8 hours). */
 export interface GirlTrainingFinishedEvent {
   type: "girl.training_finished";
   girlId: number;
+  trainingId: number;
+}
+
+/** A successful head pat, also when the girl is at the affection cap. */
+export interface GirlHeadPattedEvent {
+  type: "girl.head_patted";
+  girlId: number;
+}
+
+/** A won, non-story stage of an event tower. */
+export interface TowerClearedEvent {
+  type: "tower.cleared";
+  activityType: number;
+  girlIds?: readonly number[];
+}
+
+/** Free and paid diamonds (money 3 and 12) left the wallet. */
+export interface DiamondsSpentEvent {
+  type: "diamonds.spent";
+  amount: number;
 }
 
 export interface VigourSpentEvent {
@@ -50,6 +73,7 @@ export interface BountyClearedEvent {
   type: "bounty.cleared";
   activityId: number;
   difficulty: number;
+  girlIds?: readonly number[];
 }
 
 export interface CoffeeSoldEvent {
@@ -107,6 +131,9 @@ export type DomainEvent =
   | GirlAffectionChangedEvent
   | GirlGiftSentEvent
   | GirlTrainingFinishedEvent
+  | GirlHeadPattedEvent
+  | TowerClearedEvent
+  | DiamondsSpentEvent
   | VigourSpentEvent
   | BountyClearedEvent
   | CoffeeSoldEvent

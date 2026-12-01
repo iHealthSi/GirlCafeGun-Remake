@@ -2,7 +2,9 @@
 
 ## Status
 
-Core implementation; automated tests only, no phone playtest yet.
+Core implementation; automated tests only, no phone playtest yet. The matrix
+boards (activity 20 and the 15 girl birthday boards) are handled since
+2026-12-02.
 
 The claim gate works for every event page that lists achievements. Progress
 comes from the saved player state for eleven condition types and from counters
@@ -48,7 +50,7 @@ show at any date:
 | 14       | `activity.battle`           | 2, `ActivityTemplate2` | claims; progress for 8 of 14 (types 22, 42, 59; not 104, 105) |
 | 15       | `activity.girl`             | 2, `ActivityTemplate2` | claims; progress for all 16 (types 18, 29, 37, 85)            |
 | 16       | `activity.coffee`           | 2, `ActivityTemplate2` | claims; progress for all 9 (types 75, 76, 137)                |
-| 20       | `activity.suduku`           | 6, `SodukuActivity`    | cell progress for 7 of 9 cells; line rewards are not handled  |
+| 20       | `activity.suduku`           | 6, `SodukuActivity`    | yes: cells and line claims (see Sudoku boards)                |
 | 29       | `activity.eightsign`        | 12, `EightDaysSignUp`  | module 11 (unchanged); the same table rows work here          |
 | 83       | `activity.HalfYearFestival` | 21                     | no                                                            |
 | 108      | `activity.NewMisson`        | 2, `ActivityTemplate2` | claims; progress for 2 of 19 (type 71)                        |
@@ -206,7 +208,76 @@ it.
 Login days are the existing eight-day counter: one per operational day
 (Asia/Shanghai 04:00), at most 8.
 
+## Sudoku boards and girl birthday boards
+
+Source: `game-data/birthday-board-data.ts`, `birthday-board-claims.ts`. Client:
+`ui_birthsudokusp.lua`, `ui_birthsudokuboxtype.lua`, `ui_sudoku.lua`,
+`normalactivityconfig.lua`.
+
+Claim. `NormalActivityGetAward` with a numeric `nIndex` for activity 20 and the
+15 birthday boards.
+
+- `{nActivityId, nIndex = -1, bGetAll = true}` claims every line (index 1 and up)
+  whose cells are all complete and not yet marked. None ready: refusal
+  `nothing_ready`.
+- `{nActivityId, nIndex = k}` claims line k (k = 0 is the final gift).
+- The mark of a line is task group 25, id `activityId * 10 + index`, value 1.
+- A line is complete when each cell (AchievementOther, group 18) reaches its
+  required count. Cells have no award of their own. Line awards come from
+  `SodukuActivity.txt`. An award that `isGrantableAward` refuses stops the whole
+  claim (`unsupported_award`) and marks nothing.
+- The final gift of a birthday board needs every line marked and the time of the
+  girl's birthday (00:00 UTC+8). The final gift of activity 20 needs its nine
+  cells complete.
+- Reply: task values, items, money and girl updates first, then
+  `NormalActivityMsg {nType: 6, tbReward}`. A refusal still sends
+  `{nType: 6, tbReward: []}` so the board redraws, and logs
+  `activity.board.rejected` with the reason.
+
+Birthday boards come back every year. House rule (Alex, 2026-12-02): the last
+board of each girl opens again around her birthday, with the original window
+length (begin and end offsets from the birthday in `birthday-board-data.ts`,
+checked against `ActivityList.txt` by a test). Older boards of the same girl stay
+closed. Inside its window a board counts as shown for the progress projection,
+whatever the table dates say. When a window opens for a new year, the marks and
+the cell progress of the board go back to 0 once. Task (25, `activityId * 10 + 9`)
+holds the year of the window.
+
+Counters added for the boards (sources: the GCG2-Offline C# build,
+`GirlActionAchievements.cs`, `ChapterCombatProgress.cs`,
+`EventMissionProgress.cs:75-170`):
+
+| Type | Counts                                                                                                          |
+| ---- | --------------------------------------------------------------------------------------------------------------- |
+| 51   | each head pat of the girl, also at the affection cap                                                            |
+| 68   | each gift to the girl, any gift level                                                                           |
+| 103  | each won, non-story chapter fight, bounty clear and event tower stage                                           |
+| 105  | each won event tower stage of the activity type, or of type 6                                                   |
+| 147  | as 103, with the girl's card in the team                                                                        |
+| 148  | each finished training of the girl with the training id (4 = 8 hours, `girl-training-data.ts` type 4, 28,800 s) |
+| 149  | free and paid diamonds spent (money 3 and 12)                                                                   |
+
+- Type 105 and type 6. [INFER] House rule: type 6 is the Challenge (ranking)
+  tower, which this server does not serve (`event-tower-data.ts:52`), so every
+  served event-tower stage counts for it. The boards ask for 9 such clears.
+- Type 149 is counted in one place: the repository store wrapper compares the
+  diamonds before and after every update and dispatches `diamonds.spent`. A
+  refused update counts nothing. A gacha pull paid with a ticket takes no
+  diamonds, so it dispatches the diamond price the ticket replaced: 150 and 1500
+  in character pools, 90 and 900 in weapon pools (`ExchangeRate` x 1 or x 10; the
+  board help text, lang key `activity.birthdayparty_help`, says the same).
+- A resent tower pass answers from the cached reply and counts once.
+- Not counted: co-op solo, Girl Trial and club boss fights (103, 147).
+
 ## Verification
+
+- `test/birthday-boards-data.test.ts`: yearly windows (252, 258), offsets
+  against `activitylist.txt` and the birthday rows, the yearly reset, line
+  claims (get-all, final gift, box board 116, activity 20, refusals), and every
+  line award of the 16 boards.
+- `test/birthday-boards-counters.test.ts`: counters 51, 68, 103, 105, 147, 148
+  and 149 through the repository, and get-all over TCP (task values before the
+  reply).
 
 - `test/activity-achievement-data.test.ts`: byte-exact tables, the list of shown
   pages, the achievement columns of each table family, required counts, award
@@ -236,9 +307,9 @@ Login days are the existing eight-day counter: one per operational day
 
 ## Known gaps
 
-- Types 41, 104, 105, 107, 109, 171, 193, 195-199 and 230 of the shown pages
+- Types 41, 104, 107, 109, 171, 193, 195-199 and 230 of the shown pages
   have no progress source. They belong to features this server does not have:
-  41 (card skill upgrades), 104 (co-op stages), 105 (tower stages), 107 (club
+  41 (card skill upgrades), 104 (co-op stages), 107 (club
   tasks), 109 (friend support), 171 (card remodel), 193 and 230 (sync rate) and
   195-199 (parts and modules).
 - Furniture bought before type 137 was counted is not recovered. Comfort is
@@ -252,9 +323,9 @@ Login days are the existing eight-day counter: one per operational day
   new head frame, skin or gallery entry at the next login. Claims send them.
 - Whether a refreshed time of receipt is right for a decoration that the player
   already owns was not recovered. A permanent one stays owned either way.
-- The matrix board (activity 20) pays by line with
-  `NormalActivityGetAward {nActivityId, nIndex}` and `NormalActivityMsg nType 6`.
-  Not handled.
+- Co-op solo, Girl Trial and club boss fights do not count for types 103 and 147. War Chess boss fights send no `tower.cleared`.
+- Tap on a cell of activity 20 (`bClickTarget`) is only logged
+  (`activity.board.cell_tap`); the client writes task group 27 itself.
 - The achievement panel (`Achievement.txt`, 1451 rows) has the claim handler
   only. Nothing projects progress into task group 6.
 - `preMissionId`, `level` and `ChapterLimit` of an achievement are not checked;

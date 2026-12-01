@@ -22,6 +22,13 @@ import type {
 } from "../activities/activity-engine.js";
 import type { DomainEvent } from "../activities/domain-events.js";
 import { CafeCatalog } from "./cafe-catalog.js";
+import {
+  BIRTHDAY_BOARD_YEAR_INDEX,
+  BIRTHDAY_BOARDS,
+  SUDOKU_MARK_TASK_GROUP,
+  birthdayBoard,
+  birthdayBoardWindow,
+} from "./birthday-board-data.js";
 import { cafeComfort } from "./cafe-runtime.js";
 import type { BaseAward } from "./chapter-config.js";
 
@@ -85,6 +92,13 @@ export const ACTIVITY_ACHIEVEMENT_COLUMNS: Readonly<Record<string, readonly stri
     "sodukuactivity.txt": ["AchievementList"],
     "weaponmcgacha.txt": ["Achievements"],
   };
+
+/** One line of SodukuActivity.txt: Index 0 is the final gift, 1.. are the lines. */
+export interface SudokuLine {
+  index: number;
+  achievementIds: readonly number[];
+  awards: readonly BaseAward[] | null;
+}
 
 type Row = Record<string, string>;
 
@@ -232,12 +246,30 @@ function parseActivityAchievements(
   return byActivity;
 }
 
+function parseSudokuLines(text: string | undefined): Map<number, SudokuLine[]> {
+  const byActivity = new Map<number, SudokuLine[]>();
+  if (text === undefined) return byActivity;
+  for (const row of parseTable(text)) {
+    const activityId = integer(row.Id);
+    if (activityId <= 0) continue;
+    const lines = byActivity.get(activityId) ?? [];
+    lines.push({
+      index: integer(row.Index),
+      achievementIds: integers(row.AchievementList),
+      awards: parseAwards(row.Reward),
+    });
+    byActivity.set(activityId, lines);
+  }
+  return byActivity;
+}
+
 export class ActivityAchievementCatalog {
   static #default: ActivityAchievementCatalog | undefined;
 
   readonly #achievements: ReadonlyMap<number, ReadonlyMap<number, AchievementConfig>>;
   readonly #activities: ReadonlyMap<number, ActivityListEntry>;
   readonly #byActivity: ReadonlyMap<number, readonly number[]>;
+  readonly #sudoku: ReadonlyMap<number, readonly SudokuLine[]>;
 
   constructor(tables: ActivityAchievementTables) {
     this.#achievements = new Map([
@@ -252,6 +284,7 @@ export class ActivityAchievementCatalog {
     ]);
     this.#activities = parseActivityList(tables.activityList);
     this.#byActivity = parseActivityAchievements(tables.activityAchievements);
+    this.#sudoku = parseSudokuLines(tables.activityAchievements["sodukuactivity.txt"]);
   }
 
   static loadDefault(): ActivityAchievementCatalog {
@@ -285,6 +318,11 @@ export class ActivityAchievementCatalog {
     return this.#byActivity.get(activityId) ?? [];
   }
 
+  /** The lines of a sudoku board (SodukuActivity.txt), index 0 = final gift. */
+  sudokuLines(activityId: number): readonly SudokuLine[] {
+    return this.#sudoku.get(activityId) ?? [];
+  }
+
   hasActivityAchievement(activityId: number, achievementId: number): boolean {
     return this.activityAchievementIds(activityId).includes(achievementId);
   }
@@ -292,11 +330,18 @@ export class ActivityAchievementCatalog {
   /**
    * The activities with an achievement list that the client shows at this
    * time: NormalActivityConfig:CheckTime with the show time, and Sort not 0.
+   * A birthday board counts as shown inside its yearly window (see
+   * birthday-board-data.ts), whatever the table dates say.
    */
   shownActivityIds(now: number, registerTime: number): number[] {
     const time = Math.floor(now / 1_000);
     const shown: number[] = [];
     for (const activityId of this.#byActivity.keys()) {
+      const board = birthdayBoard(activityId);
+      if (board) {
+        if (birthdayBoardWindow(board, now).active) shown.push(activityId);
+        continue;
+      }
       const entry = this.#activities.get(activityId);
       if (!entry || entry.sort === 0 || time < entry.showBeginTime) continue;
       if (entry.timeMode !== 0 && entry.timeMode !== 1) continue;
@@ -497,6 +542,42 @@ export function projectAchievementProgress(
 }
 
 /**
+ * A birthday board whose window is open for a new year starts clean: its claim
+ * marks (task group 25) and the progress of its cells (group 18) go back to 0,
+ * and the year task records the window. Runs before every projection and count.
+ */
+export function reconcileBirthdayBoards(
+  player: ActivityPlayerState,
+  catalog: ActivityAchievementCatalog,
+  nowMs: number,
+): void {
+  for (const board of BIRTHDAY_BOARDS) {
+    const window = birthdayBoardWindow(board, nowMs);
+    if (!window.active) continue;
+    const markBase = board.activityId * 10;
+    const yearKey = String(
+      makeAchievementTaskId(
+        SUDOKU_MARK_TASK_GROUP,
+        markBase + BIRTHDAY_BOARD_YEAR_INDEX,
+      ),
+    );
+    if (player.taskValues[yearKey] === window.year) continue;
+    const clear = (key: string): void => {
+      if (player.taskValues[key]) player.taskValues[key] = 0;
+    };
+    for (let index = 0; index <= board.lines; index += 1) {
+      clear(String(makeAchievementTaskId(SUDOKU_MARK_TASK_GROUP, markBase + index)));
+    }
+    for (const achievementId of catalog.activityAchievementIds(board.activityId)) {
+      clear(
+        String(makeAchievementTaskId(ACTIVITY_ACHIEVEMENT_TASK_GROUP, achievementId)),
+      );
+    }
+    player.taskValues[yearKey] = window.year;
+  }
+}
+
+/**
  * Projects progress for the achievement panel (task group 6) and for the
  * achievements of every event page the client shows now. The panel reads
  * only the stored task values, so a value never written stays at 0 there.
@@ -507,6 +588,7 @@ export function reconcileActivityAchievements(
   now: number,
   sources: AchievementSources = {},
 ): void {
+  reconcileBirthdayBoards(player, catalog, now);
   for (const config of catalog.achievements(ACHIEVEMENT_TASK_GROUP)) {
     projectAchievementProgress(player, config, sources);
   }
@@ -535,6 +617,24 @@ export function reconcileActivityAchievements(
  * - 76 coffees sold [total]
  * - 109 stage clears with a helper [times]: any helper counts, no friend needed (offline)
  * - 137 furniture bought [total]: one per piece bought in the furniture shop
+ *
+ * Added for the birthday boards (sources: the GCG2-Offline C# build,
+ * GirlActionAchievements.cs, ChapterCombatProgress.cs, EventMissionProgress.cs:75-170):
+ * - 51 head pats [count, girl]: one per head pat of that girl, also at the affection cap
+ * - 68 gifts to one girl [girl, gift level, count]: any gift level counts (C# `68:{nId}`)
+ * - 103 stage clears [count]: a fight of a chapter, a bounty or an event tower, not a story
+ * - 105 event tower clears [count, activity type]: that activity type, or type 6.
+ *   [INFER] House rule: type 6 is the Challenge (ranking) tower, which this server
+ *   does not serve (event-tower-data.ts:52), so any served event-tower stage counts
+ *   for it; the birthday boards ask for 9 such clears.
+ * - 147 fights with one girl [count, girl]: her card led the team in a counted clear
+ * - 148 trainings of one girl [girl, training, count]: training 4 is the 8-hour
+ *   training (girl-training-data.ts type 4, 28,800 s)
+ * - 149 diamonds spent [total]: free 3 and paid 12 (C# `spent:FreeDiamond + spent:PayDiamond`).
+ *   A gacha pull paid with a ticket counts the diamond price it replaced (the
+ *   board's help text, lang key activity.birthdayparty_help)
+ *
+ * Not counted: co-op solo, Girl Trial and club boss fights (types 103 and 147).
  */
 export function countedAchievementIncrement(
   config: AchievementConfig,
@@ -564,6 +664,43 @@ export function countedAchievementIncrement(
       return event.type === "level.cleared" && !event.story && event.assisted ? 1 : 0;
     case 137:
       return event.type === "cafe.furniture_bought" ? event.count : 0;
+    case 51:
+      return event.type === "girl.head_patted" && config.counts[1] === event.girlId
+        ? 1
+        : 0;
+    case 68:
+      return event.type === "girl.gift_sent" && config.counts[0] === event.girlId
+        ? event.count
+        : 0;
+    case 103:
+      return (event.type === "level.cleared" && !event.story) ||
+        event.type === "bounty.cleared" ||
+        event.type === "tower.cleared"
+        ? 1
+        : 0;
+    case 105:
+      return event.type === "tower.cleared" &&
+        (config.counts[1] === event.activityType || config.counts[1] === 6)
+        ? 1
+        : 0;
+    case 147: {
+      const girlId = config.counts[1];
+      return girlId !== undefined &&
+        ((event.type === "level.cleared" && !event.story) ||
+          event.type === "bounty.cleared" ||
+          event.type === "tower.cleared") &&
+        event.girlIds?.includes(girlId)
+        ? 1
+        : 0;
+    }
+    case 148:
+      return event.type === "girl.training_finished" &&
+        config.counts[0] === event.girlId &&
+        config.counts[1] === event.trainingId
+        ? 1
+        : 0;
+    case 149:
+      return event.type === "diamonds.spent" ? event.amount : 0;
     default:
       return 0;
   }
@@ -580,6 +717,7 @@ export function countActivityAchievements(
   event: DomainEvent,
   now: number,
 ): void {
+  reconcileBirthdayBoards(player, catalog, now);
   for (const config of catalog.achievements(ACHIEVEMENT_TASK_GROUP)) {
     addAchievementCount(player, config, countedAchievementIncrement(config, event));
   }
@@ -632,6 +770,9 @@ export const activityAchievementActivity: ActivityHandler<ActivityAchievementPla
     "cafe.comfort_changed",
     "cafe.furniture_bought",
     "formation.updated",
+    "girl.head_patted",
+    "tower.cleared",
+    "diamonds.spent",
   ],
   reconcile(player, context) {
     reconcileActivityAchievements(

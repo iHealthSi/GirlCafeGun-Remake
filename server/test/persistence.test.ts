@@ -1,3 +1,4 @@
+import { BIRTHDAY_BOARDS } from "../src/game-data/birthday-board-data.js";
 import { readFile, rm } from "node:fs/promises";
 import { mkdtemp } from "./helpers/temp.js";
 import os from "node:os";
@@ -58,7 +59,23 @@ it("persists player and task changes atomically", async () => {
     expect(player.lastLoginAt).toBeNull();
     expect(player.live2dEnableLevel).toBe(3);
     expect(player.live2dHX).toBe(false);
-    expect(player.taskValues).toEqual({
+    // The year tasks (group 25) and the cells (group 18) of an open birthday board
+    // depend on the date: left out.
+    const catalog = ActivityAchievementCatalog.loadDefault();
+    const boardCells = new Set(
+      BIRTHDAY_BOARDS.flatMap(({ activityId }) =>
+        catalog.activityAchievementIds(activityId),
+      ),
+    );
+    expect(
+      Object.fromEntries(
+        Object.entries(player.taskValues).filter(
+          ([key]) =>
+            Number(key) >>> 16 !== 25 &&
+            !(Number(key) >>> 16 === 18 && boardCells.has(Number(key) & 0xffff)),
+        ),
+      ),
+    ).toEqual({
       "131074": 7,
       "131173": 5,
       "131174": 0,
