@@ -635,6 +635,8 @@ import {
   reconcileRikiCodex,
   RikiCodexCatalog,
   RIKI_DARK_SPHERE_GROUP,
+  isStageCleared,
+  rikiStoryGate,
   RIKI_STORY_MONEY_ID,
   rikiTaskKey,
 } from "../game-data/riki-codex-data.js";
@@ -8228,6 +8230,10 @@ export class PlayerRepository {
       if (!row?.eventStory || row.storyCost <= 0) return finish("not_for_sale");
       if ((player.taskValues[rikiTaskKey(id)] ?? 0) > 0) return finish("owned");
       if (row.p === RIKI_DARK_SPHERE_GROUP && row.l > openClubBossStages(player.levels))
+        return finish("locked");
+      // Story gates of the event stories (riki-codex-data.ts RIKI_STORY_GATES, card gcg2#163).
+      const gate = rikiStoryGate(row.story);
+      if (gate && !isStageCleared(player.levels, gate[0], gate[1]))
         return finish("locked");
       const wallet = player.money.find((money) => money.id === RIKI_STORY_MONEY_ID);
       if (!wallet || wallet.count < row.storyCost) return finish("insufficient_funds");

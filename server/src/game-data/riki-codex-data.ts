@@ -55,6 +55,7 @@ const LOCAL_ROWS: readonly RikiRow[] = [
     eventStory: false,
     p: 1,
     l: 1,
+    story: "",
   },
 ];
 
@@ -64,6 +65,170 @@ const LOCAL_ROWS: readonly RikiRow[] = [
  * themselves (club-boss-data.ts CLUB_BOSS_STAGE_CHAPTERS).
  */
 export const RIKI_DARK_SPHERE_GROUP = 301;
+
+/**
+ * Story gates of the Collection's event stories (house rule, card gcg2#163):
+ * the story file (Riki.txt Extension1) by its longest prefix -> the main-story
+ * stage [chapter, stage] (normal difficulty) that opens it. The same stages as
+ * the event list (release/client/event_list.lua EventList.GATES) for the
+ * events on it; the others from the same story research
+ * (.local/event-gates/research). The client draws a locked story grey with a
+ * padlock (release/client/riki_gates.lua, the same table); this server
+ * refuses to sell one. A story without a prefix here is open.
+ */
+export const RIKI_STORY_GATES: Readonly<Record<string, readonly [number, number]>> = {
+  "activitytower/": [4, 5],
+  "activitytower2/": [4, 9],
+  "activitytower3/": [4, 12],
+  "activitytower4/": [5, 2],
+  "activitytower5/": [5, 5],
+  "activitytower6/": [6, 11],
+  "activitytower7/": [7, 6],
+  "activitytower8/": [5, 12],
+  "activitytower9/": [14, 3],
+  "activitytower10/": [8, 12],
+  "activitytower11/": [11, 5],
+  "activitytower12/": [14, 8],
+  "activitytower13/": [15, 1],
+  "activitytower14/": [15, 6],
+  "activitytower15/": [14, 1],
+  "activitytower16/": [15, 8],
+  "activitytower17/": [15, 11],
+  "activitytower18/": [16, 1],
+  "activitytower19/": [16, 4],
+  "activitytower20/": [16, 7],
+  "activitytower22/": [16, 12],
+  "activityhypercafewars/": [16, 12],
+  "activityanniversary/": [14, 11],
+  "activityguess/guess_": [14, 11],
+  "activityguess/guess2_": [16, 12],
+  "activitytowerconcert/": [14, 6],
+  "activitytowerchristmas2020/": [13, 12],
+  "activitytowerwinterholiday21/": [15, 3],
+  "activitytwinsbirthday/": [16, 12],
+  "activityanniversary2nd/": [16, 12],
+  "activityrailgun/": [16, 11],
+  "activitydaily/guild_blackreach_opening01": [5, 12],
+  "activitydaily/guild_blackreach_opening02": [14, 12],
+  "activitydaily/guild_blackreach_opening03": [14, 12],
+  "activitydaily/guild_blackreach_opening04": [14, 12],
+  "activitydaily/guild_blackreach_opening05": [14, 12],
+  "activitydaily/guild_blackreach_opening06": [14, 12],
+  "activitydaily/guild_blackreach_opening07": [16, 12],
+  "activitydaily/guild_blackreach_opening08": [16, 12],
+  "activitydaily/guild_blackreach_opening09": [16, 12],
+  "activitydaily/guild_blackreach_opening10": [16, 12],
+  // Collection only (events not on the event list), research slice D: a group prefix holds
+  // its strictest scene, longer scene prefixes open the earlier scenes.
+  "activitymidautumn2020/": [15, 6],
+  "activitymidautumn2020/midautumn2020_opening": [1, 6],
+  "activitymidautumn2020/midautumn2020_personal0112": [1, 6],
+  "activitymidautumn2020/midautumn2020_personal0203": [2, 4],
+  "activitymidautumn2020/midautumn2020_personal0410": [4, 5],
+  "activitymidautumn2020/midautumn2020_personal0506": [4, 5],
+  "activitymidautumn2020/midautumn2020_personal0709": [1, 4],
+  "activitymidautumn2020/midautumn2020_personal0811": [3, 3],
+  "activitymidautumn2020/midautumn2020_personal1415": [14, 3],
+  "activitydaily/pettime_opening": [1, 1],
+  "1stanniversaryblessing/": [14, 3],
+  "1stanniversaryblessing/anniversary_girl01": [1, 6],
+  "1stanniversaryblessing/anniversary_girl05": [4, 5],
+  "1stanniversaryblessing/anniversary_girl07": [1, 1],
+  "1stanniversaryblessing/anniversary_girl09": [1, 4],
+  "activitytwinsbirthday/yuki0": [2, 4],
+  "activitytwinsbirthday/yuki09": [14, 2],
+  "activitytwinsbirthday/yukied": [2, 4],
+  "activityspringfes2021/": [16, 12],
+  "activityspringfes2021/springfes2021_opening": [6, 9],
+  "activityspringfes2021/springfes2021_personal01": [1, 6],
+  "activityspringfes2021/springfes2021_personal02": [1, 3],
+  "activityspringfes2021/springfes2021_personal03": [2, 4],
+  "activityspringfes2021/springfes2021_personal04": [4, 5],
+  "activityspringfes2021/springfes2021_personal05": [4, 5],
+  "activityspringfes2021/springfes2021_personal06": [2, 4],
+  "activityspringfes2021/springfes2021_personal07": [1, 1],
+  "activityspringfes2021/springfes2021_personal08": [3, 3],
+  "activityspringfes2021/springfes2021_personal09": [1, 4],
+  "activityspringfes2021/springfes2021_personal10": [3, 1],
+  "activityspringfes2021/springfes2021_personal11": [3, 1],
+  "activityspringfes2021/springfes2021_personal12": [1, 6],
+  "activityspringfes2021/springfes2021_personal13": [14, 2],
+  "activityspringfes2021/springfes2021_personal14": [14, 1],
+  "activityspringfes2021/springfes2021_personal15": [14, 3],
+  "activityspringfes2021/springfes2021_personal16": [16, 12],
+  "activityspringfes2022/": [16, 12],
+  "activityspringfes2022/springfes2022_opening": [6, 9],
+  "activityspringfes2022/springfes2022_personal01": [1, 6],
+  "activityspringfes2022/springfes2022_personal02": [1, 3],
+  "activityspringfes2022/springfes2022_personal03": [2, 4],
+  "activityspringfes2022/springfes2022_personal04": [4, 5],
+  "activityspringfes2022/springfes2022_personal05": [4, 5],
+  "activityspringfes2022/springfes2022_personal06": [2, 4],
+  "activityspringfes2022/springfes2022_personal07": [1, 1],
+  "activityspringfes2022/springfes2022_personal08": [3, 3],
+  "activityspringfes2022/springfes2022_personal09": [1, 4],
+  "activityspringfes2022/springfes2022_personal10": [3, 1],
+  "activityspringfes2022/springfes2022_personal11": [3, 1],
+  "activityspringfes2022/springfes2022_personal12": [1, 6],
+  "activityspringfes2022/springfes2022_personal13": [14, 2],
+  "activityspringfes2022/springfes2022_personal14": [14, 1],
+  "activityspringfes2022/springfes2022_personal15": [14, 3],
+  "activityspringfes2022/springfes2022_personal16": [16, 12],
+  "girl02/girl02_bi2019": [1, 3],
+  "girl07/girl07_bi2020": [1, 1],
+  "girl05/girl05_bi2020": [4, 5],
+  "girl03/girl03_bi2020": [2, 4],
+  "girl09/girl09_bi2020": [1, 6],
+  "girl01/girl01_bi2020": [2, 6],
+  "girl08/girl08_bi2020": [3, 3],
+  "girl11/girl11_bi2020": [3, 1],
+  "girl06/girl06_bi2020": [2, 4],
+  "girl14/girl14_bi2020": [14, 3],
+  "girl04/girl04_bi2020": [4, 5],
+  "girl12/girl12_bi2020": [3, 1],
+  "girl10/girl10_bi2020": [3, 1],
+  "girl02/girl02_bi2020": [1, 3],
+  "girl05/girl05_bi2021": [14, 3],
+  "girl15/girl15_bi2021": [14, 3],
+  "girl03/girl03_bi2021": [2, 4],
+  "girl09/girl09_bi2021": [3, 1],
+  "girl13/girl13_bi2021": [14, 2],
+  "girl01/girl01_bi2021": [15, 12],
+  "girl07/girl07_bi2021": [14, 1],
+  "girl08/girl08_bi2021": [3, 3],
+  "girl14/girl14_bi2021": [14, 2],
+  "girl11/girl11_bi2021": [3, 1],
+  "girl04/girl04_bi2021": [4, 5],
+  "girl12/girl12_bi2021": [1, 6],
+  "girl10/girl10_bi2021": [3, 1],
+  "girl02/girl02_bi2021": [14, 3],
+  "girl05/girl05_bi2022": [4, 5],
+  "girl15/girl15_bi2022": [14, 3],
+  "girl03/girl03_bi2022": [2, 4],
+  "girl07/girl07_bi2022": [1, 6],
+  "girl09/girl09_bi2022": [1, 4],
+};
+
+/** The stage that opens a Collection story, by the longest prefix of its file. */
+export function rikiStoryGate(story: string): readonly [number, number] | null {
+  const name = story.trim().toLowerCase().replace(/\\/g, "/");
+  let best: string | null = null;
+  for (const prefix of Object.keys(RIKI_STORY_GATES)) {
+    if (name.startsWith(prefix) && (best === null || prefix.length > best.length))
+      best = prefix;
+  }
+  return best === null ? null : RIKI_STORY_GATES[best]!;
+}
+
+/** Stage chapter-stage on normal difficulty cleared (pass count bits of `star`, as club-boss-data.ts). */
+export function isStageCleared(
+  levels: readonly { id: number; star: number }[] | undefined,
+  chapter: number,
+  stage: number,
+): boolean {
+  const id = (chapter << 16) | (stage << 8) | 1;
+  return levels?.some((level) => level.id === id && level.star >>> 3 > 0) ?? false;
+}
 
 export interface RikiRow {
   id: number;
@@ -77,6 +242,8 @@ export interface RikiRow {
   /** P and L: for an event story its event and its place in it (0 when not a number). */
   p: number;
   l: number;
+  /** Extension1: for a story, its file (activitytower/masterstroke_1_101); "" when none. */
+  story: string;
 }
 
 function parseRows(text: string): RikiRow[] {
@@ -92,6 +259,7 @@ function parseRows(text: string): RikiRow[] {
     "L",
     "RatdisNum",
   ].map(column);
+  const story = column("Extension1");
   if ([type, id, g, d, p, l].some((index) => index! < 0))
     throw new Error("Unrecognized Riki.txt header");
   const rows: RikiRow[] = [];
@@ -120,6 +288,7 @@ function parseRows(text: string): RikiRow[] {
       eventStory: rowType === TYPE_STORY && (parts[2] ?? 0) > 0 && (parts[3] ?? 0) > 0,
       p: parts[2] ?? 0,
       l: parts[3] ?? 0,
+      story: story >= 0 ? (cells[story] ?? "").trim() : "",
     });
   }
   return rows;

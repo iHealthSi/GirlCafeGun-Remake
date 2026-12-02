@@ -10,9 +10,11 @@ import { expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { GachaCatalog } from "../src/game-data/gacha-data.js";
 import {
+  isStageCleared,
   pendingRikiCodexIds,
   reconcileRikiCodex,
   RikiCodexCatalog,
+  rikiStoryGate,
   rikiTaskKey,
   unlockedRikiIds,
 } from "../src/game-data/riki-codex-data.js";
@@ -60,6 +62,7 @@ const NEPTUNE = 12_701; // patch_card_display.py row, card 1-27-1-1
 const EVENT_STORY = 6605; // type 6, P 23, L 1, RatdisNum 3
 const DARK_SPHERE_1 = 6363; // type 6, P 301 (club boss cartoons), L 1, RatdisNum 5
 const DARK_SPHERE_2 = 6364; // L 2
+const BACK_COVER_OPS_1 = 6101; // type 6, P 3, L 1, activitytower2/activitytower02_ep1, RatdisNum 3
 const RIKI_COIN = 61;
 
 type TestStore = JsonStore<ReturnType<typeof makeInitialState>>;
@@ -321,6 +324,11 @@ it("BuyRikiStory charges RatdisNum Riki coins once, pushes the id first and answ
     async (store) => {
       await store.update((state) => {
         state.players[account]!.money.push({ id: RIKI_COIN, count: 5 });
+        // The story (War Chess) opens after 16-12 (RIKI_STORY_GATES).
+        state.players[account]!.levels.push({
+          id: (16 << 16) | (12 << 8) | 1,
+          star: (1 << 3) | 0b111,
+        });
       });
     },
     async ({ call, store }) => {
@@ -418,6 +426,63 @@ it("BuyRikiStory sells a Dark Sphere Exploration story only once the main story 
         { method: "RspBuyRikiStory", parameters: { Id: DARK_SPHERE_2 } },
       ]);
       expect(coins()).toBe(10);
+    },
+  );
+}, 20_000);
+
+it("finds the stage of a Collection story by the longest prefix of its file (RIKI_STORY_GATES)", () => {
+  const catalog = new RikiCodexCatalog(RIKI_TABLE);
+  expect(catalog.row(BACK_COVER_OPS_1)?.story).toBe(
+    "activitytower2/activitytower02_ep1",
+  );
+  expect(rikiStoryGate("activitytower/masterstroke_1_101")).toEqual([4, 5]);
+  expect(rikiStoryGate("activitytower2/activitytower02_ep1")).toEqual([4, 9]);
+  expect(rikiStoryGate("activitytower20/activitytower20_ep1")).toEqual([16, 7]);
+  expect(rikiStoryGate("activityguess/guess_girl01")).toEqual([14, 11]);
+  expect(rikiStoryGate("activityguess/guess2_openning")).toEqual([16, 12]);
+  expect(rikiStoryGate("activitydaily/guild_blackreach_opening07")).toEqual([16, 12]);
+  expect(rikiStoryGate("ActivityTower2\\activitytower02_ep1")).toEqual([4, 9]);
+  expect(rikiStoryGate("main1-2/masterstroke_1_101")).toBeNull();
+  const cleared = [{ id: (4 << 16) | (9 << 8) | 1, star: (1 << 3) | 0b001 }];
+  expect(isStageCleared(cleared, 4, 9)).toBe(true);
+  expect(isStageCleared(cleared, 4, 10)).toBe(false);
+  // stars without a pass count do not open it
+  expect(isStageCleared([{ id: (4 << 16) | (9 << 8) | 1, star: 0b111 }], 4, 9)).toBe(
+    false,
+  );
+});
+
+it("BuyRikiStory sells an event story only after the main-story stage of its gate", async () => {
+  const account = "riki-story-gate";
+  await withGateway(
+    account,
+    async (store) => {
+      await store.update((state) => {
+        state.players[account]!.money.push({ id: RIKI_COIN, count: 10 });
+      });
+    },
+    async ({ call, store }) => {
+      const coins = () =>
+        store.snapshot().players[account]!.money.find(({ id }) => id === RIKI_COIN)!
+          .count;
+      // Back Cover Ops opens after 4-9: nothing sold, nothing charged
+      expect(clientCalls(await call("BuyRikiStory", { Id: BACK_COVER_OPS_1 }))).toEqual(
+        [],
+      );
+      expect(coins()).toBe(10);
+      expect(
+        store.snapshot().players[account]!.taskValues[rikiTaskKey(BACK_COVER_OPS_1)],
+      ).toBeUndefined();
+      await store.update((state) => {
+        state.players[account]!.levels.push({
+          id: (4 << 16) | (9 << 8) | 1,
+          star: (1 << 3) | 0b111,
+        });
+      });
+      expect(clientCalls(await call("BuyRikiStory", { Id: BACK_COVER_OPS_1 }))).toEqual(
+        [{ method: "RspBuyRikiStory", parameters: { Id: BACK_COVER_OPS_1 } }],
+      );
+      expect(coins()).toBe(7);
     },
   );
 }, 20_000);
