@@ -149,15 +149,14 @@ RAW_STEPS = [
     ("pad.buttons[2] = true", "skill 0"),
     ("", ""),                                             # edge only
     ("pad.buttons[2] = false; pad.buttons[3] = true; pad.buttons[4] = true", "skill 3|skill 1"),
-    # Select taps the HUD's Support button like a finger: the assist girl comes
-    ("pad.buttons[3] = false; pad.buttons[4] = false; pad.buttons[11] = true", "down Support|up Support|click Support"),
+    ("pad.buttons[3] = false; pad.buttons[4] = false; pad.buttons[11] = true", "auto"),  # Select: auto-fight on / off
+    # R3 taps the HUD's Support button like a finger: the assist girl comes
+    ("pad.buttons[11] = false; pad.buttons[9] = true", "down Support|up Support|click Support"),
     ("", ""),                                                            # edge only
-    ("pad.buttons[11] = false; Game.UI_Fight.Ins.objSupport.activeInHierarchy = false", ""),
-    ("pad.buttons[11] = true", ""),                                      # button hidden (no helper / used): no tap
-    ("pad.buttons[11] = false; Game.UI_Fight.Ins.objSupport.activeInHierarchy = true", ""),
-    ("pad.buttons[9] = true", "auto"),                                   # R3 alone: auto-fight on / off
-    ("pad.buttons[9] = false; pad.buttons[8] = true", ""),               # L3 alone: nothing
-    ("pad.buttons[9] = true", ""),                                       # L3 + R3: debug switch, not auto
+    ("pad.buttons[9] = false; Game.UI_Fight.Ins.objSupport.activeInHierarchy = false", ""),
+    ("pad.buttons[9] = true", ""),                                       # button hidden (no helper / used): no tap
+    ("pad.buttons[9] = false; Game.UI_Fight.Ins.objSupport.activeInHierarchy = true; pad.buttons[8] = true", ""),  # L3 alone: nothing
+    ("pad.buttons[9] = true", ""),                                       # L3 + R3: debug switch, no assist
     ("pad.buttons[8] = false; pad.buttons[9] = false", ""),
     ("pad.axes[5] = -1", "move -1.00 0.00"),                             # d-pad hat (5th/6th axis)
     ("pad.axes[5] = 0; pad.axes[6] = 1", "move 0.00 -1.00"),            # hat down = positive
