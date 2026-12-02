@@ -103,9 +103,9 @@ Shooting stages (`P.cfg` in `gamepad_fight.lua`):
 | X / Y / B | Skill 1 / 2 / 3 |
 | LB, left trigger | Dash: along the left stick, or with the stick at rest each girl away from the team center |
 | Start | Pause menu, open and close |
-| Select | Call the assist girl (the same tap as a finger on the HUD's Support button; nothing while it is hidden) |
-| R3 (right stick click) | Auto-fight on and off |
-| L3 + R3 | Debug log on and off (no auto-fight change) |
+| Select | Auto-fight on and off |
+| R3 (right stick click) | Call the assist girl (the same tap as a finger on the HUD's Support button; nothing while it is hidden) |
+| L3 + R3 | Debug log on and off (no assist call) |
 
 Menus, popups and story scenes (`M.cfg` in `gamepad_menu.lua`):
 

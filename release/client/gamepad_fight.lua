@@ -38,8 +38,8 @@ P.cfg = P.cfg or {
 	skill2      = { BTN.Y },       -- skill idx 1
 	skill3      = { BTN.B },       -- skill idx 2
 	pause       = { BTN.START },
-	assist      = { BTN.SELECT },  -- call the assist (helper) girl: the HUD's Support button
-	auto        = { BTN.R3 },      -- auto-fight toggle (R3 alone; L3 + R3 is the debug switch)
+	assist      = { BTN.R3 },      -- call the assist (helper) girl: the HUD's Support button (R3 alone; L3 + R3 is the debug switch)
+	auto        = { BTN.SELECT },  -- auto-fight toggle
 	stickFires  = false,           -- true: the aim stick fires as well (classic twin-stick)
 	autoAim     = true,            -- fire with no aim stick and no lock: aim at the nearest enemy (pref gcgpad.autoAim)
 	assistAngle = 8,               -- degrees: free aim locks to an enemy this close to the stick (0 = off; pref gcgpad.assist)
@@ -605,9 +605,9 @@ function P.Tick()
 	if pressed("s1", cfg.skill1) then try("skill", skill, 0, nil) end
 	if pressed("s2", cfg.skill2) then try("skill", skill, 1, nil) end
 	if pressed("s3", cfg.skill3) then try("skill", skill, 2, nil) end
-	if pressed("assist", cfg.assist) then try("assist", assistCall) end
-	-- R3 with L3 held is the debug switch above, not auto
-	if pressed("auto", cfg.auto) and not key(BTN.L3) then try("auto", autoFight) end
+	-- R3 with L3 held is the debug switch above, not an assist call
+	if pressed("assist", cfg.assist) and not key(BTN.L3) then try("assist", assistCall) end
+	if pressed("auto", cfg.auto) then try("auto", autoFight) end
 end
 
 -- Default mode: the controller as first released (Remake pull request 2). A, RB or the right trigger fire
