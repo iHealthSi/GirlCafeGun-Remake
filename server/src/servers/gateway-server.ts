@@ -2752,7 +2752,11 @@ export function createGatewayServer({
             });
             context.player = result.player;
             if (result.changedTaskIds.length > 0)
-              sendTaskValues(0, result.player.taskValues);
+              send(
+                COMMAND.TASK_VALUE_RSP,
+                0,
+                makeTaskValueSync(result.player.taskValues),
+              );
             if (result.updatedItems.length > 0) {
               send(
                 COMMAND.ITEM_UPDATE_NTF,
