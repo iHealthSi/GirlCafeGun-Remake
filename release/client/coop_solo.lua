@@ -104,6 +104,9 @@ function CoopSolo.Start(view, nId, nDiff)
 		return
 	end
 	CoopSolo.pending = { nId = nId, nDiff = nDiff, mapId = mapId };
+	-- The team screen opens on me.currentEquipSolutionId; after a run that is the co-op team (above 6), which
+	-- the screen would turn into team 1. Open it on the team of the last run instead.
+	if CoopSolo.lastTeamId then me.currentEquipSolutionId = CoopSolo.lastTeamId end
 	local formConf = Copy(conf);
 	formConf.nType = 0;
 	UI.CloseAndOpen('UI_Formation', nil, function() CoopSolo.Enter() end,
@@ -122,12 +125,11 @@ function CoopSolo.FightTeamId(nId)
 end
 
 -- Girl 1 of the chosen team into slot 1 of the co-op team, its slots 2 and 3 emptied. The stock
--- EquipManager.GetSingleSolution does the same copy but only into an empty co-op team, so it cannot
--- follow a change of girl 1. Local only: the server never reads this team (LuaCall 9601/9602 take it
--- as a number for the log).
+-- EquipManager.GetSingleSolution does the same copy but only into an empty co-op team (and strips the
+-- runes), so it cannot follow a change of girl 1. EquipManager.GetEquipSolution makes a missing team.
+-- Local only: the server never reads this team (LuaCall 9601/9602 take the chosen team id for the log).
 function CoopSolo.SetFightTeam(nFightId, nTeamId)
 	local ok, err = pcall(function()
-		PvpCommon.UpdatePvpSolution(nFightId);
 		local src = Game.EquipManager.GetEquipSolution(nTeamId);
 		local dst = Game.EquipManager.GetEquipSolution(nFightId);
 		src:GetGroup(0):Copy(dst:GetGroup(0));
@@ -187,6 +189,7 @@ function CoopSolo.OnEnter(tbParam)
 	PvpClient.nIndex = p.nId;
 	PvpClient.nDiff = p.nDiff;
 	PvpClient.Reward = {};
+	CoopSolo.lastTeamId = p.teamId;
 	p.fightTeamId = CoopSolo.FightTeamId(p.nId);
 	CoopSolo.SetFightTeam(p.fightTeamId, p.teamId);
 	me.currentEquipSolutionId = p.fightTeamId;

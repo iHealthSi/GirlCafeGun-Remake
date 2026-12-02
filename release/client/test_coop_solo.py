@@ -187,7 +187,8 @@ local function tick()
 end
 -- The fight runs on the co-op team 4003 holding girl 1 of team 2 alone; the first assist is set before
 -- InitFightingData; the test-count switch stays off (it would make InitFightingData skip the team).
-assert(log.updatePvp == 4003, 'co-op team made as the stock game does')
+-- Not the stock copy (PvpCommon.UpdatePvpSolution: only into an empty team, strips runes, saves to the server).
+assert(log.updatePvp == nil, 'no stock single-team copy')
 assert(log.copy and log.copy.src == TEAM[0] and log.copy.dst == PVP[0], 'girl 1 copied into the co-op team')
 assert(PVP[1].cleared and PVP[2].cleared and not PVP[0].cleared, 'slots 2 and 3 of the co-op team emptied')
 assert(log.init.team == 4003 and log.init.assists == 1 and log.init.testCount == false, 'init on the co-op team')
@@ -217,6 +218,10 @@ local nDestroyed = AD.destroyed
 m:OnPass()
 LuaCall.tbCMD[9602](9602, { nRet = 0, tbAward = {} })
 assert(AD.destroyed == nDestroyed + 1, 'assist data cleared before the result screen')
+-- The next Solo opens the team screen on team 2 again, not on the co-op team (which it turns into team 1).
+assert(me.currentEquipSolutionId == 4003, 'fight team current after the run')
+CoopSolo.Start({}, 3, 2)
+assert(me.currentEquipSolutionId == 2, 'team screen opens on the last team')
 return true
 '''
 
