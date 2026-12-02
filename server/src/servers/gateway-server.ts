@@ -6993,7 +6993,11 @@ export function createGatewayServer({
                   send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
                 }
                 // The purchase count task hides the row's "Double" flag.
-                sendTaskValues(0, result.player.taskValues);
+                send(
+                  COMMAND.TASK_VALUE_RSP,
+                  0,
+                  makeTaskValueSync(result.player.taskValues),
+                );
                 // tbItem tells the patched IBLogic:ResponseTradeNo (Type 2) that
                 // the price was taken in yen: reward window, no payment SDK.
                 sendRechargeCallback({
