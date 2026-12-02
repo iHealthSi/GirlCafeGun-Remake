@@ -6,15 +6,20 @@ never started (the room server is a Unity server build that simulated the stage)
 
 This recipe plays a co-op stage on the phone, alone:
 - UI_LevelInfoRaid.lua: Create Team becomes "Solo" (CoopSolo.Start); Quick Match and the Public toggle are
-  hidden. Solo opens the stage's one-girl team (UI_Formation, level type Pvp, team SolutionBegin + stage id),
-  and its Fight button asks the local server to start the run (LuaCall 9601).
+  hidden. Solo opens the team screen with the player's own six teams (UI_Formation, level type Pvp; the stage
+  row goes in with nType 0, so not the locked one-girl co-op team), and its Fight button asks the local server
+  to start the run (LuaCall 9601). Girl 1 of the chosen team fights; girls 2 and 3 are two assists, called
+  one after the other with the fight HUD's Support button (the stock assist girl: 20 s on the field, once each).
 - PvpClient.lua: the CoopSolo module (coop_solo.lua) is appended. On the server's yes it sets
   Online.FightConfig._isOnline = false and loads the stage map. Online.lua then runs the stage script on the
   phone at once (the released "pure local" path).
 - Online.lua: replaced by coop_solo_online.lua. The released file is an upstream diagnostic build: a message box
   at each step and a forced local start after 15 s. The new file keeps the online timing fix without them, and
   adds the solo branch: solo enemy strength, time limit x1.5, no team HUD, result through CoopSolo (LuaCall
-  9602 pays the run, 9603 closes a lost one).
+  9602 pays the run, 9603 closes a lost one), and around SingleFighting:InitFightingData the assist setup
+  (CoopSolo.BeforeInitFighting / AfterInitFighting: girl 2 is the stock assist, girl 3 a second hidden
+  assist girl made current when girl 2 has left). The fight runs on the stage's co-op team, into which
+  CoopSolo.SetFightTeam copies girl 1 alone before the map loads.
 - setting.u, skill/monsterstrength/BaseStrength (settings stage, needs the APK's IL2CPP type data): one new row
   per strength id of the co-op stages (SOLO_STRENGTH), id 20000 + id, BaseHitPoint x HP_FACTOR (1/4), every
   other field (Attack, Defence, CritRate, move speed, energy, Break) unchanged. The stock strength types move HP

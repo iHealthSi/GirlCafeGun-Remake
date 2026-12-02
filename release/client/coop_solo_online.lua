@@ -83,7 +83,12 @@ function tbClass:Init()
 	tbClass.bStarted = false;
 
 	if not Online.FightInterface.IsInit() then
-		Game.SingleFighting.Ins:InitFightingData();
+		-- Solo: girl 1 fights, girls 2 and 3 of the team are assists (CoopSolo, PvpClient.lua).
+		local bSolo = IsSolo();
+		if bSolo then CoopSolo.BeforeInitFighting(); end
+		local ok, err = pcall(function() Game.SingleFighting.Ins:InitFightingData(); end);
+		if bSolo then CoopSolo.AfterInitFighting(); end
+		if not ok then error(err, 0); end
 	end
 
 	Game.GameMode.instance:SpawnPlayer();
