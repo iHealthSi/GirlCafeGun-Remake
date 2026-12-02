@@ -192,6 +192,11 @@ import {
 } from "../game-data/ib-shop-data.js";
 import { cosmeticShopRow } from "../game-data/cosmetic-shop-data.js";
 import { costumePack } from "../game-data/costume-shop-data.js";
+import {
+  LUA_COMMAND_RECRUIT_PLAN_AWARD,
+  LUA_COMMAND_RECRUIT_PLAN_BUY,
+  RecruitPlanCatalog,
+} from "../game-data/recruit-plan-data.js";
 import { getPhoneLetterDefinition } from "../game-data/phone-message-data.js";
 import { PvpSessionManager, type PvpSession } from "../game-data/pvp-session.js";
 import { buildPvpEquipSolution } from "../game-data/pvp-solution.js";
@@ -227,6 +232,7 @@ import {
   HeadpatError,
   MomentSelectionError,
   PromiseOperationError,
+  RecruitPlanError,
   type PromiseOperationResult,
   type CafeOperationResult,
   type PromiseFightEvent,
@@ -2359,6 +2365,71 @@ export function createGatewayServer({
             );
             logger.warn("rotation.selector.rejected", {
               account: context.account,
+              reason: error.reason,
+            });
+          }
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_RECRUIT_PLAN_AWARD) {
+          // RecruitKRLogic:OnServerAward: Error > 0 shows ui.Error.<n>; tbAward opens
+          // the reward window; the open plan screen redraws from the task values.
+          const outer = call!.parameters as Record<string, unknown>;
+          const parameters =
+            outer.tbParam && typeof outer.tbParam === "object"
+              ? (outer.tbParam as Record<string, unknown>)
+              : {};
+          const activityId = Number(parameters.nId);
+          const day = Number(parameters.nIdx);
+          const all = parameters.bGetAll === true;
+          const reply = (tbParam: Record<string, unknown>): void => {
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: LUA_COMMAND_RECRUIT_PLAN_AWARD,
+                tbParam,
+              }),
+            );
+          };
+          try {
+            const result = await players.claimRecruitPlanDays(
+              context.account,
+              activityId,
+              day,
+              all,
+            );
+            context.player = result.player;
+            if (result.updatedItems.length > 0) {
+              send(
+                COMMAND.ITEM_UPDATE_NTF,
+                0,
+                makeItemUpdateNotification(result.updatedItems),
+              );
+            }
+            sendGirlUpdates(result.updatedGirls);
+            for (const money of result.updatedMoney) {
+              send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+            }
+            send(
+              COMMAND.TASK_VALUE_RSP,
+              0,
+              makeTaskValueSync(result.player.taskValues),
+            );
+            reply({ nId: activityId, nIdx: day, tbAward: result.awards });
+            logger.info("recruit_plan.claimed", {
+              peer,
+              account: context.account,
+              activityId,
+              days: result.days,
+            });
+          } catch (error) {
+            if (!(error instanceof RecruitPlanError)) throw error;
+            reply({ nId: activityId, nIdx: day, Error: 1 });
+            logger.warn("recruit_plan.claim_rejected", {
+              peer,
+              account: context.account,
+              activityId,
+              day,
               reason: error.reason,
             });
           }
@@ -6732,6 +6803,70 @@ export function createGatewayServer({
                   peer,
                   account: context.account,
                   itemId: MONTH_CARD_ITEM_ID,
+                  reason: error.reason,
+                  clientError: error.clientError,
+                });
+              }
+            } else if (
+              doRechargeCall.shopType === 1 &&
+              RecruitPlanCatalog.loadDefault().planForPack(doRechargeCall.id) !==
+                undefined
+            ) {
+              const plan = RecruitPlanCatalog.loadDefault().planForPack(
+                doRechargeCall.id,
+              )!;
+              try {
+                const result = await players.buyRecruitPlan(
+                  context.account,
+                  plan.packId,
+                );
+                context.player = result.player;
+                for (const money of result.updatedMoney) {
+                  send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+                }
+                // The plan screen reads the bought flag and the day flags, so the
+                // task values go out before the replies.
+                send(
+                  COMMAND.TASK_VALUE_RSP,
+                  0,
+                  makeTaskValueSync(result.player.taskValues),
+                );
+                // Row 131 costs Earth Coins in the patched client table (Currency
+                // -2), so IBLogic:ResponseTradeNo takes its paid branch and lists
+                // tbItem. The pack's own item is the plan (6-10-1-2 BuyRecruitAuto).
+                sendRechargeCallback({
+                  Type: 1,
+                  Id: plan.packId,
+                  Error: 0,
+                  tbItem: [[6, 10, 1, 2, 1]],
+                });
+                // RecruitKRLogic:OnServerBuy redraws an open plan screen.
+                send(
+                  COMMAND.NTF_S2C_CALL,
+                  0,
+                  makeServerLuaCall("LuaCall", {
+                    sCmd: LUA_COMMAND_RECRUIT_PLAN_BUY,
+                    tbParam: { nId: plan.id, nIdx: 0 },
+                  }),
+                );
+                logger.info("ib_shop.recruit_plan.bought", {
+                  peer,
+                  account: context.account,
+                  packId: plan.packId,
+                  activityId: plan.id,
+                  cost: plan.cost,
+                });
+              } catch (error) {
+                if (!(error instanceof IBShopError)) throw error;
+                sendRechargeCallback({
+                  Type: 1,
+                  Id: plan.packId,
+                  Error: error.clientError,
+                });
+                logger.warn("ib_shop.recruit_plan.rejected", {
+                  peer,
+                  account: context.account,
+                  packId: plan.packId,
                   reason: error.reason,
                   clientError: error.clientError,
                 });
