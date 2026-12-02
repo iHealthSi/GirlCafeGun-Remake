@@ -16,6 +16,10 @@ the tool, never by hand.
                     assets/_lang_bundle.bin (the Remake APK) or assets/lang.u; ARCHIVE::MEMBER picks the member.
                     Default: _lang_bundle.bin of the data folder or the archive, when there is one.
   --archive FILE    .obb or .zip with assets/<path>: used for every file the data folder does not have
+  --stage-calls FILE  the stage call list (stage-message-calls.json of stage_message_calls.py, offline checkout, on
+                    the phone's map/, setting.u and lang.u): the stage talk as the phone build shows it. A line a stage
+                    calls with no row or no text is shown with the phone build's key and its text "MESSAGE NOT FOUND
+                    [<key>]"; rows no stage calls go to "No stage calls these" under Event stories
   --port N          default 4310          --open     open the page in the default browser
   --rebuild         read the data again   --export   write work/export/lang.u and story-edits.json, then exit
 
@@ -41,9 +45,9 @@ import moc3_repair  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
-CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "label": "data"}   # set by configure()
+CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "calls": None, "label": "data"}   # set by configure()
 SEED = 0x166920ED
-CACHE_VERSION = 12
+CACHE_VERSION = 13
 SOURCE_MEMBERS = ("assets/_lang_bundle.bin", "assets/lang.u")   # Chinese table of the Remake APK first
 
 CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]")
@@ -577,13 +581,32 @@ def speaker_names(tables, chinese, has_text):
     return names
 
 
-def stage_talk(tables, env, has_text, contacts, chinese=None, log=print):
-    """Stage messages (StoryMsg and GirlMsg) -> ({(chapter, stage) or family: [section]}, statistics).
+PLACEHOLDER = "MESSAGE NOT FOUND [%s]"        # the phone build's text for a stage line with no text (card gcg2#138)
+PHONE_NO_FACE = "UI/Common/common_bg_fangkuai.png"
+UNUSED_TALK = "unused"                       # group of the stage talk rows that no stage calls
+
+
+def stage_talk(tables, env, has_text, contacts, chinese=None, log=print, calls=None, text_of=None):
+    """Stage messages (StoryMsg and GirlMsg) -> ({(chapter, stage) or family: [section]}, statistics, phone texts).
     A section is one trigger key: {"name", "steps": [{"t": "msg", "sp", "k", "icon"}]}.
     Level<chapter>_<stage>_<n> names the main stage chapter-stage, n = the trigger number in that stage [INFER from
     the key names and the text]. The stage state machines (PlayMaker, map/level*.u) show them with the actions
-    Game_ShowStoryMessage (StoryMsg) and Game_ShowMessage (GirlMsg)."""
+    Game_ShowStoryMessage (StoryMsg) and Game_ShowMessage (GirlMsg).
+
+    calls (--stage-calls): the output of stage_message_calls.py (offline checkout, tools/remake) on the phone's data:
+    {"storyCalls": {key: [map]}, "girlCalls": {key: [map]}, "storyMissing": [key], "girlMissing": [key]}. With it the
+    talk is shown as the phone build shows it (release/client/patch_stage_talk_placeholders.py of the phone build):
+    - a StoryMsg key that a stage calls with no row: the line _StoryMsg.<key>.1.Content, avatar of the GirlMsg row
+      of the same key; a GirlMsg key that a stage calls with no row: the line _GirlMsg.<key>.Msg, with the first
+      StoryMsg line of the same key (its avatar) when that key has StoryMsg rows, else with no face;
+    - a line with no text in any table: "MESSAGE NOT FOUND [<key>]", the phone build's text;
+    - a row that no stage calls: group UNUSED_TALK, not under its stage [INFER: the call scan does not decode the
+      parameter order; no Lua file of the 0.1.3 client reads these tables].
+    phone texts: {text key: (text, "placeholder" or "copied")}, the texts the phone build gives keys with no text."""
     names = speaker_names(tables, chinese or {}, has_text)
+    calls = calls or {}
+    story_calls, girl_calls = calls.get("storyCalls"), calls.get("girlCalls")
+    phone_texts = {}
 
     def step(tkey, pic):
         sp, zh = icon_speaker(pic, contacts, names)
@@ -594,36 +617,70 @@ def stage_talk(tables, env, has_text, contacts, chinese=None, log=print):
             st["spZh"] = zh
         return st
 
+    def placeholder(tkey, key):
+        if calls and not has_text(tkey):
+            phone_texts[tkey] = (PLACEHOLDER % key, "placeholder")
+
     msgs = collections.OrderedDict()
     rows = story_msg_rows(env, log)
     for key, idx, tkey, pic in rows:
         msgs.setdefault(key, []).append((idx, tkey, pic))
-    sections = [(key, key, [step(t, p) for _, t, p in sorted(v, key=lambda x: x[0])]) for key, v in msgs.items()]
     gix, grows = rows_of(tables.get("language/ignore/girlmsg.txt", ""))
-    girl = dead = 0
+    girl_rows = []
     if {"key", "IconPath", "Msg"} <= set(gix):
-        for r in grows:
-            key = r[gix["key"]].strip()
-            if not key:
-                continue
-            tkey, pic = "_GirlMsg." + r[gix["Msg"]].strip(), r[gix["IconPath"]].strip()
-            # stage 1-0 (the tutorial) has a second text for some rows: <key>.Msg_new
-            keys = [k for k in (tkey, tkey + "_new") if has_text(k)]
-            if keys:
-                girl += 1
-            else:
-                dead += 1                           # no text in any table or version: shown as "no text"
-                keys = [tkey]
-            sections.append((key, key + (" (tip)" if has_text(keys[0]) else " (tip, no text in any version)"),
-                             [step(k, pic) for k in keys]))
+        girl_rows = [(r[gix["key"]].strip(), "_GirlMsg." + r[gix["Msg"]].strip(), r[gix["IconPath"]].strip())
+                     for r in grows if r[gix["key"]].strip()]
+    girl_icon = {key: pic for key, _, pic in girl_rows}
+    added_story, added_girl = set(), set()
+    for key in calls.get("storyMissing", []):
+        if key not in msgs:                         # the phone build adds the row (Index 1)
+            tkey = "_StoryMsg.%s.1.Content" % key
+            msgs[key] = [(1, tkey, girl_icon.get(key) or PHONE_NO_FACE)]
+            added_story.add(key)
+            placeholder(tkey, key)
+    sections = []
+    for key, v in msgs.items():
+        name = key + (" (added by the phone build)" if key in added_story else "")
+        sections.append((key, name, [step(t, p) for _, t, p in sorted(v, key=lambda x: x[0])],
+                         story_calls is not None and key not in story_calls))
+    girl = dead = 0
+    for key, tkey, pic in girl_rows:
+        # stage 1-0 (the tutorial) has a second text for some rows: <key>.Msg_new
+        keys = [k for k in (tkey, tkey + "_new") if has_text(k)]
+        if keys:
+            girl += 1
+        else:
+            dead += 1                               # no text in any table or version
+            keys = [tkey]
+            placeholder(tkey, key)
+        sections.append((key, key + (" (tip)" if has_text(keys[0]) else " (tip, no text in any version)"),
+                         [step(k, pic) for k in keys], girl_calls is not None and key not in girl_calls))
+    for key in calls.get("girlMissing", []):
+        if key in girl_icon:
+            continue
+        tkey = "_GirlMsg.%s.Msg" % key              # the phone build adds the row
+        stock = [] if key in added_story else msgs.get(key, [])
+        if stock:                                   # same text as the first StoryMsg line, same avatar
+            _, first, pic = min(stock, key=lambda r: r[0])
+            text = text_of(first) if text_of else None
+            if not has_text(tkey):
+                phone_texts[tkey] = (text, "copied") if text else (PLACEHOLDER % key, "placeholder")
+        else:
+            pic = PHONE_NO_FACE
+            placeholder(tkey, key)
+        added_girl.add(key)
+        sections.append((key, key + " (tip, added by the phone build)", [step(tkey, pic)], False))
     groups = collections.OrderedDict()
-    for n, (key, name, steps) in enumerate(sections):
+    for n, (key, name, steps, unused) in enumerate(sections):
         m = STAGE_KEY.match(key)
-        g = (int(m.group(1)), int(m.group(2))) if m else talk_family(key)
+        g = UNUSED_TALK if unused else (int(m.group(1)), int(m.group(2))) if m else talk_family(key)
         tail = re.findall(r"\d+", key)
         groups.setdefault(g, []).append((int(tail[-1]) if tail else 0, n, {"name": name, "steps": steps}))
     groups = collections.OrderedDict((g, [s for _, _, s in sorted(v, key=lambda x: x[:2])]) for g, v in groups.items())
-    return groups, {"storyRows": len(rows), "girlRows": girl, "girlNoText": dead}
+    stats = {"storyRows": len(rows), "girlRows": girl, "girlNoText": dead, "addedStory": len(added_story),
+             "addedGirl": len(added_girl), "unused": len(groups.get(UNUSED_TALK, [])),
+             "placeholders": sum(1 for t, kind in phone_texts.values() if kind == "placeholder")}
+    return groups, stats, phone_texts
 
 
 def letter_rows_old(text):
@@ -894,6 +951,8 @@ def sources_for(setname=None):
         src["official%d" % n] = table_source(f)
     if CFG["source"]:
         src["source"] = source_table(CFG["source"])
+    if CFG["calls"]:
+        src["calls"] = CFG["calls"]
     return src
 
 
@@ -930,9 +989,17 @@ def build(setname, log=print):
         return None
 
     contacts = phone_contacts(tables)
-    talk, talk_stats = stage_talk(tables, setting_env, has_text, contacts, chinese, log)
+    calls = None
+    if "calls" in src:
+        with open(src["calls"], encoding="utf-8") as f:
+            calls = json.load(f)
+    talk, talk_stats, phone_texts = stage_talk(tables, setting_env, has_text, contacts, chinese, log, calls,
+                                               lambda k: cur.get(k) or next((t[k] for t in official if t.get(k)), None))
     del setting_env
     log("stage talk: %(storyRows)d StoryMsg rows, %(girlRows)d GirlMsg rows with text, %(girlNoText)d without" % talk_stats)
+    if calls:
+        log("stage talk as the phone build shows it: %(addedStory)d StoryMsg and %(addedGirl)d GirlMsg rows added, "
+            "%(placeholders)d placeholder texts, %(unused)d rows no stage calls" % talk_stats)
     phone, phone_nav = phone_scenes(tables, contacts, image_of)
     scenes.update(phone)
 
@@ -1027,7 +1094,10 @@ def build(setname, log=print):
     for g in talk:
         if g in placed:
             continue
-        label = ("Chapter %d stage %d (not in the stage map)" % g) if isinstance(g, tuple) else g[:1].upper() + g[1:]
+        if g == UNUSED_TALK:
+            label = "No stage calls these (the game does not show them)"
+        else:
+            label = ("Chapter %d stage %d (not in the stage map)" % g) if isinstance(g, tuple) else g[:1].upper() + g[1:]
         other_talk.append({"id": talk_scene(g), "label": label})
     other_talk.sort(key=lambda x: (x["label"].startswith("Chapter"), x["label"]))
     # ---- scripts of the story folders that neither table lists
@@ -1092,7 +1162,9 @@ def build(setname, log=print):
         "nav": {"main": main, "events": ev_list, "unlisted": unlisted, "talk": other_talk, "phone": phone_nav},
         "talkStats": talk_stats,
         "scenes": scenes,
-        "texts": {k: [cur.get(k)] + [t.get(k) for t in official] for k in sorted(keys)},
+        "texts": {k: [cur.get(k) or (phone_texts[k][0] if k in phone_texts else None)] + [t.get(k) for t in official]
+                  for k in sorted(keys)},
+        "phoneTexts": {k: v for k, v in phone_texts.items() if k in keys and not cur.get(k)},
         "names": names,
         "namesZh": names_zh,
         "source": zh,
@@ -1133,8 +1205,11 @@ class Store:
         if os.path.exists(self.path):
             with open(self.path, encoding="utf-8") as f:
                 self.edits = json.load(f).get("edits", {})
-        # tags are no longer set by hand: drop the old hand tags, and the entries that held only a tag
-        clean = {k: {f: v for f, v in e.items() if f != "tag"} for k, e in self.edits.items() if "text" in e}
+        # tags are no longer set by hand: drop the old hand tags, and the entries that held only a tag; drop an edit
+        # that only repeats the phone build's text of the line (placeholders once saved as edits by hand)
+        phone = data.get("phoneTexts", {})
+        clean = {k: {f: v for f, v in e.items() if f != "tag"} for k, e in self.edits.items()
+                 if "text" in e and not (k in phone and e["text"] == phone[k][0])}
         if clean != self.edits:
             self.edits = clean
             self._write()
@@ -1158,8 +1233,11 @@ class Store:
         text = e["text"] if "text" in e else cur
         official = [v for v in refs if v and not is_cjk_text(v)]
         source = self.data.get("source", {}).get(key)
+        phone = self.data.get("phoneTexts", {}).get(key)
         if text is None:
             tag = "missing"
+        elif phone and text == phone[0]:
+            tag = "missing" if phone[1] == "placeholder" else "original"   # the phone build's text of the line
         elif text in official:
             tag = "original"
         elif "text" in e and e["text"] != cur:
@@ -1707,7 +1785,7 @@ def configure(a):
     if not data and not a.archive:
         sys.exit("Give the game data folder: --data <folder with com.u, setting.u, lang.u> (or set GCG_DATA).\n" + __doc__)
     src_arc, _, src_member = (a.source or "").partition("::")
-    for f in [data, a.archive, a.lang, src_arc] + list(a.official or []):
+    for f in [data, a.archive, a.lang, src_arc, a.stage_calls] + list(a.official or []):
         if f and not os.path.exists(f):
             sys.exit("not found: " + f)
     CFG.update(data=os.path.abspath(data) if data else None, archive=os.path.abspath(a.archive) if a.archive else None,
@@ -1715,7 +1793,9 @@ def configure(a):
     CFG["source"] = (os.path.abspath(src_arc) + ("::" + src_member if src_member else "")) if src_arc else default_source()
     if CFG["source"]:
         source_table(CFG["source"])     # stops here when the archive holds no Chinese table
-    CFG["label"] = "|".join(str(x) for x in (CFG["data"], CFG["archive"], CFG["lang"], CFG["official"], CFG["source"]))
+    CFG["calls"] = os.path.abspath(a.stage_calls) if a.stage_calls else None
+    CFG["label"] = "|".join(str(x) for x in (CFG["data"], CFG["archive"], CFG["lang"], CFG["official"], CFG["source"])
+                            + ((CFG["calls"],) if CFG["calls"] else ()))
 
 
 def main():
@@ -1726,6 +1806,8 @@ def main():
     ap.add_argument("--source", help="Chinese text table: lang.u, or .apk/.obb/.zip with assets/_lang_bundle.bin "
                                      "or assets/lang.u (ARCHIVE::MEMBER picks one)")
     ap.add_argument("--archive", help=".obb or .zip with assets/<path>, for files the data folder does not have")
+    ap.add_argument("--stage-calls", help="stage-message-calls.json of stage_message_calls.py on the phone's data: "
+                                          "show the stage talk as the phone build shows it")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 4310))
     ap.add_argument("--rebuild", action="store_true")
     ap.add_argument("--export", action="store_true")

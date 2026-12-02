@@ -28,6 +28,7 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
 | `--official FILE` | an official English `lang.u`, or an `.obb` / `.apk` / `.zip` that holds `assets/lang.u`. Give it more than once for more tables. |
 | `--source FILE` | the Chinese table shown next to the English: the release APK of this project (`GCG-Offline-v<version>.apk`, it holds `assets/_lang_bundle.bin`, the `zh_CN` table), a `lang.u`, or `ARCHIVE::MEMBER`. Default: `_lang_bundle.bin` of the data folder or of `--archive`, when there is one. |
 | `--archive FILE` | `.obb` or `.zip` with `assets/<path>`; used for every file the data folder does not have |
+| `--stage-calls FILE` | the stage call list of the phone build (`stage-message-calls.json`, from `stage_message_calls.py` of the offline checkout on the phone's `map/`, `setting.u`, `lang.u`): the stage talk as the phone build shows it (see Stage talk) |
 | `--port N` | default 4310 |
 | `--rebuild` | read the data again |
 | `--export` | write the export (see Data) and exit |
@@ -49,6 +50,13 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
   - Some stage 1-0 (tutorial) GirlMsg rows have a second text, `<key>.Msg_new`; both are shown.
   - GirlMsg rows with text in no table and no released version (EN 1.0.2 to 1.0.9, JP 1.1.14, CN 0.1.3) are shown
     as "(tip, no text in any version)", tag "No text".
+  - With `--stage-calls` the stage talk is shown as the phone build shows it (its recipe
+    `patch_stage_talk_placeholders.py`): a StoryMsg key that a stage calls with no row is shown as
+    "<key> (added by the phone build)" with the text key `_StoryMsg.<key>.1.Content`, a GirlMsg key with no row as
+    "<key> (tip, added by the phone build)" with `_GirlMsg.<key>.Msg`; a line with no text shows the phone build's
+    text "MESSAGE NOT FOUND [<key>]" (tag "No text") until it is edited. Rows that no stage calls are not under their
+    stage: they are in **Event stories**, "Stage talk of other stages", "No stage calls these". The call list is a
+    scan of the stage state machines that does not decode the parameter order (`[INFER]`).
   - The speaker is known only by the avatar. Its name is, in this order: the girl of a girl icon; the player
     (HeadIconName.txt "主角"); the phone contact with that face; the `ui.*` text whose Chinese is the HeadIconName name;
     the boss name of that icon (`BossIcon_small` + `Name` of a boss table); "Unknown" (the phone's name for a
