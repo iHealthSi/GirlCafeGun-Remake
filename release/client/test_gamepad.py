@@ -94,7 +94,12 @@ Game = {
       log(p and string.format("skill %d %.2f %.2f", i, p.x, p.y) or "skill " .. i) end },
   Fight = { GetLocalTeam = function() return team end },
   DamageCompentList = { Instance = { ComList = { Count = 0 } } },
-  UI_Fight = { Ins = { OnClickBtnAuto = function(self) log("auto") end } },
+  -- objSupport: the HUD's private Support button (shown while a helper can be called)
+  UI_Fight = { Ins = { OnClickBtnAuto = function(self) log("auto") end,
+                       objSupport = { name = "Support", activeInHierarchy = true } } },
+  Utils = { ExecutePointerDownEvents = function(go) log("down " .. go.name) end,
+            ExecutePointerUpEvents = function(go) log("up " .. go.name) end,
+            ExecuteClickEvents = function(go) log("click " .. go.name) end },
   Timer = { Add = function(d, i, fn) timers[#timers + 1] = fn; return #timers end,
             Delete = function(id) timers[id] = nil end },
   GlobalEvent = { AddLuaEvent = function() hud[#hud + 1] = 'add' end,
@@ -144,8 +149,17 @@ RAW_STEPS = [
     ("pad.buttons[2] = true", "skill 0"),
     ("", ""),                                             # edge only
     ("pad.buttons[2] = false; pad.buttons[3] = true; pad.buttons[4] = true", "skill 3|skill 1"),
-    ("pad.buttons[3] = false; pad.buttons[4] = false; pad.buttons[11] = true", "auto"),
-    ("pad.buttons[11] = false; pad.axes[5] = -1", "move -1.00 0.00"),   # d-pad hat (5th/6th axis)
+    # Select taps the HUD's Support button like a finger: the assist girl comes
+    ("pad.buttons[3] = false; pad.buttons[4] = false; pad.buttons[11] = true", "down Support|up Support|click Support"),
+    ("", ""),                                                            # edge only
+    ("pad.buttons[11] = false; Game.UI_Fight.Ins.objSupport.activeInHierarchy = false", ""),
+    ("pad.buttons[11] = true", ""),                                      # button hidden (no helper / used): no tap
+    ("pad.buttons[11] = false; Game.UI_Fight.Ins.objSupport.activeInHierarchy = true", ""),
+    ("pad.buttons[9] = true", "auto"),                                   # R3 alone: auto-fight on / off
+    ("pad.buttons[9] = false; pad.buttons[8] = true", ""),               # L3 alone: nothing
+    ("pad.buttons[9] = true", ""),                                       # L3 + R3: debug switch, not auto
+    ("pad.buttons[8] = false; pad.buttons[9] = false", ""),
+    ("pad.axes[5] = -1", "move -1.00 0.00"),                             # d-pad hat (5th/6th axis)
     ("pad.axes[5] = 0; pad.axes[6] = 1", "move 0.00 -1.00"),            # hat down = positive
     ("pad.axes[6] = 0", "move 0.00 0.00"),
     ("pad.axes[13] = 1", "skill 3"),                                     # left trigger dashes too
