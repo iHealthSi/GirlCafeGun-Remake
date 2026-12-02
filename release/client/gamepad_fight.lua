@@ -38,7 +38,8 @@ P.cfg = P.cfg or {
 	skill2      = { BTN.Y },       -- skill idx 1
 	skill3      = { BTN.B },       -- skill idx 2
 	pause       = { BTN.START },
-	auto        = { BTN.SELECT },  -- auto-fight toggle
+	assist      = { BTN.SELECT },  -- call the assist (helper) girl: the HUD's Support button
+	auto        = { BTN.R3 },      -- auto-fight toggle (R3 alone; L3 + R3 is the debug switch)
 	stickFires  = false,           -- true: the aim stick fires as well (classic twin-stick)
 	autoAim     = true,            -- fire with no aim stick and no lock: aim at the nearest enemy (pref gcgpad.autoAim)
 	assistAngle = 8,               -- degrees: free aim locks to an enemy this close to the stick (0 = off; pref gcgpad.assist)
@@ -178,6 +179,24 @@ local function autoFight()
 	local ui = Game.UI_Fight.Ins
 	if ui then ui:OnClickBtnAuto() end
 end
+-- The assist girl has no public call: a tap on the HUD's Support button (UI_Fight's private objSupport,
+-- prefab node "Support" with its own Button) calls her. The pad sends the same events as a finger, so
+-- the button's own rules apply: hidden (no helper, or already used) or not interactable = no call.
+local supportOpen
+local function assistCall()
+	local ui = Game.UI_Fight.Ins
+	if not ui then return end
+	if supportOpen == nil then
+		supportOpen = pcall(function() xlua.private_accessible(CS.Game.UI_Fight) end)
+	end
+	local go = ui.objSupport
+	if not go then error("no Support button (private fields " .. (supportOpen and "on" or "off") .. ")") end
+	if not go.activeInHierarchy then return end
+	Game.Utils.ExecutePointerDownEvents(go)
+	Game.Utils.ExecutePointerUpEvents(go)
+	Game.Utils.ExecuteClickEvents(go)
+	log("assist")
+end
 
 -- ---------- state ----------
 local st = { moving = false, firing = false, prev = {}, dbg = {}, faced = {}, girls = {}, enemies = {},
@@ -302,7 +321,8 @@ end
 
 -- while the pause menu or another window has the pad, keep the button states current, so a button
 -- that is still down when the HUD gets the pad back is not taken as a new press (A confirms in menus)
-local EDGES = { dodge = 'dodge', s1 = 'skill1', s2 = 'skill2', s3 = 'skill3', auto = 'auto', lock = 'lock' }
+local EDGES = { dodge = 'dodge', s1 = 'skill1', s2 = 'skill2', s3 = 'skill3', auto = 'auto', assist = 'assist',
+                lock = 'lock' }
 local function syncEdges(cfg)
 	for name, key in pairs(EDGES) do st.prev[name] = anyKey(cfg[key]) end
 	st.prev.lt = axis(cfg.lTrigger) > cfg.trigger
@@ -585,7 +605,9 @@ function P.Tick()
 	if pressed("s1", cfg.skill1) then try("skill", skill, 0, nil) end
 	if pressed("s2", cfg.skill2) then try("skill", skill, 1, nil) end
 	if pressed("s3", cfg.skill3) then try("skill", skill, 2, nil) end
-	if pressed("auto", cfg.auto) then try("auto", autoFight) end
+	if pressed("assist", cfg.assist) then try("assist", assistCall) end
+	-- R3 with L3 held is the debug switch above, not auto
+	if pressed("auto", cfg.auto) and not key(BTN.L3) then try("auto", autoFight) end
 end
 
 -- Default mode: the controller as first released (Remake pull request 2). A, RB or the right trigger fire
