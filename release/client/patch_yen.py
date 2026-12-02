@@ -17,6 +17,9 @@ The table holds only keys and values; new keys are appended.
 lua.u (lua_script):
 - IBLogic.lua ResponseTradeNo: a Currency -1 pack whose reply carries tbItem is
   paid already; it takes the reward-window branch instead of the payment SDK.
+- IBLogic.lua ResponseTradeNo, Type 2 (Earth Coin Pool, PurchaseIB.txt): a reply with tbItem is paid in ￥;
+  it opens the reward window and refreshes UI_Charge, no payment SDK. DoRecharge asks
+  "Buy N Earth Coins for ￥X?" before it sends a plain (Type 0) row; month cards go on as stock.
 - UI_Player.lua: ShowYen(bShow) puts the wallet in the first custom slot of the
   top bar (the slot that SetShopMoneyType fills on other screens).
 - UI_Main.lua: shows it when the main screen opens, hides it when it closes.
@@ -198,6 +201,33 @@ IBLOGIC_NEW = ('\t\t-- gcg2 offline: tbItem means the server took the price in y
                '\t\tif tbIBItem.Currency == -1 and not tbParam.tbItem then\n'
                '\t\t\tif not tbParam.TradeNo or tbParam.TradeNo == "" then')
 
+# Earth Coin Pool (PurchaseIB rows, Type 2 replies): the server takes the CNY price in yen and sends tbItem.
+IBLOGIC_COINS_OLD = '\telseif tbParam.Type == 2 then\n'
+IBLOGIC_COINS_NEW = IBLOGIC_COINS_OLD + (
+    '\t\t-- gcg2 offline: tbItem means the server took the price in yen; show the Earth Coins, no payment SDK\n'
+    '\t\tif tbParam.tbItem then\n'
+    "\t\t\tlocal ui = UI.GetClass('UI_Charge')\n"
+    '\t\t\tif ui and ui.__bOpen then ui:RefreshShop(tbParam.Id) end\n'
+    '\t\t\tUI.OpenAsChild("UI_RewardNormal", tbParam.tbItem)\n'
+    '\t\t\treturn\n'
+    '\t\tend\n')
+
+# DoRecharge sends at the first tap (the payment SDK asked before); offline a plain Earth Coin row asks first.
+IBLOGIC_ASK_OLD = '\tlocal  tbParam = { Type = 2, Id = proId,}\n\n\tLuaCall:CallServer(LuaCall.DoRecharge, tbParam)\n'
+IBLOGIC_ASK_NEW = (
+    '\tlocal  tbParam = { Type = 2, Id = proId,}\n\n'
+    '\t-- gcg2 offline: an Earth Coin row costs yen; ask before the server takes it\n'
+    '\tif tbIBItem.Type == 0 then\n'
+    '\t\tlocal nCoins = tbIBItem.tbAndroidServerItem and tbIBItem.tbAndroidServerItem[5] or 0\n'
+    '\t\tlocal sText = string.format("Buy %%d Earth Coins for \uFFE5%%d?\\nYou have \uFFE5%%d.",\n'
+    '\t\t\tnCoins, tbIBItem.Cost or 0, MoneyLogic:GetMoneyValue(%d) or 0)\n'
+    '\t\tGame.MessageBox.Dialog(UIText("tips"), sText,\n'
+    "\t\t\tText('ui.cancel'), function() end,\n"
+    "\t\t\tText('ui.sure'), function() LuaCall:CallServer(LuaCall.DoRecharge, tbParam) end)\n"
+    '\t\treturn\n'
+    '\tend\n\n'
+    '\tLuaCall:CallServer(LuaCall.DoRecharge, tbParam)\n') % MONEY_YEN
+
 PLAYER_ANCHOR = '--控制UI_Player资源各部分的显示和隐藏\nfunction tbClass:ShowOrHide(Area,type)'
 PLAYER_ADD = '''-- gcg2 offline: the yen wallet (money %d) in the first custom slot of the top bar, on the main screen.
 -- UI.Call does not catch errors and UI_Main:OnOpen calls this: a fault hides the slot and is logged.
@@ -249,6 +279,8 @@ def lua_script(name, data):
     s = s.replace('\r\n', '\n')
     if name == 'IBLogic.lua':
         s = _one(s, IBLOGIC_OLD, IBLOGIC_NEW)
+        s = _one(s, IBLOGIC_COINS_OLD, IBLOGIC_COINS_NEW)
+        s = _one(s, IBLOGIC_ASK_OLD, IBLOGIC_ASK_NEW)
     elif name == 'UI_Player.lua':
         s = _one(s, PLAYER_ANCHOR, PLAYER_ADD + PLAYER_ANCHOR)
     elif name == 'UI_Main.lua':

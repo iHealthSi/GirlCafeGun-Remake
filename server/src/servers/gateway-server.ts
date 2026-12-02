@@ -102,7 +102,7 @@ import {
   parseDeleteHouseThemeRequest,
   isNativeFixedHouseObjectId,
 } from "../game-data/house-data.js";
-import { YenPackCatalog } from "../game-data/yen-shop-data.js";
+import { YEN_COIN_PACKS, YenPackCatalog } from "../game-data/yen-shop-data.js";
 import type { Logger } from "../logger.js";
 import {
   AchievementAwardError,
@@ -4921,6 +4921,53 @@ export function createGatewayServer({
                   peer,
                   account: context.account,
                   itemId: MONTH_CARD_ITEM_ID,
+                  reason: error.reason,
+                  clientError: error.clientError,
+                });
+              }
+            } else if (
+              doRechargeCall.shopType === 2 &&
+              YEN_COIN_PACKS.has(doRechargeCall.id)
+            ) {
+              try {
+                const result = await players.buyYenEarthCoins(
+                  context.account,
+                  doRechargeCall.id,
+                );
+                context.player = result.player;
+                for (const money of result.updatedMoney) {
+                  send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+                }
+                // The purchase count task hides the row's "Double" flag.
+                sendTaskValues(0, result.player.taskValues);
+                // tbItem tells the patched IBLogic:ResponseTradeNo (Type 2) that
+                // the price was taken in yen: reward window, no payment SDK.
+                sendRechargeCallback({
+                  Type: 2,
+                  Id: doRechargeCall.id,
+                  Error: 0,
+                  tbItem: [[15, 2, 1, 1, result.earthCoins]],
+                });
+                logger.info("ib_item.yen_earth_coins.bought", {
+                  peer,
+                  account: context.account,
+                  itemId: doRechargeCall.id,
+                  cost: result.pack.cost,
+                  earthCoins: result.earthCoins,
+                  yen: result.yen,
+                  purchaseCount: result.purchaseCount,
+                });
+              } catch (error) {
+                if (!(error instanceof IBShopError)) throw error;
+                sendRechargeCallback({
+                  Type: 2,
+                  Id: doRechargeCall.id,
+                  Error: error.clientError,
+                });
+                logger.warn("ib_item.yen_earth_coins.rejected", {
+                  peer,
+                  account: context.account,
+                  itemId: doRechargeCall.id,
                   reason: error.reason,
                   clientError: error.clientError,
                 });

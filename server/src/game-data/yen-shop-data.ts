@@ -42,6 +42,43 @@ export const YEN_ALLOWANCE_AWARD: BaseAward = [
 export const IB_SHOP_ERROR_NOT_ENOUGH_YEN = 20901;
 export const IB_SHOP_ERROR_PACK_OFFLINE = 20902;
 
+/**
+ * The Earth Coin Pool (Purchase/PurchaseIB.txt rows 2-7, Type 0, the shop's
+ * "Earth Coin Pool" tab) for ¥: a row costs its Cost column (CNY) in ¥ and
+ * gives ServerItem1 14-1-2-1 (IBAndroidDiamondAuto) x coins as paid Earth
+ * Coins (money 12), plus FirstCharge 15-2-1-1 (free Earth Coins, money 3) on
+ * the first purchase of that row ("Double") and NormalCharge 15-2-1-1 on later
+ * ones. Values copied from the 0.1.3 release table; the purchase count is the
+ * client's IBLogic:GetIBTask(id, 2) task (group 42, id), which hides "Double".
+ */
+export interface YenCoinPack {
+  readonly id: number;
+  /** ¥. */
+  readonly cost: number;
+  /** Paid Earth Coins (money 12). */
+  readonly coins: number;
+  /** Free Earth Coins (money 3) on the first purchase. */
+  readonly firstBonus: number;
+  /** Free Earth Coins (money 3) on every later purchase. */
+  readonly laterBonus: number;
+}
+
+export const YEN_COIN_PACKS: ReadonlyMap<number, YenCoinPack> = new Map(
+  (
+    [
+      [2, 6, 60, 60, 0],
+      [3, 30, 300, 300, 30],
+      [4, 98, 980, 980, 120],
+      [5, 198, 1980, 1980, 320],
+      [6, 328, 3280, 3280, 620],
+      [7, 648, 6480, 6480, 1380],
+    ] as const
+  ).map(([id, cost, coins, firstBonus, laterBonus]) => [
+    id,
+    { id, cost, coins, firstBonus, laterBonus },
+  ]),
+);
+
 /** PurchaseIBShop LimitType: 1 day, 2 week, 3 month, 4 account (UI_Charge tbLimitDesc). */
 export type YenLimitType = 0 | 1 | 2 | 3 | 4;
 
