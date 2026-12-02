@@ -8,6 +8,7 @@ import patch_card_display
 import patch_selectors
 import patch_costume_shop
 import patch_cosmetic_shop
+import patch_escort_plan
 CARD='Npc/card_neptune_release.png'
 
 def build(source):
@@ -60,4 +61,8 @@ def build(source):
     before_inv=w.native.serialized_inventory(raw);after_inv=w.native.serialized_inventory(checked)
     before={o['path_id']:raw[o['start']:o['end']] for o in before_inv['objects']};after={o['path_id']:checked[o['start']:o['end']] for o in after_inv['objects']}
     assert before.keys()==after.keys() and {pid for pid in before if before[pid]!=after[pid]}==set(replacements)
-    return encoded,packed,{'characterGdpl':[1,27,1,1],'rarity':4,'rarityColor':0,'changedCardFields':{k:{'before':old[k],'after':v} for k,v in row.items() if old[k]!=v},'cardDisplay':card_display_proof,'gacha':gacha_proof,'selectors':selector_proof,'costumeShop':costume_proof,'cosmeticShop':cosmetic_proof,'lobbySchedule':schedule,'standSeconds':2.,'maximumConsecutiveLobbyStandSeconds':2.,'nativeMagicTbForwardCursorAllRowsConsumed':True,'neptuneOperatorCounts':counts,'magicTbObjectByteExact':True,'onlyChangedObjectIds':list(replacements),'otherSettingsObjectsByteExact':True}
+    # Escort Plan (pack 131) for 1280 Earth Coins: a stage of its own on the finished bundle, as in the phone build,
+    # because the costume and cosmetic recipes above already replace the same PurchaseIBShop text asset.
+    encoded,escort_proof=patch_escort_plan.build(encoded)
+    _,_,flag,packed=w.unity.decode(encoded);assert flag
+    return encoded,packed,{'escortPlan':escort_proof,'characterGdpl':[1,27,1,1],'rarity':4,'rarityColor':0,'changedCardFields':{k:{'before':old[k],'after':v} for k,v in row.items() if old[k]!=v},'cardDisplay':card_display_proof,'gacha':gacha_proof,'selectors':selector_proof,'costumeShop':costume_proof,'cosmeticShop':cosmetic_proof,'lobbySchedule':schedule,'standSeconds':2.,'maximumConsecutiveLobbyStandSeconds':2.,'nativeMagicTbForwardCursorAllRowsConsumed':True,'neptuneOperatorCounts':counts,'magicTbObjectByteExact':True,'onlyChangedObjectIds':list(replacements),'otherSettingsObjectsByteExact':True}
