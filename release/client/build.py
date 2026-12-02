@@ -38,6 +38,7 @@ import test_birthday_boards
 import patch_escort_plan
 import test_escort_plan
 import test_coop_solo
+import test_dress_labels
 
 SOURCE_SHA='d9da0751b540d05a535dd76704a355110b6d63bcf30d8b876d63f3cfdf7c9b78'
 CACHE_SHA='a2012a54d479ef5eed6232374a543b9f31b038146202e27705a19199cacf3f5e'
@@ -85,6 +86,7 @@ def main():
         proofs['birthdayBoardsBehavior']=test_birthday_boards.run_bundle(changed['lua.u'])
         proofs['escortPlanBehavior']=test_escort_plan.run_bundle(changed['lua.u'])
         proofs['coopSoloBehavior']=test_coop_solo.run_bundle(changed['lua.u'])
+        proofs['dressLabelsBehavior']=test_dress_labels.run_bundle(changed['lua.u'])
         print('Verified release login, title screens, controller layers (fight, menus), offline web, dead links, event list, co-op solo and removed developer Lua',flush=True)
         changed['setting.u'],plain,proofs['settings']=patch_settings.build(apk.read('assets/setting.u'))
         proofs['coopSoloSettings']=test_coop_solo.check_settings(apk.read('assets/setting.u'),changed['setting.u'])

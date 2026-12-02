@@ -16,6 +16,7 @@ import patch_no_friend_prompt
 import patch_birthday_boards
 import patch_escort_plan
 import patch_coop_solo
+import patch_dress_labels
 import patch_selectors
 import patch_title
 ROOT = Path(__file__).resolve().parents[2]
@@ -85,6 +86,7 @@ def patch_script(name, data):
     if name in patch_birthday_boards.LUA_NAMES:result=patch_birthday_boards.lua_script(name,result)
     if name in patch_escort_plan.LUA_NAMES:result=patch_escort_plan.lua_script(name,result)
     if name in patch_coop_solo.LUA_NAMES:result=patch_coop_solo.lua_script(name,result)
+    if name in patch_dress_labels.LUA_NAMES:result=patch_dress_labels.lua_script(name,result)
     return result
 
 NAMES={'UI_Login.lua','GameManager.lua','Preload.lua','GM.lua','UI_GM.lua','LuaHotFixCSharp.lua','develop.lua','S2CCall.lua','LuaCall.lua','UI_User.lua','GMActivity.lua','GachaCommon.lua','UI_GachaHistory.lua'}
@@ -104,6 +106,7 @@ NAMES |= patch_event_list.LUA_NAMES
 NAMES |= patch_birthday_boards.LUA_NAMES
 NAMES |= patch_escort_plan.LUA_NAMES
 NAMES |= patch_coop_solo.LUA_NAMES
+NAMES |= patch_dress_labels.LUA_NAMES
 
 def build(source):
     cipher,unity,builder=load_reviewed_parsers()
