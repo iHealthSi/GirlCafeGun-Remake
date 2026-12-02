@@ -1,4 +1,5 @@
-"""A tap on the "new private message" banner (UI_Remind) opens that girl's chat on the phone.
+"""A tap on the "new private message" banner (UI_Remind) opens that girl's chat on the phone; a tap on the
+"new moments post" banner opens the phone on the Moments tab.
 
 Stock flow: S2C.ServerPhoneMsg (nCmd 3) -> PhoneMsgLogic:ServerResponseLetter builds {desc, launcherIcon,
 launcherName, index} -> RemindManager:NewLetter -> RemindManager:ShowRemind -> UI_Remind slides in at the top
@@ -13,6 +14,8 @@ This recipe:
   icon bubble up to it; BtnNext and BtnClose keep their own clicks). A tap on a letter banner closes the
   banner and opens UI_Phone on the Private tab with that girl's chat selected, the way the main menu phone
   button opens it (UI.CloseAndOpen from UI_Main, else UI.Open so Back returns to the screen under it).
+  A tap on a moments banner (RemindManager.UnreadRemind.BBS, pushed by PhoneMsgLogic only while UI_Phone is
+  closed) opens UI_Phone the same way on the Moments tab (Toggle1, TYPE_BBS).
   No tap action during a fight or a guide, and for any other banner kind.
 """
 
@@ -45,29 +48,39 @@ SHOW_OLD = 'function tbClass:ShowRemind(tbConf)\n'
 SHOW_NEW = SHOW_OLD + '\tself.curConf = tbConf -- offline: banner tap\n'
 
 TAP_FUNCTION = '''
--- offline: open the phone at the chat of the girl the letter banner shows
+-- offline: a letter banner opens the phone at that girl's chat, a moments banner opens the Moments tab
 function tbClass:OnTapLetter()
 	local tbConf = self.curConf
-	if not tbConf or tbConf ~= RemindManager.UnreadRemind.Letter or not tbConf.npcId then return end
+	if not tbConf then return end
+	local bLetter = tbConf == RemindManager.UnreadRemind.Letter and tbConf.npcId ~= nil
+	local bBBS = tbConf == RemindManager.UnreadRemind.BBS
+	if not bLetter and not bBBS then return end
 	if GuideManager:IsGuiding() or Game.Map.isFight == true then return end
 	local npcId = tbConf.npcId
 	self.count = 0
 	RemindManager:DeleteCloseAniTimer()
 	UI.Close(self)
-	PhoneMsgLogic:MakeLetterAll()
-	PhoneMsgLogic.SelectLetter = npcId
+	local sToggle = 'Toggle1'
+	if bLetter then
+		sToggle = 'Toggle3'
+		PhoneMsgLogic:MakeLetterAll()
+		PhoneMsgLogic.SelectLetter = npcId
+	end
 	local ui
 	if UI.IsOpen('UI_Phone') then
 		ui = UI.GetClass('UI_Phone')
-		if ui and ui.nShowType == ui.TYPE_LETTER then ui:ShowMainPanel(ui.TYPE_LETTER) end
 	elseif UI.tbCurrent and UI.tbCurrent.sClass == 'UI_Main' then
 		UI.CloseAndOpen('UI_Phone')
 		ui = UI.GetClass('UI_Phone')
 	else
 		ui = UI.Open('UI_Phone')
 	end
-	if ui and ui.TogglePanel and ui.nShowType ~= ui.TYPE_LETTER then
-		ui.TogglePanel:Find('Toggle3'):GetComponent('Toggle').isOn = true
+	if not ui then return end
+	local nWant = bLetter and ui.TYPE_LETTER or ui.TYPE_BBS
+	if ui.nShowType == nWant then
+		if ui.ShowMainPanel then ui:ShowMainPanel(nWant) end
+	elseif ui.TogglePanel then
+		ui.TogglePanel:Find(sToggle):GetComponent('Toggle').isOn = true
 	end
 end
 '''

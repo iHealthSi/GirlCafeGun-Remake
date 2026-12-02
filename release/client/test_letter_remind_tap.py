@@ -27,10 +27,11 @@ stub = setmetatable({}, {
 setmetatable(_G, { __index = function() return stub end })
 log = { opened = nil, how = nil, toggled = false, closedRemind = false, listeners = 0 }
 local tapFns = {}
-local phone = { TYPE_LETTER = 3, TYPE_EMAIL = 2, nShowType = 2 }
+local phone = { TYPE_BBS = 1, TYPE_LETTER = 3, TYPE_EMAIL = 2, nShowType = 2 }
 phone.TogglePanel = { Find = function(_, p)
   return { GetComponent = function() return setmetatable({}, { __newindex = function(_, k, v)
     if p == 'Toggle3' and k == 'isOn' and v then log.toggled = true; phone.nShowType = 3 end
+    if p == 'Toggle1' and k == 'isOn' and v then log.bbsTab = true; phone.nShowType = 1 end
   end }) end }
 end }
 phone.ShowMainPanel = function() end
@@ -100,6 +101,10 @@ else
   PhoneMsgLogic:ServerResponseLetter(girl, 200, 0, nil)
 end
 local kept = RemindManager.UnreadRemind.Letter.npcId
+if kind == 'bbs' then
+  RemindManager.UnreadRemind.Letter.show = false
+  RemindManager:NewBBS({ desc = 'New post', launcherIcon = 'Npc/icon_7.png', launcherName = 'Girl 7', index = 1 })
+end
 if kind == 'mission' then
   RemindManager.UnreadRemind.Letter.show = false
   RemindManager.UnreadRemind.Mission.show = true
@@ -111,7 +116,7 @@ c:OnInit()
 c:OnOpen()
 Game.Map.isFight = fight
 tap()
-return kept, log.opened, log.how, PhoneMsgLogic.SelectLetter, log.toggled, log.closedRemind, log.listeners
+return kept, log.opened, log.how, PhoneMsgLogic.SelectLetter, log.toggled, log.closedRemind, log.listeners, log.bbsTab == true
 '''
 
 
@@ -130,20 +135,28 @@ def patched(stock):
 
 def run_script(stock):
     old = replay(stock)
-    assert old == (None, None, None, None, False, False, 0), old
+    assert old == (None, None, None, None, False, False, 0, False), old
+    old_bbs = replay(stock, kind='bbs')
+    assert old_bbs[1] is None and old_bbs[7] is False, old_bbs
     new = patched(stock)
     first = replay(new, girl=7, new_topic=True)
-    assert first == (7, 'UI_Phone', 'Open', 7, True, True, 1), first
+    assert first == (7, 'UI_Phone', 'Open', 7, True, True, 1, False), first
     reply = replay(new, girl=9, new_topic=False)
-    assert reply == (9, 'UI_Phone', 'Open', 9, True, True, 1), reply
+    assert reply == (9, 'UI_Phone', 'Open', 9, True, True, 1, False), reply
     from_main = replay(new, girl=7, current='UI_Main')
-    assert from_main == (7, 'UI_Phone', 'CloseAndOpen', 7, True, True, 1), from_main
+    assert from_main == (7, 'UI_Phone', 'CloseAndOpen', 7, True, True, 1, False), from_main
     in_fight = replay(new, girl=7, fight=True)
     assert in_fight[1] is None and in_fight[5] is False, in_fight
+    bbs = replay(new, girl=7, kind='bbs')
+    assert bbs[1] == 'UI_Phone' and bbs[5] is True and bbs[7] is True and bbs[4] is False, bbs
+    bbs_main = replay(new, girl=7, kind='bbs', current='UI_Main')
+    assert bbs_main[2] == 'CloseAndOpen' and bbs_main[7] is True, bbs_main
+    bbs_fight = replay(new, girl=7, kind='bbs', fight=True)
+    assert bbs_fight[1] is None and bbs_fight[5] is False, bbs_fight
     other = replay(new, girl=7, kind='mission')
     assert other[1] is None and other[5] is False, other
     return {'stockKeepsGirl': old[0], 'stockTapOpens': old[1], 'newTopicOpens': first[3],
-            'replyOpens': reply[3], 'privateTab': first[4], 'fightTapIgnored': True, 'otherBannerIgnored': True}
+            'replyOpens': reply[3], 'privateTab': first[4], 'momentsTab': bbs[7], 'fightTapIgnored': True, 'otherBannerIgnored': True}
 
 
 def scripts_from_bundle(bundle):
