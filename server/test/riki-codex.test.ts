@@ -473,6 +473,13 @@ it("BuyRikiStory sells an event story only after the main-story stage of its gat
       expect(
         store.snapshot().players[account]!.taskValues[rikiTaskKey(BACK_COVER_OPS_1)],
       ).toBeUndefined();
+      // A story owned already still waits for its stage (an "owned" reply would show Play)
+      await store.update((state) => {
+        state.players[account]!.taskValues[rikiTaskKey(BACK_COVER_OPS_1 + 1)] = 1;
+      });
+      expect(
+        clientCalls(await call("BuyRikiStory", { Id: BACK_COVER_OPS_1 + 1 })),
+      ).toEqual([]);
       await store.update((state) => {
         state.players[account]!.levels.push({
           id: (4 << 16) | (9 << 8) | 1,
@@ -482,6 +489,13 @@ it("BuyRikiStory sells an event story only after the main-story stage of its gat
       expect(clientCalls(await call("BuyRikiStory", { Id: BACK_COVER_OPS_1 }))).toEqual(
         [{ method: "RspBuyRikiStory", parameters: { Id: BACK_COVER_OPS_1 } }],
       );
+      expect(coins()).toBe(7);
+      // after the stage, the owned story answers "owned" again, with no charge
+      expect(
+        clientCalls(await call("BuyRikiStory", { Id: BACK_COVER_OPS_1 + 1 })),
+      ).toEqual([
+        { method: "RspBuyRikiStory", parameters: { Id: BACK_COVER_OPS_1 + 1 } },
+      ]);
       expect(coins()).toBe(7);
     },
   );

@@ -133,7 +133,16 @@ tpl = tpl or NODE('Chapter')
 ui:ShowNewChapter(tpl, { chapter = 1, IconPath = 'icon' })
 local fns = tpl:GetComponent('Button').onClick.fns
 local count = #fns
-local first = ui.FirstUnlockCall ~= nil
+-- 'open': the first-open slot is a story list to open; 'clear': it only empties the list (no open group yet)
+local first = 'none'
+if ui.FirstUnlockCall then
+  local emptied, opened = false, false
+  ui.ClearStory = function() emptied = true end
+  ui.ShowNewStory = function() opened = true end
+  ui.StoryListScroll = {}
+  ui.FirstUnlockCall()
+  first = opened and 'open' or (emptied and 'clear' or 'other')
+end
 if nowType == 2 and count == 1 and cleared < 405 then fns[1]() end
 local padlock = tpl.children['GcgLock']
 return tostring(tpl:Find('CG/CG'):GetComponent('RawImage').material), padlock ~= nil and padlock.active, count,
@@ -161,7 +170,8 @@ def check_patched(patched):
     story = lua.eval('function(...) %s end' % STORY)
     grey = 'grey:' + 'Assets/_Game/AssetBundle/Materials/Cartoon/UiImageGrey.mat'
     locked = story(408, 2, 'activitytower2/activitytower02_ep1', False)
-    want = (False, True, False, 'Story A  (Clear 4-9)', grey, True, 'Unlocked after clearing Chapter 4 stage 9', 0, 0)
+    # no padlock of ours on a row: its Lock state has the stock one (ImgLock)
+    want = (False, True, False, 'Story A  (Clear 4-9)', grey, False, 'Unlocked after clearing Chapter 4 stage 9', 0, 0)
     assert tuple(locked) == want, ('locked row', tuple(locked))
     watched = story(408, 2, 'activitytower2/activitytower02_ep1', True)
     assert watched[0] is False and watched[1] is True and watched[7] == 0, ('a watched story stays locked', watched)
@@ -178,12 +188,13 @@ def check_patched(patched):
     mat, padlock, count, message, first, can_click, tpl = chapter(0, 2, None)
     assert mat == grey and padlock is True and count == 1, ('locked group', mat, padlock, count)
     assert message == 'Unlocked after clearing Chapter 4 stage 5', message
-    assert first is False and can_click == 0, ('a locked group does not open first', first, can_click)
+    # a locked first group does not open; ShowType then only empties the list (no rows of the other tab stay)
+    assert first == 'clear' and can_click == 0, ('a locked group does not open first', first, can_click)
     mat2, padlock2, count2, message2, first2, _, _ = chapter(405, 2, tpl)
-    assert mat2 == 'nil' and padlock2 is False and count2 == 1 and first2 is True, \
+    assert mat2 == 'nil' and padlock2 is False and count2 == 1 and first2 == 'open', \
         ('the reused tile of an open group', mat2, padlock2, count2, first2)
     mat3, padlock3, _, _, first3, _, _ = chapter(0, 1, None)
-    assert mat3 == 'nil' and padlock3 is False and first3 is True, ('main tab untouched', mat3, padlock3)
+    assert mat3 == 'nil' and padlock3 is False and first3 == 'open', ('main tab untouched', mat3, padlock3, first3)
     return {'lockedRow': locked[3], 'lockedTap': locked[6], 'watchedStaysLocked': True, 'openRowSells': True,
             'lockedGroupTap': message, 'groupTileReused': True}
 

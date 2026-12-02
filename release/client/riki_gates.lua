@@ -262,10 +262,10 @@ function G.Story(ui, tpl, path, name)
 		t.text = tostring(name) .. '  ' .. string.format(G.SHORT, chapter, stage)
 		t.color = U3D.Color(0.62, 0.62, 0.62, 1)
 	end
+	-- The row's Lock state has its own padlock (ImgLock): grey only.
 	local mat = material()
 	local images = lock:GetComponentsInChildren(typeof(U3D.UI.Image), true)
 	for i = 0, images.Length - 1 do images[i].material = mat end
-	padlock(lock, 30, 35, -40)
 	local button = lock:GetComponent('Button')
 	if not button then button = lock.gameObject:AddComponent(typeof(U3D.UI.Button)) end
 	tellOnTap(button, chapter, stage)
@@ -290,10 +290,15 @@ function G.Chapter(ui, tpl, chapter)
 	end
 	padlock(tpl, 52, 60, nil)
 	tellOnTap(tpl:GetComponent('Button'), c, s)
-	-- The stock code counted this tile as the first one to open at once (FirstUnlockCall): hand that to the
-	-- next open tile instead.
+	-- The stock code counted this tile as the first one to open at once (FirstUnlockCall, run by ShowType after
+	-- the first page): the next open tile of the page takes that slot; when none is open, ShowType only empties
+	-- the story list, which would otherwise keep the rows of the other tab.
 	if ui.CanClick and ui.CanClick > 0 then
-		if ui.CanClick == 1 then ui.FirstUnlockCall = nil end
+		if ui.CanClick == 1 then
+			ui.FirstUnlockCall = function()
+				if ui.ClearStory then ui:ClearStory() end
+			end
+		end
 		ui.CanClick = ui.CanClick - 1
 	end
 end

@@ -8228,12 +8228,13 @@ export class PlayerRepository {
         ? RikiCodexCatalog.loadDefault().row(id)
         : null;
       if (!row?.eventStory || row.storyCost <= 0) return finish("not_for_sale");
-      if ((player.taskValues[rikiTaskKey(id)] ?? 0) > 0) return finish("owned");
-      if (row.p === RIKI_DARK_SPHERE_GROUP && row.l > openClubBossStages(player.levels))
-        return finish("locked");
-      // Story gates of the event stories (riki-codex-data.ts RIKI_STORY_GATES, card gcg2#163).
+      // Story gates of the event stories (riki-codex-data.ts RIKI_STORY_GATES, card gcg2#163),
+      // before "owned": the "owned" reply would show Play on a row whose stage is not cleared.
       const gate = rikiStoryGate(row.story);
       if (gate && !isStageCleared(player.levels, gate[0], gate[1]))
+        return finish("locked");
+      if ((player.taskValues[rikiTaskKey(id)] ?? 0) > 0) return finish("owned");
+      if (row.p === RIKI_DARK_SPHERE_GROUP && row.l > openClubBossStages(player.levels))
         return finish("locked");
       const wallet = player.money.find((money) => money.id === RIKI_STORY_MONEY_ID);
       if (!wallet || wallet.count < row.storyCost) return finish("insufficient_funds");
