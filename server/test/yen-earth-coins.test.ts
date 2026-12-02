@@ -118,9 +118,9 @@ describe("Earth Coin Pool for yen", () => {
     });
     expect(money(repository, MONEY_YEN)).toBe(97);
     expect(money(repository, MONEY_PAY_DIAMOND)).toBe(0);
-    expect(
-      repository.get("tester")!.taskValues[String(makeIBItemTaskId(4))] ?? 0,
-    ).toBe(0);
+    expect(repository.get("tester")!.taskValues[String(makeIBItemTaskId(4))] ?? 0).toBe(
+      0,
+    );
   });
 
   it("refuses a row that is not in the pool", async () => {
