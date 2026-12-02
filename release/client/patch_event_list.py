@@ -11,6 +11,13 @@ by its dates, and enters it through the stock ActivitiesLogic:GetTower. The 3-6 
 The event's shop opens with it (EventList.SHOPS: its ShopTabList tab and the dates of its goods), for the
 shops whose goods all cost the event's own tokens; the server keeps the same shops open.
 
+Story gates (house rule, EventList.GATES): each event opens after a main-story stage, chosen from the girls and
+story facts its cutscenes use, and spread so that the events open a few at a time along the story. The page lists
+the open events first, then the locked ones in unlock order. A locked tile is drawn as the Attack menu's locked
+tiles: its art in grey (the stock UiImageGrey material), darker, with a padlock (UI/Common/common_icon_lock2), and
+"Clear C-S" under its name; a tap shows the stock "Unlocked after clearing Chapter C stage S" text. A tap on an
+open tile asks first (Game.MessageBox.Dialog), because many events start a story cutscene at once.
+
 A lost fight: the Fail handlers of LuaCall.lua (373 Concert, 379 Concert challenge, 423 and 428 first
 Anniversary) call OnFailTower on a logic table that the release never gives one, so the server's answer
 raised a nil-method error. FailTower already ended the fight before it sent the call, as in the other

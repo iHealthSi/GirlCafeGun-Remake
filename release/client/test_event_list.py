@@ -39,7 +39,15 @@ UI = {
   Register = function(name) local t = {}; UIREG[name] = t; return t end,
   OpenAsChild = function(name, data) OPENED = { name = name, data = data } end,
 }
-Game = { MessageBox = { Simple = function(m) MESSAGES = (MESSAGES or 0) + 1; LAST_MESSAGE = m end } }
+-- Dialog: the start confirmation; CONFIRM = false answers it with Cancel.
+DIALOGS = {}
+Game = { MessageBox = {
+  Simple = function(m) MESSAGES = (MESSAGES or 0) + 1; LAST_MESSAGE = m end,
+  Dialog = function(title, text, cancel, onCancel, ok, onOk)
+    DIALOGS[#DIALOGS + 1] = text
+    if CONFIRM == false then onCancel() else onOk() end
+  end,
+} }
 function UIText(k) return k end
 function Text(k) return k end
 function Sprite(path) return { sprite = path } end
@@ -287,7 +295,9 @@ def run_script(fight, choose, rows, patched=None):
     assert all(any(r[0] == d for r in rows) for d in dropped)
     assert not any(r[1] not in g_classes() and r[0] in first_ids for r in rows), 'only served classes'
     begins = {r[0]: r[3] for r in rows}
-    assert [begins[i] for i in first_ids] == sorted(begins[i] for i in first_ids), 'oldest first'
+    ranks = gate_ranks()
+    order = [(ranks.get('tower:%d' % i, 0), begins[i]) for i in first_ids]
+    assert order == sorted(order), 'unlock order (M.GATES), then oldest first'
     assert entered == 2 and failed == 0, result
     entered_ids, first_closed, stock_two, page_after = tail.split('|')
     assert entered_ids == '%d,%d' % (first_ids[2], first_ids[4]), (entered_ids, first_ids[:5])
@@ -298,10 +308,101 @@ def run_script(fight, choose, rows, patched=None):
     assert chess == '2' and closed_again is True and tower_entered is True, (chess, closed_again, tower_entered)
     hub = replay_hub(patched[0], patched[1], rows)
     assert hub == (1, 2, True, True, True, True, True, True), hub
-    return {'stockTileOpen': stock[0], 'patchedTileOpen': open_, 'events': count, 'dropped': sorted(dropped),
+    gates = check_gates(patched[0], patched[1], rows)
+    return {'storyGates': gates,'stockTileOpen': stock[0], 'patchedTileOpen': open_, 'events': count, 'dropped': sorted(dropped),
             'firstEvents': ids.split(',')[:5], 'entered': entered_ids, 'stockChooserStillWorks': True,
             'secondFamilyEntered': chess, 'secondFamilyClosedAfterOtherTap': closed_again,
             'hubOpensAllRowsAndSubTables': True, 'startDatesKept': True}
+
+
+def gate_ranks():
+    """M.GATES of event_list.lua: 'kind:key' -> chapter * 100 + stage."""
+    import re
+    text = Path(g.MODULE).read_text(encoding='utf8')
+    return {k: int(c) * 100 + int(s) for k, c, s in
+            re.findall(r"\['([a-z0-9]+:[a-z0-9]+)'\]\s*=\s*\{\s*(\d+)\s*,\s*(\d+)\s*\}", text)}
+
+
+# Story gates: a save that cleared up to 5-12. Locked tiles come after the open ones, are drawn grey with a
+# padlock, a tap names the stage and enters nothing; an open tile asks first (Cancel enters nothing, OK enters);
+# EventList.Enter refuses a locked entry; a new clear draws the page again with the entry open.
+GATE_SCENARIO = r'''
+CLEARED = 512
+LevelManager = { CheckLevelState = function(self, c, s, d) return (c * 100 + s <= CLEARED and d == 1) and 2 or 0 end }
+MATERIALS = 0
+function Material(path) MATERIALS = MATERIALS + 1; return { path = path } end
+local ui = fightUi()
+ui:CheckEventOpen()
+ui.clicks.BtnMission()
+local list = OPENED.data.gcgEventList
+local firstLocked, lockedCount, sorted = nil, 0, true
+for i, e in ipairs(list) do
+  local locked = EventList.Locked(e)
+  if locked then lockedCount = lockedCount + 1; firstLocked = firstLocked or i
+  elseif firstLocked then sorted = false end
+end
+local choose = chooseUi()
+LISTENERS = {}
+choose:OnOpen(OPENED.data)
+local page = choose.gcgEventPage
+local before = #ENTERED
+MESSAGES = 0
+LISTENERS[firstLocked]()
+local lockedMessage, lockedEntered = LAST_MESSAGE, #ENTERED - before
+local direct = EventList.Enter(list[firstLocked])
+local directEntered = #ENTERED - before
+CONFIRM = false
+LISTENERS[1]()
+local cancelled = #ENTERED - before
+CONFIRM = true
+LISTENERS[1]()
+local confirmed = #ENTERED - before
+local dialog = DIALOGS[#DIALOGS]
+-- clear everything: the page is drawn again and the first locked entry opens
+CLEARED = 1612
+choose:OnOpen(OPENED.data)
+local redrawn = choose.gcgEventPage ~= page
+local nowOpen = not EventList.Locked(list[firstLocked])
+return #list, lockedCount, sorted, MATERIALS, lockedMessage, lockedEntered, directEntered, cancelled, confirmed,
+  dialog, redrawn, nowOpen, list[firstLocked].Kind .. ':' .. tostring(list[firstLocked].Key)
+'''
+
+
+def replay_gates(fight, choose, rows):
+    lua = LuaRuntime()
+    lua.execute(HARNESS)
+    lua.execute(towers_lua(rows))
+    lua.execute(fight.decode('utf8') if isinstance(fight, bytes) else fight)
+    lua.execute(choose.decode('utf8') if isinstance(choose, bytes) else choose)
+    return tuple(lua.execute(GATE_SCENARIO))
+
+
+def check_gates(fight, choose, rows):
+    (count, locked, sorted_, materials, message, locked_entered, direct_entered, cancelled, confirmed, dialog,
+     redrawn, now_open, first_locked) = replay_gates(fight, choose, rows)
+    ranks = gate_ranks()
+    tower_ids = {r[0] for r in rows if r[1] in g_classes()}
+    # every page entry has a gate, every gate is a real main-story stage (chapters 1-3: 6 stages, 4-16: 12)
+    others = {'micro:1', 'coop:1', 'coop:2', 'coop:3', 'coop:4', 'coop:5', 'coop:7', 'coop:8', 'music:all',
+              'anniversary:all', 'mix:1', 'mix:2', 'buff:2', 'buff:3', 'buff:4', 'buff:6', 'linkage:1',
+              'anniversary2:all', 'warchess:1', 'warchess:2', 'girltest:1'}
+    listed = {'tower:%d' % i for i in tower_ids if i != 201} | others  # 201 repeats 1 and is left out
+    assert set(ranks) == listed, ('gates without an entry', set(ranks) - listed, 'entries without a gate', listed - set(ranks))
+    for key, rank in ranks.items():
+        chapter, stage = divmod(rank, 100)
+        assert 1 <= chapter <= 16 and 1 <= stage <= (6 if chapter <= 3 else 12), (key, chapter, stage)
+    want_locked = sum(1 for i in tower_ids if ranks.get('tower:%d' % i, 0) > 512)
+    assert locked == want_locked and locked > 0, (locked, want_locked)
+    assert sorted_ is True, 'every open entry comes before the locked ones'
+    assert materials == locked, ('one grey material per locked tile', materials, locked)
+    gate = ranks[first_locked]
+    assert message == 'Unlocked after clearing Chapter %d stage %d' % (gate // 100, gate % 100), message
+    assert locked_entered == 0 and direct_entered == 0, 'a locked event must not open'
+    assert cancelled == 0 and confirmed == 1, (cancelled, confirmed)
+    assert dialog.startswith('Start "') and 'story' in dialog, dialog
+    assert redrawn is True and now_open is True, (redrawn, now_open)
+    return {'entries': count, 'lockedAt5_12': locked, 'firstLocked': first_locked, 'lockText': message,
+            'confirmBeforeStart': True, 'cancelEntersNothing': True, 'redrawAfterClear': True}
 
 
 def g_classes():
