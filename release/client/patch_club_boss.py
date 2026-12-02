@@ -14,6 +14,10 @@ yet: SetCurStageId keeps it here, GetTimeConfig() then returns nil, so the club 
 and the tap on it names the chapter the server sent as clubboss.lockchapter (UI_Club:OnClickBoss, and the
 "Club_Boss" jump of DropWay).
 
+While the boss is locked, UI_Club:OnOpen also turns its tile grey (ClubCommon:OfflineGreyBoss: the stock
+UiImageGrey material and a darker colour on every image of the tile but its padlock and red dot), as the Attack
+menu draws its locked tiles; an open tile gets its own colours back.
+
 Phases of a season, from its start S: Show = Begin = S, End = S + 11 days (fights stop), Award = S + 13 days
 (grid rewards stop), Clear = S + 14 days = the start of the next season, so there is no second without one.
 """
@@ -25,6 +29,7 @@ SEASON_SECONDS = 14 * 86_400
 FIGHT_SECONDS = 11 * 86_400
 AWARD_SECONDS = 13 * 86_400
 LOCK_TIP = 'Clear Chapter %d to unlock Dark Sphere Exploration.'
+GREY_MATERIAL = 'Assets/_Game/AssetBundle/Materials/Cartoon/UiImageGrey.mat'  # as UI_AnniversaryEvent, UI_CardMain
 
 TIME_CONFIG_OLD = '''function ClubCommon:GetTimeConfig()
     local curTime = GetTime()
@@ -69,8 +74,45 @@ function ClubCommon:OfflineBossLockTip()
     end
     return Text("ui.UI_Club.zanweikaifang")
 end
+-- The locked boss tile in grey, as the Attack menu's locked tiles (the stock grey UI material on every image
+-- of the tile but its padlock and red dot); its own Lock node keeps the padlock on top.
+ClubCommon.OfflineGreyMaterial = "%(grey)s"
+function ClubCommon:OfflineGreyBoss(transLock, bGrey)
+    local transSign = transLock and transLock.parent
+    if not transSign then return end
+    local mat = nil
+    if bGrey then
+        local ok, m = pcall(Material, self.OfflineGreyMaterial)
+        if ok then mat = m end
+    end
+    -- Each image's own colour, kept at the first grey, so an opened tile gets it back.
+    self.OfflineBossColors = self.OfflineBossColors or {}
+    local images = transSign:GetComponentsInChildren(typeof(U3D.UI.Image), true)
+    for i = 0, images.Length - 1 do
+        local img = images[i]
+        local name = img.gameObject.name
+        if name ~= "Lock" and name ~= "New" then
+            local id = img:GetInstanceID()
+            local c = self.OfflineBossColors[id]
+            if not c then
+                c = img.color
+                self.OfflineBossColors[id] = c
+            end
+            img.material = mat
+            img.color = bGrey and U3D.Color(c.r * 0.7, c.g * 0.7, c.b * 0.7, c.a) or c
+        end
+    end
+end
 ''' % {'anchor': SEASON_ANCHOR, 'length': SEASON_SECONDS, 'fight': FIGHT_SECONDS, 'award': AWARD_SECONDS,
-       'tip': LOCK_TIP}
+       'tip': LOCK_TIP, 'grey': GREY_MATERIAL}
+
+# UI_Club:OnOpen shows the boss tile's padlock while the boss is shut; the tile turns grey with it.
+GREY_OLD = '''    local bBossOpen = ClubCommon:IsClubBossShow()
+    self.clubBossLock.gameObject:SetActive(not bBossOpen)
+'''
+
+GREY_NEW = GREY_OLD + '''    ClubCommon:OfflineGreyBoss(self.clubBossLock, not bBossOpen)
+'''
 
 SET_STAGE_OLD = '''function ClubCommon:SetCurStageId(nStage)
     if nStage and nStage > 0 and self.nStageId ~= nStage then
@@ -120,6 +162,7 @@ def lua_script(name, source):
         text = replace_one(text, SET_STAGE_OLD, SET_STAGE_NEW)
     elif name == 'UI_Club.lua':
         text = replace_one(text, LOCK_TAP_OLD, LOCK_TAP_NEW)
+        text = replace_one(text, GREY_OLD, GREY_NEW)
     else:
         text = replace_one(text, DROP_WAY_OLD, DROP_WAY_NEW)
     return text.encode('utf8')
