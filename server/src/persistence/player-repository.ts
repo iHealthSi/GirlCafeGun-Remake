@@ -1684,6 +1684,20 @@ function reconcileBounty(player: Player, now = Date.now()): void {
   }
 }
 
+/**
+ * Starts a new day's count of the free daily gift pack (PurchaseIBShop Id 12).
+ * The client checks the count before it sends a claim (IBLogic:DoBuyBox), so a
+ * count left at 1 from an earlier day shows "Sold Out" and no claim comes: the
+ * reset cannot wait for one. Other fields of `ibShop` are kept.
+ */
+function reconcileFreeGiftPack(player: Player, now: number): void {
+  if (!player.ibShop) return; // never claimed: the count is 0 already
+  const operationalDate = bountyOperationalDate(now);
+  if (player.ibShop.operationalDate === operationalDate) return;
+  player.ibShop = { ...player.ibShop, operationalDate };
+  player.taskValues[String(makeIBShopTaskId(FREE_GIFT_PACK_ID))] = 0;
+}
+
 function reconcileInventoryLockState(player: Player): void {
   for (const item of player.inventory) {
     item.lockOn = item.lockOn === 1 ? 1 : 0;
@@ -7975,6 +7989,7 @@ export class PlayerRepository {
         if (this.#welcomeGifts) reconcileStarterCafe(player, now);
         reconcileEnergyActivity(player, now);
         reconcileYenPackLimits(player, now);
+        reconcileFreeGiftPack(player, now);
         reconcileVigourRecovery(player, MONEY_VIGOUR, now);
         if (this.#welcomeGifts) {
           // The ¥ mail first, so that a new save shows the welcome mail on top.
@@ -10440,12 +10455,9 @@ export class PlayerRepository {
     await this.#store.update((state) => {
       player = state.players[account];
       if (!player) throw new Error(`Unknown player account: ${account}`);
-      const operationalDate = bountyOperationalDate(now);
       const taskId = String(makeIBShopTaskId(FREE_GIFT_PACK_ID));
-      if (player.ibShop?.operationalDate !== operationalDate) {
-        player.ibShop = { operationalDate };
-        player.taskValues[taskId] = 0;
-      }
+      player.ibShop ??= { operationalDate: bountyOperationalDate(now) };
+      reconcileFreeGiftPack(player, now);
       purchaseCount = player.taskValues[taskId] ?? 0;
       if (purchaseCount >= FREE_GIFT_PACK_DAILY_LIMIT) {
         throw new IBShopError("limit_reached");

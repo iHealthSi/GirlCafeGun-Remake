@@ -248,6 +248,22 @@ describe("yen pack purchase", () => {
     ).toBe(0);
   });
 
+  it("keeps the weekly limit after a free daily gift pack claim on a new day", async () => {
+    const repository = await createRepository();
+    await claimAllowance(repository);
+    await repository.claimIBShopFreePack("tester", NOW);
+    await repository.buyYenPack("tester", 88, NOW);
+    const nextDay = new Date("2026-11-18T12:00:00+08:00").getTime();
+    await repository.claimIBShopFreePack("tester", nextDay);
+    expect(repository.get("tester")!.ibShop?.yenPeriods?.["88"]).toBeDefined();
+    const nextWeek = new Date("2026-11-24T12:00:00+08:00").getTime();
+    expect(
+      (await repository.getOrCreate("tester", nextWeek)).taskValues[
+        String(makeIBShopTaskId(88))
+      ],
+    ).toBe(0);
+  });
+
   it("puts every item of a sellable pack in a wallet, the bag or an AutoUse rule", () => {
     const rules = AutoUseItemCatalog.loadDefault();
     const boxes = itemBoxCatalog();
