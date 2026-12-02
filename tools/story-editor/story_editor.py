@@ -47,7 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
 CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "calls": None, "label": "data"}   # set by configure()
 SEED = 0x166920ED
-CACHE_VERSION = 13
+CACHE_VERSION = 14
 SOURCE_MEMBERS = ("assets/_lang_bundle.bin", "assets/lang.u")   # Chinese table of the Remake APK first
 
 CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]")
@@ -644,17 +644,17 @@ def stage_talk(tables, env, has_text, contacts, chinese=None, log=print, calls=N
         sections.append((key, name, [step(t, p) for _, t, p in sorted(v, key=lambda x: x[0])],
                          story_calls is not None and key not in story_calls))
     girl = dead = 0
+    no_text = set(calls.get("girlNoText", []))      # the rows the phone build gives a placeholder
     for key, tkey, pic in girl_rows:
-        # stage 1-0 (the tutorial) has a second text for some rows: <key>.Msg_new
-        keys = [k for k in (tkey, tkey + "_new") if has_text(k)]
-        if keys:
+        # one text per row: its Msg column (the stage 1-0 rows NewLevel1_0_<n> hold the texts Level1_0_<n>.Msg_new)
+        if has_text(tkey):
             girl += 1
         else:
             dead += 1                               # no text in any table or version
-            keys = [tkey]
-            placeholder(tkey, key)
-        sections.append((key, key + (" (tip)" if has_text(keys[0]) else " (tip, no text in any version)"),
-                         [step(k, pic) for k in keys], girl_calls is not None and key not in girl_calls))
+            if key in no_text:
+                placeholder(tkey, key)
+        sections.append((key, key + (" (tip)" if has_text(tkey) else " (tip, no text in any version)"),
+                         [step(tkey, pic)], girl_calls is not None and key not in girl_calls))
     for key in calls.get("girlMissing", []):
         if key in girl_icon:
             continue

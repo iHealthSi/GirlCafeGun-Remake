@@ -47,7 +47,8 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
   `map/level*.u`) show them: action `Game_ShowStoryMessage` for StoryMsg, `Game_ShowMessage` for GirlMsg. Stage talk
   of other stages (events, bosses, modes, and stages that the stage map no longer has) is in **Event stories**,
   group "Stage talk of other stages".
-  - Some stage 1-0 (tutorial) GirlMsg rows have a second text, `<key>.Msg_new`; both are shown.
+  - Each GirlMsg row shows the one text of its `Msg` column. The stage 1-0 (tutorial) rows `NewLevel1_0_<n>` hold
+    the texts `Level1_0_<n>.Msg_new`.
   - GirlMsg rows with text in no table and no released version (EN 1.0.2 to 1.0.9, JP 1.1.14, CN 0.1.3) are shown
     as "(tip, no text in any version)", tag "No text".
   - With `--stage-calls` the stage talk is shown as the phone build shows it (its recipe
