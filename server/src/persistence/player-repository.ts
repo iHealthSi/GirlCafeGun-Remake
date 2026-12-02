@@ -612,8 +612,10 @@ import {
   IB_SHOP_ERROR_NOT_ENOUGH_YEN,
   IB_SHOP_ERROR_PACK_OFFLINE,
   MONEY_YEN,
+  YEN_COIN_PACKS,
   YEN_ITEM_DETAIL,
   YenPackCatalog,
+  type YenCoinPack,
   type YenPack,
 } from "../game-data/yen-shop-data.js";
 import {
@@ -1240,6 +1242,17 @@ export interface YenPackResult {
   contents: BaseAward[];
   updatedMoney: MoneyState[];
   updatedItems: InventoryEntryState[];
+  purchaseCount: number;
+  yen: number;
+}
+
+export interface YenCoinPackResult {
+  player: Player;
+  pack: YenCoinPack;
+  /** Paid plus bonus Earth Coins this purchase gave. */
+  earthCoins: number;
+  bonus: number;
+  updatedMoney: MoneyState[];
   purchaseCount: number;
   yen: number;
 }
@@ -10746,6 +10759,72 @@ export class PlayerRepository {
       updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
       updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
       updatedGirls: snapshot.girls.filter(({ girlId }) => updatedGirlIds.has(girlId)),
+    };
+  }
+
+  /**
+   * Buys an Earth Coin Pool row (PurchaseIB.txt rows 2-7) with ¥ (money 95):
+   * paid Earth Coins (money 12) plus the first-purchase double or the later
+   * bonus as free Earth Coins (money 3); see YEN_COIN_PACKS.
+   */
+  async buyYenEarthCoins(
+    account: string,
+    itemId: number,
+    now = Date.now(),
+  ): Promise<YenCoinPackResult> {
+    const pack = YEN_COIN_PACKS.get(itemId);
+    if (!pack) throw new IBShopError("unknown_item");
+    let player: Player | undefined;
+    let purchaseCount = 0;
+    let bonus = 0;
+    const updatedMoneyIds = new Set<number>();
+    await this.#store.update((state) => {
+      const current = state.players[account];
+      if (!current) throw new Error(`Unknown player account: ${account}`);
+      player = current;
+      const wallet = current.money.find(({ id }) => id === MONEY_YEN);
+      if (!wallet || wallet.count < pack.cost) throw new IBShopError("not_enough_yen");
+      const taskId = String(makeIBItemTaskId(pack.id));
+      purchaseCount = current.taskValues[taskId] ?? 0;
+      bonus = purchaseCount === 0 ? pack.firstBonus : pack.laterBonus;
+      wallet.count -= pack.cost;
+      updatedMoneyIds.add(MONEY_YEN);
+      const add = (id: number, count: number): void => {
+        if (count <= 0) return;
+        let money = current.money.find((entry) => entry.id === id);
+        if (!money) {
+          money = { id, count: 0 };
+          current.money.push(money);
+        }
+        money.count += count;
+        updatedMoneyIds.add(id);
+      };
+      add(MONEY_PAY_DIAMOND, pack.coins);
+      add(MONEY_DIAMOND, bonus);
+      purchaseCount += 1;
+      current.taskValues[taskId] = purchaseCount;
+      incrementDailyMissionProgress(current, 108, 1, now);
+    });
+    if (!player) throw new Error(`Failed to buy Earth Coins: ${account}`);
+    const snapshot = structuredClone(player);
+    const yen = snapshot.money.find(({ id }) => id === MONEY_YEN)?.count ?? 0;
+    this.#logger.info("player.ib_item.yen_earth_coins_bought", {
+      account,
+      itemId: pack.id,
+      cost: pack.cost,
+      coins: pack.coins,
+      bonus,
+      yen,
+      purchaseCount,
+    });
+    return {
+      player: snapshot,
+      pack,
+      earthCoins: pack.coins + bonus,
+      bonus,
+      updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
+      purchaseCount,
+      yen,
     };
   }
 

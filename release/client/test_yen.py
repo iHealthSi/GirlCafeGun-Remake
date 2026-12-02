@@ -49,6 +49,10 @@ def run(apk):
         assert 'gcg2 offline' in out or 'ShowYen' in out, name
     ib = patch_yen.lua_script('IBLogic.lua', scripts['IBLogic.lua']).decode('utf8')
     assert 'tbIBItem.Currency == -1 and not tbParam.tbItem then' in ib
+    ib_lf = ib.replace('\r\n', '\n')
+    assert patch_yen.IBLOGIC_COINS_NEW in ib_lf and patch_yen.IBLOGIC_ASK_NEW in ib_lf
+    assert 'MoneyLogic:GetMoneyValue(%d)' % patch_yen.MONEY_YEN in ib
+    assert 'tbAndroidServerItem[5]' in ib
     return {'settings': settings['onlyChangedObjectIds'], 'itemRowsBefore': settings['itemList']['rowsBefore'],
             'lang': texts, 'luaCompiles': sorted(scripts)}
 
