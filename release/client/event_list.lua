@@ -169,6 +169,114 @@ M.COLUMNS, M.TILE_W, M.TILE_H, M.LABEL_H, M.GAP = 4, 250, 168, 46, 20
 
 local function log(msg) print('[events] ' .. tostring(msg)) end
 
+-- Story gates (house rule, not from the original game). Each entry opens after a main-story stage on normal
+-- difficulty, so an event never shows a girl, a term or a plot point before the main story does, and the events
+-- open a few at a time along the story. Key: Kind .. ':' .. Key (a hub that opens all its rows: Kind .. ':all').
+-- Value: { chapter, stage }. An entry without a row here is open. Story research behind each gate: the comments
+-- of M.GATES and the gcg2#163 card.
+-- Each comment: the earliest safe stage the story research found and what sets it ("no story" = the event plays
+-- no cutscene, so it fills a quiet stretch of the story); the gate itself is that stage or later, spread out.
+M.GATES = {
+	-- Chapters 1-3
+	['buff:2'] = { 1, 4 },          -- Challenge (2021-02): no story
+	['buff:6'] = { 2, 2 },          -- Challenge (2021-12): no story
+	['micro:1'] = { 2, 4 },         -- Micro Tower: 2-4, Juno speaks first at 2-4
+	['girltest:1'] = { 2, 6 },      -- Girl Trial: no story; the game's own lock (GirlTestLogic:IsOpen)
+	['coop:3'] = { 3, 2 },          -- Alice Snow Mountain Resort: 2-6, Luo Zhen (2-interlude)
+	['buff:3'] = { 3, 5 },          -- Challenge (2022-06): no story
+	-- Chapter 4
+	['tower:1'] = { 4, 5 },         -- Coastal Surveillance: 4-5, a talking human-like Alpha (Archdemon reveal 4-5)
+	['coop:1'] = { 4, 7 },          -- Pudding cat: 4-5, Moon
+	['tower:3'] = { 4, 9 },         -- Back Cover Ops: 4-8, Mizuki Soshi named
+	['tower:2'] = { 4, 12 },        -- Swimwear: 4-5, Moon and Su Xiaozhen
+	-- Chapter 5
+	['tower:4'] = { 5, 2 },         -- Animalize: 4-5, "an Archdemon like Moon"
+	['tower:5'] = { 5, 5 },         -- Decisive Advantage: 5-3, Planetary Memory Algorithm Core
+	['coop:4'] = { 5, 8 },          -- Halloween 2020: 4-5, Su Xiaozhen
+	['tower:8'] = { 5, 12 },        -- Present the Evidence: 5-12, the Bearer defeated
+	-- Chapters 6-8
+	['coop:8'] = { 6, 3 },          -- Snow Mountain Resort rerun: 2-6, Luo Zhen
+	['buff:4'] = { 6, 7 },          -- Challenge (2022-05): no story
+	['tower:6'] = { 6, 11 },        -- AbsorbPeak: 6-11, the term Crystallosis (Crystalids at 4-5)
+	['coop:7'] = { 7, 2 },          -- Halloween 2021: 4-5, Su Xiaozhen (same story as Halloween 2020)
+	['tower:7'] = { 7, 6 },         -- Bay Destruction: 7-4, Cyborg technology
+	['tower:105'] = { 7, 10 },      -- rerun tower (2021-04): no story (bonus cards up to 4-5)
+	['tower:106'] = { 8, 5 },       -- rerun tower (2022-06): no story (bonus cards up to 4-5)
+	['tower:10'] = { 8, 12 },       -- Rollercoaster Fairytale: 8-12, the end of the Leraje and Forneus arc
+	-- Chapters 9-13: the quiet middle of the story gets the rerun towers, which play no cutscene; their bonus
+	-- cards show girls of later chapters, as the gacha does from the start.
+	['coop:2'] = { 9, 3 },          -- Donut thief: 7-10, Forneus (8-12 for the fights it names)
+	['tower:102'] = { 9, 9 },       -- rerun tower (2020-06): no story
+	['mix:2'] = { 10, 3 },          -- 3P9C (Darwin opening): 7-5, "Little Genius" (Wuxia's past)
+	['tower:103'] = { 10, 9 },      -- rerun tower (2020-09): no story
+	['tower:11'] = { 11, 5 },       -- Beneath Dazzling Fireworks: 11-5, Catherine reconciled with Juno
+	['tower:303'] = { 11, 11 },     -- rerun tower (2021-09): no story
+	['tower:101'] = { 12, 4 },      -- rerun tower (2022-04): no story
+	['tower:104'] = { 12, 10 },     -- rerun tower (2022-03): no story
+	['tower:107'] = { 13, 6 },      -- rerun tower (2022-05): no story
+	['mix:1'] = { 13, 12 },         -- Christmas 2020: 13-12, the fall of Princess Island (13-interlude)
+	-- Chapters 14-16: Nie Shirou (14-1), Kaanal and the name Nola (14-2), Aniya (14-3), Yui (after 16-12)
+	['tower:15'] = { 14, 1 },       -- Watchful Protector: 14-1, Nie Shirou
+	['tower:9'] = { 14, 3 },        -- Beach Chef: 14-3, Aniya
+	['music:all'] = { 14, 6 },      -- Concert: 14-3, Aniya (Nie Shirou 14-1)
+	['tower:12'] = { 14, 8 },       -- Sword Bearer of the Black Star: 14-2, Nola; the cafe after Princess Island
+	['anniversary:all'] = { 14, 11 }, -- 1st Anniversary: 14-3, Aniya
+	['tower:13'] = { 15, 1 },       -- Non-anomalous Asylum: 14-2, Nola
+	['coop:5'] = { 15, 3 },         -- Born Shopaholic: 14-3, Aniya
+	['tower:14'] = { 15, 6 },       -- Westworld Crisis: 14-2, Nola
+	['tower:16'] = { 15, 8 },       -- Tonghu Inn: 14-3, Aniya
+	['tower:17'] = { 15, 11 },      -- Combat Waltz: 14-3, Aniya
+	['tower:18'] = { 16, 1 },       -- The Third Rite of Passage: 14-1, Nie Shirou; Project ONI (12-interlude)
+	['tower:19'] = { 16, 4 },       -- The Unparalleled Allocer (no English name, "Event 19"): 14-3, Aniya
+	['tower:20'] = { 16, 7 },       -- Cat Ear Coffee Ticket (Persian Cat Games): 14-2, Kaanal
+	['linkage:1'] = { 16, 11 },     -- Railgun collab: 14-3, Aniya; one scene echoes the 16-9..16-11 reveals
+	-- The end of the story: Yui first appears in the cartoon after 16-12.
+	['tower:21'] = { 16, 12 },      -- E-World Adventure: Yui
+	['warchess:1'] = { 16, 12 },    -- War Chess 1: Yui
+	['warchess:2'] = { 16, 12 },    -- War Chess 2: Yui, the story after the finale
+	['anniversary2:all'] = { 16, 12 }, -- 2nd Anniversary: Yui, all 16 girls
+}
+M.GREY_MATERIAL = 'Assets/_Game/AssetBundle/Materials/Cartoon/UiImageGrey.mat'
+M.LOCK_SPRITE = 'UI/Common/common_icon_lock2.png'
+M.CONFIRM_TEXT = 'Start "%s"?\nIts story can begin right away.'
+M.LOCK_FALLBACK = 'Unlocked after clearing Chapter %d stage %d'
+
+function M.Gate(entry)
+	local gate = M.GATES[tostring(entry.Kind) .. ':' .. tostring(entry.Key)]
+	if type(gate) == 'table' then return gate[1], gate[2] end
+end
+
+-- The stock check of a cleared stage (GirlTestLogic:IsOpen): CheckLevelState(...) == 2 after a clear.
+function M.StageCleared(chapter, stage)
+	if not (LevelManager and LevelManager.CheckLevelState) then return true end
+	local ok, state = pcall(LevelManager.CheckLevelState, LevelManager, chapter, stage, 1)
+	if not ok then
+		log('stage check failed: ' .. tostring(state))
+		return true
+	end
+	return state == 2
+end
+
+-- locked, chapter, stage
+function M.Locked(entry)
+	local chapter, stage = M.Gate(entry)
+	if not chapter then return false end
+	return not M.StageCleared(chapter, stage), chapter, stage
+end
+
+-- The stock text of the Attack menu's locked tiles: "Unlocked after clearing Chapter %d stage %d".
+function M.LockText(chapter, stage)
+	local ok, fmt = pcall(Text, 'ui.UnlockTips')
+	if not ok or type(fmt) ~= 'string' or select(2, fmt:gsub('%%d', '')) ~= 2 then fmt = M.LOCK_FALLBACK end
+	return string.format(fmt, chapter, stage)
+end
+
+-- Unlock order of the page: the gate's stage, then the start date.
+local function gateRank(entry)
+	local chapter, stage = M.Gate(entry)
+	return chapter and (chapter * 100 + stage) or 0
+end
+
 -- First dates of a config row, kept before any change, for the order of the page.
 local function original(tb)
 	if not tb.__gcgDates then
@@ -200,7 +308,8 @@ local function accepted(family, tb)
 	return type(tb) == 'table' and type(tb.BeginTime) == 'number' and (not family.accept or family.accept(tb))
 end
 
--- Every entry of the served families, oldest first. Dates do not matter here: all are past.
+-- Every entry of the served families, in unlock order (M.GATES), then oldest first. Dates do not matter here:
+-- all are past.
 -- A row that repeats an earlier one of its family (Tower.txt 201 = 1) is left out.
 function M.Entries()
 	local out = {}
@@ -243,7 +352,9 @@ function M.Entries()
 			end
 		end
 	end
+	for _, e in ipairs(out) do e.Rank = gateRank(e) end
 	table.sort(out, function(a, b)
+		if a.Rank ~= b.Rank then return a.Rank < b.Rank end
 		if a.Start ~= b.Start then return a.Start < b.Start end
 		if a.Kind ~= b.Kind then return a.Kind < b.Kind end
 		return tostring(a.Key) < tostring(b.Key)
@@ -353,12 +464,30 @@ function M.Activate(entry)
 end
 
 function M.Enter(entry)
+	local locked, chapter, stage = M.Locked(entry)
+	if locked then
+		Game.MessageBox.Simple(M.LockText(chapter, stage))
+		return
+	end
 	if not M.Activate(entry) then
 		Game.MessageBox.Simple(UIText('UI_FightMode.tip'))
 		return
 	end
 	log('enter ' .. entry.Kind .. ' ' .. tostring(entry.Key))
 	entry.Family.enter(familyRows(entry.Family)[entry.Key])
+end
+
+-- A tap on a tile: a locked event names its stage; an open one asks first, because many events start with a
+-- story cutscene at once.
+function M.Tap(entry)
+	local locked, chapter, stage = M.Locked(entry)
+	if locked then
+		Game.MessageBox.Simple(M.LockText(chapter, stage))
+		return
+	end
+	Game.MessageBox.Dialog(UIText('tips'), string.format(M.CONFIRM_TEXT, tostring(entry.Name)),
+		Text('ui.cancel'), function() end,
+		Text('ui.sure'), function() M.Enter(entry) end)
 end
 
 function M.Open(list)
@@ -441,14 +570,48 @@ local function tile(page, entry, index, template)
 	else
 		img.color = U3D.Color(0.1, 0.12, 0.2, 0.85)
 	end
+	local locked, chapter, stage = M.Locked(entry)
+	if locked then
+		-- As the Attack menu's locked tiles: the art in grey (the stock grey UI material), darker, a padlock.
+		local okMat, mat = pcall(Material, M.GREY_MATERIAL)
+		if okMat and mat then img.material = mat end
+		if ok and sprite then img.color = U3D.Color(0.7, 0.7, 0.7, 1) end
+		local lockGo, lockRt = newObject('Lock', go.transform)
+		lockRt.anchorMin = U3D.Vector2(0.5, 0.5)
+		lockRt.anchorMax = U3D.Vector2(0.5, 0.5)
+		lockRt.pivot = U3D.Vector2(0.5, 0.5)
+		lockRt.anchoredPosition = U3D.Vector2(0, 0)
+		lockRt.sizeDelta = U3D.Vector2(52, 60)
+		local lockImg = lockGo:AddComponent(typeof(UGUI.Image))
+		local okLock, lockSprite = pcall(Sprite, M.LOCK_SPRITE)
+		if okLock and lockSprite then
+			lockImg.sprite = lockSprite
+			lockImg.preserveAspect = true
+		else
+			lockImg.color = U3D.Color(0, 0, 0, 0)
+		end
+		lockImg.raycastTarget = false
+	end
 	local btn = go:AddComponent(typeof(UGUI.Button))
 	btn.targetGraphic = img
-	btn.onClick:AddListener(function() M.Enter(entry) end)
+	btn.onClick:AddListener(function() M.Tap(entry) end)
 	if template then
 		local text = entry.Name
-		if entry.Month ~= '' then text = text .. '\n<size=18>' .. entry.Month .. '</size>' end
-		label(template, page.content, text, col * cellW - 10, -row * cellH - M.TILE_H - 2, M.TILE_W + 20, M.LABEL_H)
+		if locked then
+			text = text .. string.format('\n<size=18>Clear %d-%d</size>', chapter, stage)
+		elseif entry.Month ~= '' then
+			text = text .. '\n<size=18>' .. entry.Month .. '</size>'
+		end
+		local t = label(template, page.content, text, col * cellW - 10, -row * cellH - M.TILE_H - 2, M.TILE_W + 20, M.LABEL_H)
+		if locked then t.color = U3D.Color(0.62, 0.62, 0.62, 1) end
 	end
+end
+
+-- Which entries are locked now: the page is drawn again when a clear opens one.
+function M.LockSignature(list)
+	local flags = {}
+	for i, entry in ipairs(list) do flags[i] = M.Locked(entry) and '1' or '0' end
+	return table.concat(flags)
 end
 
 function M.BuildPage(ui, list)
@@ -480,7 +643,7 @@ function M.BuildPage(ui, list)
 	scroll.vertical = true
 	scroll.movementType = UGUI.ScrollRect.MovementType.Clamped
 	scroll.scrollSensitivity = 30
-	local page = { view = view, content = content.transform, count = #list }
+	local page = { view = view, content = content.transform, count = #list, locks = M.LockSignature(list) }
 	local template = textTemplate(ui)
 	for i, entry in ipairs(list) do tile(page, entry, i, template) end
 	ui.gcgEventPage = page
@@ -494,7 +657,7 @@ function M.ShowPage(ui, list)
 	ui.transTwo.gameObject:SetActive(false)
 	ui.transMul.gameObject:SetActive(true)
 	local page = ui.gcgEventPage
-	if not page or page.count ~= #list then
+	if not page or page.count ~= #list or page.locks ~= M.LockSignature(list) then
 		local ok, err = pcall(M.BuildPage, ui, list)
 		if not ok then log('page failed: ' .. tostring(err)) end
 	end
