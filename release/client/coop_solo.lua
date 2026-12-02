@@ -7,12 +7,16 @@
 -- (LuaCall 9601), pays it (9602) or closes it (9603). Enemies use the solo strength rows of
 -- setting.u (HP x1/4, see patch_coop_solo.py); the time limit is x1.5.
 --
--- Assists use the stock assist girl (AssistData, as a friend's helper in a chapter): the first one is
--- the stock assist (AssistData.SetData before InitFightingData), the second is spawned hidden with
+-- The fight itself runs on the stage's co-op team (SolutionBegin + stage id), as the co-op mode did:
+-- girl 1 of the chosen team is copied into its slot 1 and its slots 2 and 3 are emptied, so
+-- SingleFighting:InitFightingData (every filled slot of the current team joins the fight) takes girl 1
+-- alone. Assists use the stock assist girl (AssistData, as a friend's helper in a chapter): girl 2 is
+-- the stock assist (AssistData.SetData before InitFightingData), girl 3 is spawned hidden with
 -- SingleFighting:AddAssistData(group, true) and made the current assist (SetPlayerFightingData) when
--- the first has left (AssistData.IsAssisting() back to false). Source: libil2cpp.so of Remake 0.1.3
+-- girl 2 has left (AssistData.IsAssisting() back to false). Source: libil2cpp.so of Remake 0.1.3
 -- (UI_Fight.<Awake>b__7_0, AssistData.Begin/End/IsAssisting, SingleFighting.AddAssistData,
--- InitFightingData; notes in the C# repo .local/coop-solo/assist/).
+-- InitFightingData, EquipManager.GetSingleSolution, CardGroup.Copy; notes in the C# repo
+-- .local/coop-solo/assist/).
 -- ======================================================================
 CoopSolo = {};
 CoopSolo.CMD_ENTER = 9601;
@@ -112,6 +116,28 @@ function CoopSolo.TeamId()
 	return me.currentEquipSolutionId;
 end
 
+-- The stage's co-op team: the fight runs on it (girl 1 only).
+function CoopSolo.FightTeamId(nId)
+	return PvpCommon.CheckSolutionId(Online.FightConfig.SolutionBegin + nId);
+end
+
+-- Girl 1 of the chosen team into slot 1 of the co-op team, its slots 2 and 3 emptied. The stock
+-- EquipManager.GetSingleSolution does the same copy but only into an empty co-op team, so it cannot
+-- follow a change of girl 1. Local only: the server never reads this team (LuaCall 9601/9602 take it
+-- as a number for the log).
+function CoopSolo.SetFightTeam(nFightId, nTeamId)
+	local ok, err = pcall(function()
+		PvpCommon.UpdatePvpSolution(nFightId);
+		local src = Game.EquipManager.GetEquipSolution(nTeamId);
+		local dst = Game.EquipManager.GetEquipSolution(nFightId);
+		src:GetGroup(0):Copy(dst:GetGroup(0));
+		dst:GetGroup(1):Clear();
+		dst:GetGroup(2):Clear();
+	end);
+	if not ok then Game.Logger.Error('[CoopSolo] fight team: ' .. tostring(err)) end
+	return ok;
+end
+
 -- Girl 1 of the team must be set: she is the one who fights.
 local function HasLeader(nTeamId)
 	local ok, has = pcall(function()
@@ -161,7 +187,9 @@ function CoopSolo.OnEnter(tbParam)
 	PvpClient.nIndex = p.nId;
 	PvpClient.nDiff = p.nDiff;
 	PvpClient.Reward = {};
-	me.currentEquipSolutionId = p.teamId;
+	p.fightTeamId = CoopSolo.FightTeamId(p.nId);
+	CoopSolo.SetFightTeam(p.fightTeamId, p.teamId);
+	me.currentEquipSolutionId = p.fightTeamId;
 	ActivitiesLogic.CurActivityType = ActivitiesLogic.ActivityType.Pvp;
 	-- bActivity = true (UI_MissionFailed reads levelinfo.nMapID otherwise) and the exp snapshot that
 	-- UI_MissionSuccess:UpdateExp compares with (LevelManager:UpdatePlayerInfo).
@@ -198,25 +226,24 @@ function CoopSolo.AssistGroups(nTeamId)
 	return out;
 end
 
--- Online.lua calls this just before SingleFighting:InitFightingData. Only girl 1 may become a team
--- member: InitFightingData takes SingleFighting.FightingDataCount groups of the team, which is
--- GameMode.TestFightingDataCount while GameMode.IsTestFightCountOpen is on, else 3. Girl 2 becomes
--- the stock assist (InitFightingData spawns it from AssistData.GetData()).
+-- Online.lua calls this just before SingleFighting:InitFightingData, which spawns girl 2 as the stock
+-- assist (from AssistData.GetData()) after the team of the current solution (the co-op team, girl 1).
+-- GameMode.IsTestFightCountOpen must stay off: with it on, InitFightingData skips the player's team and
+-- builds a developer test team (SingleFighting.TestFightingData).
 function CoopSolo.BeforeInitFighting()
 	local run = CoopSolo.run;
 	CoopSolo.assistQueue = nil;
 	if not run then return end
-	local gm = Game.GameMode;
-	CoopSolo.countSaved = { gm.IsTestFightCountOpen, gm.TestFightingDataCount };
-	gm.IsTestFightCountOpen = true;
-	gm.TestFightingDataCount = 1;
 	run.assists = CoopSolo.AssistGroups(run.teamId);
 	local first = run.assists[1];
-	if first then
-		Game.AssistData.SetData(first.group, 0, first.name, 0);
-	else
-		pcall(function() Game.AssistData.OnDestroy() end);
-	end
+	local ok, err = pcall(function()
+		if first then
+			Game.AssistData.SetData(first.group, 0, first.name, 0);
+		else
+			Game.AssistData.OnDestroy();
+		end
+	end);
+	if not ok then Game.Logger.Error('[CoopSolo] first assist: ' .. tostring(err)) end
 end
 
 local function DebugList()
@@ -229,17 +256,10 @@ local function ClearDebugList()
 	if list then pcall(function() list:Clear() end) end
 end
 
--- Online.lua calls this just after InitFightingData (also when it failed). The count switch goes back
--- (SingleFighting.MaxFightingDataCount reads it too); girl 3 is spawned hidden as a second assist girl.
+-- Online.lua calls this just after InitFightingData: girl 3 is spawned hidden as a second assist girl.
 -- AddAssistData(group, true) adds her to the local team and to AssistData.DebugFighintDataList; she is
 -- taken out of that list again, so only the current assist gets AssistData.End at the end of the fight.
 function CoopSolo.AfterInitFighting()
-	local saved = CoopSolo.countSaved;
-	if saved then
-		Game.GameMode.IsTestFightCountOpen = saved[1] and true or false;
-		Game.GameMode.TestFightingDataCount = saved[2] or 0;
-		CoopSolo.countSaved = nil;
-	end
 	local run = CoopSolo.run;
 	if not run or not run.assists then return end
 	local queue = {};
@@ -291,15 +311,21 @@ end
 
 -- Every 0.5 s while assists wait: the current assist has been called (IsAssisting) and has left again
 -- (IsAssisting false: AssistData.End hides her when her exit is over), or 30 s have passed since she
--- came (MaxTime 20 s + the exit) -> the next one.
+-- came (MaxTime 20 s + the exit) -> the next one. IsAssisting throws when her controller is gone; such a
+-- tick counts as busy, so the 30 s limit still moves on.
 CoopSolo.ASSIST_TICK = 0.5;
 CoopSolo.ASSIST_MAX_TICKS = 60;
 function CoopSolo.WatchAssists(queue)
 	local nBusy = 0;
+	local bLogged = false;
 	local function tick()
 		if CoopSolo.assistQueue ~= queue or #queue == 0 then return end
 		local ok, busy = pcall(function() return Game.AssistData.IsAssisting() end);
-		if not ok then return end
+		if not ok then
+			if not bLogged then Game.Logger.Error('[CoopSolo] IsAssisting: ' .. tostring(busy)) end
+			bLogged = true;
+			busy = nBusy > 0;
+		end
 		if busy then
 			nBusy = nBusy + 1;
 		end

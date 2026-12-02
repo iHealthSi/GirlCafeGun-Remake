@@ -17,8 +17,9 @@ This recipe plays a co-op stage on the phone, alone:
   at each step and a forced local start after 15 s. The new file keeps the online timing fix without them, and
   adds the solo branch: solo enemy strength, time limit x1.5, no team HUD, result through CoopSolo (LuaCall
   9602 pays the run, 9603 closes a lost one), and around SingleFighting:InitFightingData the assist setup
-  (CoopSolo.BeforeInitFighting / AfterInitFighting: only girl 1 joins the team, girl 2 is the stock assist,
-  girl 3 a second hidden assist girl made current when girl 2 has left).
+  (CoopSolo.BeforeInitFighting / AfterInitFighting: girl 2 is the stock assist, girl 3 a second hidden
+  assist girl made current when girl 2 has left). The fight runs on the stage's co-op team, into which
+  CoopSolo.SetFightTeam copies girl 1 alone before the map loads.
 - setting.u, skill/monsterstrength/BaseStrength (settings stage, needs the APK's IL2CPP type data): one new row
   per strength id of the co-op stages (SOLO_STRENGTH), id 20000 + id, BaseHitPoint x HP_FACTOR (1/4), every
   other field (Attack, Defence, CritRate, move speed, energy, Break) unchanged. The stock strength types move HP

@@ -9,8 +9,9 @@ Lua (lupa, stub globals: any unknown global is a callable stub):
   sets the solo strength (20000 + id), starts the fight at once with time x1.5 and no team HUD, and shows no
   message box; a clear sends 9602 and the reply opens UI_MissionSuccess with the awards; a loss sends 9603 and
   opens UI_MissionFailed with tbLevelConfig; leaving the map ends the run.
-- assists (team of three): InitFightingData runs with GameMode.IsTestFightCountOpen / TestFightingDataCount 1
-  and girl 2 set as the stock assist; the switch is restored after; girl 3 is spawned hidden
+- assists (team of three): girl 1 is copied into the stage's co-op team 4003 (slots 2 and 3 emptied) and
+  InitFightingData runs on it with girl 2 set as the stock assist and GameMode.IsTestFightCountOpen untouched
+  (on, it makes InitFightingData skip the team for a developer test team); girl 3 is spawned hidden
   (SingleFighting:AddAssistData(group, true)) and taken out of the debug list; once girl 2 has been on the field
   and left (AssistData.IsAssisting), girl 3 becomes the current assist and the Support button shows her (icon,
   colour, name, mask hidden); the result screen clears the assist data. Two girls: one assist, no watch. One
@@ -120,8 +121,14 @@ local function Card(d, attr) return { D = d, AttributeType = attr } end
 TEAM = { [0] = { MainCharacterCard = Card(3, 2) }, [1] = { MainCharacterCard = Card(7, 1) },
          [2] = { MainCharacterCard = Card(12, 3) } }
 SOL = { GetGroup = function(_, i) return TEAM[i] end }
+TEAM[0].Copy = function(self, dst) log.copy = { src = self, dst = dst } end
+-- The stage's co-op team 4003 (SolutionBegin 4000 + stage 3): an old girl in slot 1, slots 2 and 3 empty.
+local function Slot(n) return { n = n, MainCharacterCard = Card(9, 1), Clear = function(self) self.cleared = true end } end
+PVP = { [0] = Slot(0), [1] = Slot(1), [2] = Slot(2) }
+PVPSOL = { GetGroup = function(_, i) return PVP[i] end }
+PvpCommon.UpdatePvpSolution = function(id) log.updatePvp = id; return id end
 Game.EquipManager = { CopyEquipSolution = function(id) log.copied = id; return SOL end,
-                      GetEquipSolution = function(id) return SOL end }
+                      GetEquipSolution = function(id) if id == 4003 then return PVPSOL end return SOL end }
 Game.Utils = { EnumToInt = function(x) return x end }
 UIText = function(k) return 'name:' .. k end
 Sprite = function(p) return 'sprite:' .. p end
@@ -146,7 +153,7 @@ GM = Game.GameMode
 rawset(GM, 'IsTestFightCountOpen', false)
 rawset(GM, 'TestFightingDataCount', 0)
 Game.SingleFighting.Ins.InitFightingData = function()
-  log.initCount = { GM.IsTestFightCountOpen, GM.TestFightingDataCount, #AD.setData }
+  log.init = { team = me.currentEquipSolutionId, assists = #AD.setData, testCount = GM.IsTestFightCountOpen }
 end
 Game.SingleFighting.Ins.AddAssistData = function(_, g, dbg)
   log.added = (log.added or 0) + 1
@@ -178,9 +185,13 @@ local function tick()
   for _, fn in ipairs(fns) do fn() end
   return #log.timerFns
 end
--- InitFightingData ran with one team member allowed and the first assist set; the switch is back after.
-assert(log.initCount[1] == true and log.initCount[2] == 1 and log.initCount[3] == 1, 'count switch in init')
-assert(GM.IsTestFightCountOpen == false and GM.TestFightingDataCount == 0, 'count switch restored')
+-- The fight runs on the co-op team 4003 holding girl 1 of team 2 alone; the first assist is set before
+-- InitFightingData; the test-count switch stays off (it would make InitFightingData skip the team).
+assert(log.updatePvp == 4003, 'co-op team made as the stock game does')
+assert(log.copy and log.copy.src == TEAM[0] and log.copy.dst == PVP[0], 'girl 1 copied into the co-op team')
+assert(PVP[1].cleared and PVP[2].cleared and not PVP[0].cleared, 'slots 2 and 3 of the co-op team emptied')
+assert(log.init.team == 4003 and log.init.assists == 1 and log.init.testCount == false, 'init on the co-op team')
+assert(GM.IsTestFightCountOpen == false and GM.TestFightingDataCount == 0, 'test-count switch untouched')
 assert(log.copied == 2, 'assists from the chosen team')
 local first = AD.setData[1]
 assert(first.g == TEAM[1] and first.role == 0 and first.name == 'name:itemsort.girl7', 'first assist = girl 2')
@@ -244,7 +255,7 @@ f.args[2]()
 assert(#log.sent == 2 and log.sent[2].cmd == 9601, 'Fight asks again after a refusal')
 LuaCall.tbCMD[9601](9601, { nRet = 0, nId = 3, nDiff = 2 })
 assert(FC._isOnline == false and FC._isServer == false and FC.MapId == 3 * 65536 + 2, 'fight config')
-assert(log.setIsOnline == false and me.currentEquipSolutionId == 2, 'team and task 38/0')
+assert(log.setIsOnline == false and me.currentEquipSolutionId == 4003, 'fight team and task 38/0')
 assert(log.loaded[1] == 4006 and #log.loaded == 1, 'map load')
 assert(table.concat(log.pushed, ',') == 'UI_FightMode,UI_Raid,UI_LevelInfoRaid', 'stack')
 assert(log.curmap[4] == 8 and log.curmap[5] == 4006, 'SetCurrMapId')
