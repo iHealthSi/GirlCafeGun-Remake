@@ -1,0 +1,4 @@
+STR	STR	STR	INT	STR	FLOAT	FLOAT	INT	INTARR	INTARR
+开始时间（周数的基准时间点）	周开始时间(星期几，几点，清数据在凌晨4点清除，到开启时间之间不能进入)	周结束时间(星期几，几点)	每日次数	描述	减伤	破盾	宠物	对主角全局技能	对怪物全局技能
+BeginTime	WeekBeginTime	WeekEndTime	AttackTimes	Des	DamageReduce	BreakRate	PetId	PlayerSkill	MonSkill
+20191022	2,4:00:00	1,4:00:00	3					[14502]	
