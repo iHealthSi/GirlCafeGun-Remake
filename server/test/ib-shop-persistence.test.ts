@@ -139,6 +139,24 @@ describe("ib shop free pack persistence", () => {
     expect(boxes.reduce((total, { count }) => total + count, 0)).toBe(2);
   });
 
+  // The client checks the count before it sends a claim (IBLogic:DoBuyBox), so a
+  // count left at 1 from an earlier day shows "Sold Out" and no claim ever comes:
+  // the login must start the new day's count.
+  it("resets the purchase count at the first login of a new operational day", async () => {
+    const repository = await createRepository();
+    await repository.claimIBShopFreePack("tester", NOW);
+    const taskId = String(makeIBShopTaskId(FREE_GIFT_PACK_ID));
+    const sameDay = await repository.getOrCreate("tester", NOW + 3_600_000);
+    expect(sameDay.taskValues[taskId]).toBe(1);
+    const nextDay = await repository.getOrCreate("tester", NEXT_DAY);
+    expect(nextDay.taskValues[taskId]).toBe(0);
+    const claim = await repository.claimIBShopFreePack("tester", NEXT_DAY);
+    expect(claim.purchaseCount).toBe(1);
+    await expect(repository.claimIBShopFreePack("tester", NEXT_DAY)).rejects.toThrow(
+      IBShopError,
+    );
+  });
+
   it("fails for an unknown account", async () => {
     const repository = await createRepository();
     await expect(repository.claimIBShopFreePack("nobody", NOW)).rejects.toThrow(
