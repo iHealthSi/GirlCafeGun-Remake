@@ -10,6 +10,8 @@ import patch_text_fixes as p
 import asset_tools as w
 
 ERROR_LITERAL = re.compile(r'#N/A|#VALUE!|#REF!|#NAME\?|#DIV/0!|#NULL!|#NUM!')
+# 看板娘 and 战斗服装 in the UI: the names RENAMES replaces
+OLD_TERMS = re.compile(r'M\.Scr Grl|Main Screen Girl|combat suit', re.I)
 NON_LATIN = re.compile(r'[ᄀ-ᇿ⺀-鿿가-힯豈-﫿]')
 
 
@@ -41,8 +43,23 @@ def run(source_apk=None, source_lang=None):
         raise AssertionError('a line that is not the known copy was replaced')
     except ValueError:
         pass
+    assert len(p.RENAMES) == 15 and not set(p.RENAMES) & (set(p.FIXES) | set(p.COPIED_LINES))
+    for key, (old, text) in p.RENAMES.items():
+        assert old != text and text == text.strip() and text
+        assert not NON_LATIN.search(text), key
+        assert all(32 <= ord(c) < 127 for c in text), key  # glyphs every game font has
+        assert not OLD_TERMS.search(text), key
+        # The release build runs the narrative punctuation pass first: it must leave both values as they are.
+        assert pp.normalize(key, old) == old and pp.normalize(key, text) == text, key
+        assert p.fix(key, old) == text
+        assert p.fix(key, text) == text  # a second run changes nothing
+    try:
+        p.fix('ui.UI_Girl.Signboard', 'Signboard')
+        raise AssertionError('a value that is not the known English was replaced')
+    except ValueError:
+        pass
     result = {'onlyListedKeysChange': True, 'onlyErrorLiteralsAreReplaced': True, 'onlyKnownCopiesAreReplaced': True,
-              'idempotent': True}
+              'onlyKnownTermsAreRenamed': True, 'idempotent': True}
     if source_apk:
         source_apk = Path(source_apk)
         w.configure(source_apk)
@@ -58,9 +75,11 @@ def run(source_apk=None, source_lang=None):
         after = w.typed_tables(raw, {'zh_CN'})['zh_CN']['value']
         assert before['keys'] == after['keys']
         differ = {k: (a, b) for k, a, b in zip(before['keys'], before['values'], after['values']) if a != b}
-        assert set(differ) == set(proof['changedKeys']) and set(differ) <= set(p.FIXES) | set(p.COPIED_LINES)
+        assert set(differ) == set(proof['changedKeys'])
+        assert set(differ) <= set(p.FIXES) | set(p.COPIED_LINES) | set(p.RENAMES)
         assert all(a in p.ERROR_LITERALS and b == p.FIXES[k] for k, (a, b) in differ.items() if k in p.FIXES)
         assert all((a, b) == p.COPIED_LINES[k][1:] for k, (a, b) in differ.items() if k in p.COPIED_LINES)
+        assert all((a, b) == p.RENAMES[k] for k, (a, b) in differ.items() if k in p.RENAMES)
         old = dict(zip(before['keys'], before['values']))
         d = dict(zip(after['keys'], after['values']))
         assert all(d[k] == text for k, text in p.FIXES.items())
@@ -69,8 +88,12 @@ def run(source_apk=None, source_lang=None):
             # The wrong value is the English of the next or previous line; after the fix the two lines differ.
             assert old[key] in (copied, text) and old[neighbour] == copied, key
             assert d[key] == text and d[neighbour] == copied, key
+        assert all(d[k] == text for k, (_, text) in p.RENAMES.items())
+        # No other UI value keeps the cut-down name of the main girl.
+        assert not [k for k, v in d.items() if 'M.Scr' in v]
         again, proof2 = p.build_language(output)
         assert proof2['errorLiteralValuesReplaced'] == 0 and proof2['copiedLinesReplaced'] == 0 and again == output
+        assert proof2['renamesReplaced'] == 0
         result.update(actualLocaleRoundtrip=proof, valuesThatDiffer=len(differ),
                       errorLiteralsBefore=sum(1 for v in before['values'] if ERROR_LITERAL.search(v)),
                       errorLiteralsAfter=0, secondRunByteEqual=True)

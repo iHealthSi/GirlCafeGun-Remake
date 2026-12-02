@@ -10,8 +10,15 @@ Two story lines hold the English of the line next to them, so the same sentence 
 while the Chinese of the two lines differs (COPIED_LINES). The official EN 1.0.9 table has the
 same copies. Their text below is translated from the Chinese of the Remake APK's zh_CN table.
 
+Two settings of the dress-up screen have names that do not read well (RENAMES). 看板娘, the girl
+on the main screen, is "M.Scr Grl" on its checkbox and in missions, and "Main Screen Girl" in
+messages: it is "Main Girl" everywhere now, the name the game code uses (GirlCommon:MainGirl).
+战斗服装, the outfit a girl wears in battle, is "Combat Suit", and its one-line checkbox label
+shows only "Combat": it is "Combat Outfit" now (the label box is widened by patch_dress_labels.py).
+Story lines that say "combat suit" about a uniform in the plot stay as they are.
+
 Only values change, only for the keys listed, and only when the old value is the known wrong
-value: an error literal, or the copied line.
+value: an error literal, the copied line, or the old name.
 """
 import copy
 import struct
@@ -69,6 +76,32 @@ COPIED_LINES = {
                               'Yes...'),
 }
 
+# key -> (the English the table ships, the English with the new name)
+RENAMES = {
+    # 看板娘: the dress-up checkbox (UI_GirlClothes prefab, ToggleGirl/Label) and its two messages
+    'ui.UI_Girl.Signboard': ('M.Scr Grl', 'Main Girl'),
+    'ui.UI_GirlClothes.Tips1': ('Main Screen Girl successfully set', 'Main Girl successfully set'),
+    'ui.UI_GirlClothes.kanban': ('This girl is set as the Main Screen Girl', 'This girl is set as the Main Girl'),
+    # 看板娘 in missions, oath tasks, a pet buff and a loading tip
+    'mission.kanbanniang.desc': ('Set <color=#f88a7c>%s</color> as the M.Scr Grl',
+                                 'Set <color=#f88a7c>%s</color> as the Main Girl'),
+    'eventmission.missionId.712': ('Set Cornelia as the M.Scr Grl', 'Set Cornelia as the Main Girl'),
+    'eventmission.missionId.1326': ('Set Nie Shirou as the M.Scr Grl', 'Set Nie Shirou as the Main Girl'),
+    'ui.PldgeTask7': ('Set s1 as the M.Scr Grl for 120 hrs', 'Set s1 as the Main Girl for 120 hrs'),
+    'ui.PldgeTask7_1': ('Set s1 as the M.Scr Grl for 300 hrs', 'Set s1 as the Main Girl for 300 hrs'),
+    'ui.Pet.buffDesc5': ('The time count of Main Screen Girl in oath task  is accelerated to %s times',
+                         'The time count of Main Girl in oath task is accelerated to %s times'),
+    'ui_loadingtips.tips10011': ('You can interact with the M.Scr Grl in various ways, but mind your manners.',
+                                 'You can interact with the Main Girl in various ways, but mind your manners.'),
+    # 战斗服装: the dress-up checkbox (ToggleFight/Label), its messages, the dress-up preview tip
+    'ui.UI_GirlClothes.Clothes': ('Combat Suit', 'Combat Outfit'),
+    'ui.UI_GirlClothes.fight': ('Combat suit successfully set', 'Combat outfit successfully set'),
+    'ui.UI_GirlClothes.FightResume': ('Combat suit recovered', 'Combat outfit recovered'),
+    'ui.UI_GirlClothes.change': ('Do you want to change the combat suit as well?',
+                                 'Do you want to change the combat outfit as well?'),
+    'ui.UI_SpineShow.3DBtnTips': ('This dress-up has its combat suit~', 'This dress-up has its combat outfit~'),
+}
+
 
 def fix(key, text):
     """The value to ship for a key: the fix when the table holds the known wrong value, else the text as is."""
@@ -77,6 +110,9 @@ def fix(key, text):
     elif key in COPIED_LINES:
         _, copied, new = COPIED_LINES[key]
         wrong, what = (copied,), 'the copied line %r' % copied
+    elif key in RENAMES:
+        old, new = RENAMES[key]
+        wrong, what = (old,), 'the old name %r' % old
     else:
         return text
     if text == new:
@@ -93,7 +129,7 @@ def build_language(source):
     before = table['value']
     assert len(before['keys']) == len(before['values'])
     assert len(set(before['keys'])) == len(before['keys'])
-    named = set(FIXES) | set(COPIED_LINES) | {neighbour for neighbour, _, _ in COPIED_LINES.values()}
+    named = set(FIXES) | set(COPIED_LINES) | set(RENAMES) | {neighbour for neighbour, _, _ in COPIED_LINES.values()}
     missing = sorted(named - set(before['keys']))
     if missing:
         raise ValueError('Text fixes name keys that the table lacks: ' + ', '.join(missing))
@@ -142,12 +178,14 @@ def build_language(source):
         'translationKeysUnchanged': True,
         'errorLiteralValuesReplaced': sum(1 for k in changed_keys if k in FIXES),
         'copiedLinesReplaced': sum(1 for k in changed_keys if k in COPIED_LINES),
+        'renamesReplaced': sum(1 for k in changed_keys if k in RENAMES),
         'changedKeys': changed_keys,
         'errorLiteralValuesLeft': 0,
         'copiedLinesLeft': 0,
         'otherLanguageObjectsByteExact': True,
         'nativeDictionaryRoundtripExact': True,
         'source': 'error literals: translated from the Chinese of the official EN 1.0.9 package; copied lines: '
-                  'translated from the zh_CN table of the release APK; no official English exists for either',
+                  'translated from the zh_CN table of the release APK; no official English exists for either; '
+                  'renames: the official English with one name per setting (看板娘 Main Girl, 战斗服装 Combat Outfit)',
         'runtimeRenderingVerified': False,
     }
