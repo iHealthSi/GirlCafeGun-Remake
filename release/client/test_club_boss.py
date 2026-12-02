@@ -235,6 +235,44 @@ def check_tap(tap):
     return {'lockedTip': locked[0], 'openCallsServer': opened[1]}
 
 
+# ClubCommon:OfflineGreyBoss on a mock boss tile: Sign (the art), Sign/Image, Sign/Lock (padlock), Sign/New (red dot).
+GREY_PROBE = r'''
+local grey = ...
+MATERIALS = MATERIALS or {}
+function Material(path) MATERIALS[#MATERIALS + 1] = path; return 'mat:' .. path end
+function typeof(x) return x end
+U3D = {UI = {Image = 'Image'}, Color = function(r, g, b, a) return {r = r, g = g, b = b, a = a} end}
+if not TILE then
+  local function image(name, id, r) return {gameObject = {name = name}, color = {r = r, g = r, b = r, a = 1},
+    GetInstanceID = function() return id end} end
+  TILE = {image('Sign', 1, 1), image('Image', 2, 0.5), image('Lock', 3, 1), image('New', 4, 1)}
+  SIGN = {GetComponentsInChildren = function(self, kind, all)
+    local arr = {Length = #TILE}
+    for i, img in ipairs(TILE) do arr[i - 1] = img end
+    return arr
+  end}
+end
+ClubCommon:OfflineGreyBoss({parent = SIGN}, grey)
+local out = {}
+for _, img in ipairs(TILE) do
+  out[#out + 1] = string.format('%s=%s/%.2f', img.gameObject.name, tostring(img.material), img.color.r)
+end
+return table.concat(out, ',')
+'''
+
+
+def check_grey(lua):
+    """The locked tile turns grey but its padlock and red dot; an open tile gets its own colours back."""
+    probe = lua.eval('function(...) %s end' % GREY_PROBE)
+    mat = 'mat:' + p.GREY_MATERIAL
+    grey = probe(True)
+    assert grey == 'Sign=%s/0.70,Image=%s/0.35,Lock=nil/1.00,New=nil/1.00' % (mat, mat), grey
+    back = probe(False)
+    assert back == 'Sign=nil/1.00,Image=nil/0.50,Lock=nil/1.00,New=nil/1.00', back
+    assert probe(True) == grey, 'a second grey must not darken twice'
+    return True
+
+
 NAMES = ('ClubCommon.lua', 'UI_Club.lua', 'DropWay.lua', 'Lib.lua')
 
 
@@ -253,8 +291,10 @@ def run_script(stock):
     new = runtime(patched)
     stories = check(new['probe'], new['set_stage'])
     check_story_bits(new['lua'])
+    ui_club = patched['UI_Club.lua'].decode('utf8') if isinstance(patched['UI_Club.lua'], bytes) else patched['UI_Club.lua']
+    assert p.GREY_NEW in ui_club.replace('\r\n', '\n'), 'UI_Club:OnOpen does not grey the locked boss tile'
     return {'stockSeasonIn2026': stock_result[0], 'patchedStories': stories, 'tap': check_tap(new['tap']),
-            'dropWay': check_tap(new['drop']), 'storyBitsMatchServer': True}
+            'dropWay': check_tap(new['drop']), 'storyBitsMatchServer': True, 'lockedTileGrey': check_grey(new['lua'])}
 
 
 def scripts_from_bundle(bundle):
@@ -275,11 +315,13 @@ def run_bundle(built):
     assert p.SET_STAGE_NEW in plain['ClubCommon.lua'], 'ClubCommon.lua does not keep the server stage'
     assert p.LOCK_TAP_NEW in plain['UI_Club.lua'], 'UI_Club.lua lacks the chapter lock tip'
     assert p.DROP_WAY_NEW in plain['DropWay.lua'], 'DropWay.lua lacks the chapter lock tip'
+    assert p.GREY_NEW in plain['UI_Club.lua'], 'UI_Club.lua does not grey the locked boss tile'
     new = runtime(scripts)
     check(new['probe'], new['set_stage'])
     check_tap(new['tap'])
     check_tap(new['drop'])
     check_story_bits(new['lua'])
+    check_grey(new['lua'])
     return True
 
 
