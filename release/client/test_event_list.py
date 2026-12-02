@@ -677,10 +677,13 @@ def run_bundle(built, stock_bundle, rows, setting=None):
     stock = scripts_from_bundle(stock_bundle, names)
     patched = scripts_from_bundle(built, names)
     for name in g.LUA_NAMES:
-        assert b'EventList' in patched[name], name
+        assert (b'RikiGates' if name == 'UI_RikiStory.lua' else b'EventList') in patched[name], name
     result = run_script(stock['UI_FightMode.lua'], stock['UI_CoopChoose.lua'], rows,
                         (patched['UI_FightMode.lua'], patched['UI_CoopChoose.lua']))
     result.update(run_fail(stock, patched, stock['LuaCall.lua'], patched['LuaCall.lua']))
+    import test_riki_gates
+    test_riki_gates.check_stock(stock['UI_RikiStory.lua'])
+    result['collectionGates'] = test_riki_gates.run_bundle(built)
     if setting is not None:
         texts = {key: table_text(setting, path) for key, path in SHOP_TABLES.items()}
         result.update(run_shops(patched['UI_FightMode.lua'], patched, texts, rows))
@@ -702,6 +705,8 @@ def main(argv):
     print(run_script(scripts['UI_FightMode.lua'], scripts['UI_CoopChoose.lua'], rows))
     patched = {name: g.lua_script(name, scripts[name]) for name in g.FAIL_TOWER}
     print(run_fail(scripts, patched, scripts['LuaCall.lua']))
+    import test_riki_gates
+    print(test_riki_gates.run_script(scripts['UI_RikiStory.lua']))
     if setting is not None:
         texts = {key: table_text(setting, path) for key, path in SHOP_TABLES.items()}
         print(run_shops(g.MODULE.read_text(encoding='utf8'), scripts, texts, rows))

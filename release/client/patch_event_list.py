@@ -18,6 +18,11 @@ tiles: its art in grey (the stock UiImageGrey material), darker, with a padlock 
 "Clear C-S" under its name; a tap shows the stock "Unlocked after clearing Chapter C stage S" text. A tap on an
 open tile asks first (Game.MessageBox.Dialog), because many events start a story cutscene at once.
 
+The Collection (UI_RikiStory, Event stories tab) gets the same stages (riki_gates.lua, appended to the script;
+RikiGates.GATES by story file prefix; the server has the same table and refuses to sell a locked story): a locked
+story row is grey with a padlock and "(Clear C-S)" and a tap names the stage instead of selling it; a group whose
+every story is locked is grey with a padlock and does not open its list.
+
 A lost fight: the Fail handlers of LuaCall.lua (373 Concert, 379 Concert challenge, 423 and 428 first
 Anniversary) call OnFailTower on a logic table that the release never gives one, so the server's answer
 raised a nil-method error. FailTower already ended the fight before it sent the call, as in the other
@@ -28,7 +33,7 @@ Init call (so after its own `X = {}` line).
 from pathlib import Path
 import re
 
-UI_NAMES = {'UI_FightMode.lua', 'UI_CoopChoose.lua'}
+UI_NAMES = {'UI_FightMode.lua', 'UI_CoopChoose.lua', 'UI_RikiStory.lua'}
 # Script -> the logic table whose OnFailTower the LuaCall Fail handler calls.
 FAIL_TOWER = {
     'MusicActivityLogic.lua': 'MusicActivityLogic',
@@ -38,6 +43,7 @@ FAIL_TOWER = {
 }
 LUA_NAMES = UI_NAMES | set(FAIL_TOWER)
 MODULE = Path(__file__).with_name('event_list.lua')
+RIKI_MODULE = Path(__file__).with_name('riki_gates.lua')
 FAIL_TAIL = (
     '\n\n-- EventList: the LuaCall Fail handler calls OnFailTower; the fight already ended in FailTower.\n'
     'if not {0}.OnFailTower then function {0}:OnFailTower() end end\n')
@@ -50,6 +56,15 @@ OPEN_NEW = OPEN_OLD + (
     '\t\treturn EventList.ShowPage(self, tbData.gcgEventList)\n'
     '\tend\n'
     '\tif EventList and (self.gcgEventList or self.gcgEventPage) then EventList.HidePage(self) end\n')
+# UI_RikiStory (the Collection's story tabs): the ends of ShowNewStory and ShowNewChapter call RikiGates.
+STORY_OLD = '\t\tend\n\tend\nend\n\nfunction tbClass:UpdateStoryUnlock(tb)\n'
+STORY_NEW = ('\t\tend\n\tend\n\tif RikiGates then RikiGates.Story(self, tpl, StoryName, name) end\nend\n\n'
+             'function tbClass:UpdateStoryUnlock(tb)\n')
+CHAPTER_OLD = ("\t\ttpl:Find('Lock').gameObject:SetActive(false);\n\tend\nend\n\n"
+               'function tbClass:SetResource(show)\n')
+CHAPTER_NEW = ("\t\ttpl:Find('Lock').gameObject:SetActive(false);\n\tend\n"
+               '\tif RikiGates then RikiGates.Chapter(self, tpl, chapter) end\nend\n\n'
+               'function tbClass:SetResource(show)\n')
 
 
 def replace_one(text, old, new):
@@ -72,6 +87,10 @@ def lua_script(name, source):
     elif name == 'UI_FightMode.lua':
         text = replace_one(text, TILE_OLD, TILE_NEW)
         text = text.rstrip('\n') + '\n\n' + MODULE.read_text(encoding='utf8')
+    elif name == 'UI_RikiStory.lua':
+        text = replace_one(text, STORY_OLD, STORY_NEW)
+        text = replace_one(text, CHAPTER_OLD, CHAPTER_NEW)
+        text = text.rstrip('\n') + '\n\n' + RIKI_MODULE.read_text(encoding='utf8')
     else:
         text = replace_one(text, OPEN_OLD, OPEN_NEW)
     return text.encode('utf8')
