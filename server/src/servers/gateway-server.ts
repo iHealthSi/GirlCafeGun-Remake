@@ -109,6 +109,7 @@ import {
   namedTowerReadOnly,
   parseNamedTowerCall,
 } from "../game-data/named-tower-data.js";
+import {
   DATA_DRILL_ACTIVITY_TYPE,
   dataDrillInt,
   LUA_COMMAND_CHALLENGE_AWARD_SOME,
