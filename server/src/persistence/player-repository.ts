@@ -13116,6 +13116,8 @@ export class PlayerRepository {
       // 101 one cleared stage ([INFER] a co-op clear counts like a chapter clear).
       incrementDailyMissionProgress(player, 101);
       incrementDailyMissionProgress(player, 109, energyCost);
+      // Weekly club mission "spend vigour", as chapter and bounty clears count it.
+      recordClubMissionProgress(player, CLUB_MISSION_VIGOUR, energyCost, now);
 
       const roll = rollCoopAwards(level, player, random);
       const awards = mergeAwards(roll.awards);

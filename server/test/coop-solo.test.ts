@@ -7,6 +7,14 @@ import { expect, it } from "vitest";
 
 import { loadConfig } from "../src/config.js";
 import {
+  CLUB_MISSION_VIGOUR,
+  clubMissionProgress,
+  clubTaskId,
+  createClubState,
+  parseCreateClubRequest,
+  type ClubPlayer,
+} from "../src/game-data/club-data.js";
+import {
   dailyMissionProgress,
   makeDailyMissionTaskId,
 } from "../src/game-data/daily-mission-data.js";
@@ -189,6 +197,28 @@ it("needs the run that Enter stored before a pass pays", async () => {
     expect(failed.player.coopSolo?.run).toBeNull();
     expect(vigourOf(failed.player)).toBe(vigourOf(paid.player));
     expect((await repository.passCoopSolo(account, 3, 1, 1)).error).toBe(4);
+  });
+});
+
+it("counts the vigour of a paid run for the weekly club mission", async () => {
+  await withRepository(async ({ repository, edit, account }) => {
+    const now = Date.UTC(2026, 10, 23, 21, 0);
+    await edit((player) => {
+      setVigour(100)(player);
+      const club = player as unknown as ClubPlayer;
+      club.club = createClubState(
+        club,
+        parseCreateClubRequest({ applylevel: 10, clubname: "Solo", autojoinlevel: 10 }),
+        now,
+      );
+    });
+    await repository.enterCoopSolo(account, 3, 1, 1, now);
+    const paid = await repository.passCoopSolo(account, 3, 1, 1, () => 0.5, now);
+    expect(paid.error).toBe(0);
+    const spent = paid.settlement?.energyCost ?? 0;
+    expect(spent).toBeGreaterThan(0);
+    const value = paid.player.taskValues[String(clubTaskId(CLUB_MISSION_VIGOUR))] ?? 0;
+    expect(clubMissionProgress(value)).toBe(spent);
   });
 });
 
