@@ -60,7 +60,7 @@ const CLIENT_WRITES: readonly [string, number][] = [
   ["CoffeeCommon.lua:332 31/30", task(31, 30)],
   ["UI_User.lua:462 32", task(32, 1)],
   ["AnimalizeLogic.lua:148 34", task(34, 1_001)],
-  ["PvpCommon.lua:412 38", task(38, 1)],
+  ["PvpCommon.lua:328 SetIsOnline 38/0", task(38, 0)],
   ["CartoonData.lua:83 39", task(39, 1)],
   ["UI_PromiseMain.lua:203 44/100", task(44, 100)],
   ["ShopData.lua:265 45/11", task(45, 11)],
@@ -122,6 +122,9 @@ const SERVER_OWNED: readonly [string, number][] = [
   ["cafe pet", task(49, 200)],
   ["promise exchange limit", task(60, 101)],
   ["DiyCommon server-only group 305", task(305, 1)],
+  ["co-op solo pass flag 38/1000", task(38, 1_000)],
+  ["co-op solo difficulty 38/101", task(38, 101)],
+  ["co-op solo daily 38/1", task(38, 1)],
   ["unknown group", task(200, 1)],
 ];
 
