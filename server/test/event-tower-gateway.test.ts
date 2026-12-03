@@ -181,11 +181,16 @@ it("serves event towers over real TCP: CallServer in, DoSettle in and out, repla
     const money = (id: number) =>
       store.snapshot().players[account]!.money.find((m) => m.id === id)!.count;
 
-    // Other towers and the ranking tower get no reply (they stay unhandled), a served one does.
+    // Other towers get no reply (they stay unhandled), a served one does. The
+    // ranking tower (type 6, Data Drill) is served by data-drill-data.ts since
+    // gcg2-data-drill, so it gets its own reply, not an event tower one.
     const stray = await call({ sCmd: 53, tbParam: [999, 9] }, acknowledged);
     expect(stray.filter((p) => p.command !== COMMAND.C2S_CALL_RSP)).toEqual([]);
-    const ranking = await call({ sCmd: 53, tbParam: [350, 6] }, acknowledged);
-    expect(ranking.filter((p) => p.command !== COMMAND.C2S_CALL_RSP)).toEqual([]);
+    const ranking = await call({ sCmd: 53, tbParam: [350, 6] }, replyTo(53));
+    expect(luaReply(ranking.at(-1)!)).toEqual({
+      sCmd: 53,
+      tbParam: { ActivityType: 6 },
+    });
     const info = await call({ sCmd: 53, tbParam: [3, 4] }, replyTo(53));
     expect(luaReply(info.at(-1)!)).toEqual({ sCmd: 53, tbParam: { TowerId: 3 } });
 
