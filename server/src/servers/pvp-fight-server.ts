@@ -63,7 +63,8 @@ export function createPvpFightServers(options: PvpFightServerOptions): PvpFightS
         });
         return;
       }
-      logger.info("pvp.fight.udp_send", {
+      // One line per datagram: debug, like pvp.fight.send and pvp.fight.room_cmd.
+      logger.debug("pvp.fight.udp_send", {
         peer: `${rinfo.address}:${rinfo.port}`,
         bytes: datagram.length,
         hex: datagram.toString("hex"),
