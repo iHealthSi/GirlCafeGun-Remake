@@ -174,17 +174,20 @@ U3D.Time = setmetatable({}, { __index = function(_, k) if k == 'time' then retur
 local GIRL, CD = { 3, 7, 12 }, { 12, 8, 0 }
 TM = {}
 for i = 1, 3 do
-  TM[i] = { n = i, IsPet = false, shown = true, pos = 'pos' .. i, playerController = { IsDead = false },
-            autoController = { SetAutoMoveDirty = function() end },
-            data = { tacticalSkill1 = { skillId = 100 + i, maxCD = CD[i] }, tacticalSkill2 = { move = i },
-                     card = { MainCharacterCard = { D = GIRL[i] } } } }
+  local me = { n = i, IsPet = false, shown = true, transform = { position = 'pos' .. i },
+                playerController = { IsDead = false }, autoController = { SetAutoMoveDirty = function() end },
+                data = { ForceAutoFight = false, tacticalSkill1 = { skillId = 100 + i, maxCD = CD[i] },
+                         tacticalSkill2 = { move = i }, card = { MainCharacterCard = { D = GIRL[i] } } } }
+  me.gameObject = setmetatable({}, { __index = function(_, k) if k == 'activeSelf' then return me.shown end end })
+  TM[i] = me
 end
 TF = { members = CsList({ TM[1], TM[2], TM[3] }), leader = TM[1], AliveGirlCount = 3, leaderCalls = 0 }
 function TF:SetMemberEnabled(m, show, kill)
   if m.playerController.IsDead then return end
   if m == self.leader and not show then error('can not set leader enabled.') end
   if show and not m.shown then
-    m.shown = true; m.pos = self.leader.pos; self.AliveGirlCount = self.AliveGirlCount + 1
+    m.shown = true; m.transform.position = self.leader.transform.position
+    self.AliveGirlCount = self.AliveGirlCount + 1
   elseif not show and m.shown then
     m.shown = false; self.AliveGirlCount = self.AliveGirlCount - 1
   end
@@ -207,7 +210,9 @@ SK = { banned = {}, fired = {}, moveInfo = nil }
 SKILLS = CsList({ { skill = { skillId = 101 } }, { skill = { skillId = 102 } }, { skill = { skillId = 103 } } })
 BTN = { onClick = { RemoveAllListeners = function() BTN.listener = nil end, AddListener = function(_, f) BTN.listener = f end } }
 TIMG = {}
+HEADS = {}
 UIF = { objSupport = { active = false, SetActive = function(self, v) self.active = v end, GetComponent = function() return BTN end },
+        HideGirl = function(_, idx, show) HEADS[idx] = show end,
         BgIcon = { GetComponent = function() return TIMG end }, BgName = { text = '' },
         BgTime = { active = true, SetActive = function(self, v) self.active = v end },
         SetSupportMask = function(_, v) UIF.mask = v end }
@@ -215,7 +220,7 @@ Game.UI_Fight = { Ins = UIF, GetSkills = function() return SKILLS end,
                   BanSkillByID = function(id) SK.banned[id] = true end,
                   OpenSkillByID = function(id) SK.banned[id] = false end,
                   OnUseSkillByIdx = function(i) SK.fired[#SK.fired + 1] = i end,
-                  SetSkillMoveInfo = function(x) SK.moveInfo = x end }
+                  SetSkillMoveInfo = function(team, x) assert(team == TF, 'SetSkillMoveInfo(team, skill)'); SK.moveInfo = x end }
 UIText = function(k) return 'name:' .. k end
 Sprite = function(p) return 'sprite:' .. p end
 '''
@@ -235,12 +240,26 @@ local function tick()
 end
 assert(TF.leader == TM[1] and TM[1].shown and not TM[2].shown and not TM[3].shown, 'girls 2 and 3 benched')
 assert(TF.AliveGirlCount == 3, 'benched girls still count as alive')
+assert(TM[2].data.ForceAutoFight and TM[3].data.ForceAutoFight and not TM[1].data.ForceAutoFight, 'out of the team centre')
+assert(HEADS[1] == true and HEADS[2] == true, 'benched girls keep their HUD heads')
+-- The girl on the field moves: benched girls follow her.
+TM[1].transform.position = 'far'
+tick()
+assert(TM[2].transform.position == 'far' and TM[3].transform.position == 'far', 'benched girls follow')
+-- A boss card shows every hidden member (Utils.HiddenTeamPlayer(false)): the next tick benches them again.
+TM[2].shown = true
+TM[3].shown = true
+tick()
+assert(not TM[2].shown and not TM[3].shown and TF.AliveGirlCount == 3, 'benched again after a boss card')
+TM[1].transform.position = 'pos1'
+tick()
 assert(SK.banned[102] and SK.banned[103] and not SK.banned[101], 'skills of benched girls locked')
 assert(BTN.listener and UIF.objSupport.active and UIF.BgName.text == 'name:itemsort.girl7', 'Support swaps in girl 2')
 assert(TIMG.sprite == 'sprite:UI/UI_FightNpc/icon_girl_07.png' and UIF.BgTime.active == false, 'icon, no cooldown')
 -- Swap: girl 2 comes in where girl 1 stood and leads, girl 1 benched, only skill 102 open and cast; cooldown 8 s.
 BTN.listener()
-assert(TF.leader == TM[2] and TM[2].shown and TM[2].pos == 'pos1' and not TM[1].shown, 'girl 2 in')
+assert(TF.leader == TM[2] and TM[2].shown and TM[2].transform.position == 'pos1' and not TM[1].shown, 'girl 2 in')
+assert(not TM[2].data.ForceAutoFight and TM[1].data.ForceAutoFight, 'centre flags follow the swap')
 assert(SK.banned[101] and not SK.banned[102] and SK.banned[103] and SK.fired[#SK.fired] == 1, 'her skill cast')
 assert(TF.AliveGirlCount == 3 and UIF.BgName.text == 'name:itemsort.girl12', 'next is girl 3')
 if TF.noFunc then assert(SK.moveInfo == TM[2].data.tacticalSkill2, 'dash of the new leader (by hand)') end
@@ -253,12 +272,14 @@ T = T + 4.1
 tick()
 assert(UIF.BgTime.active == false, 'cooldown over')
 BTN.listener()
-assert(TF.leader == TM[3] and TM[3].pos == 'pos1' and not TM[2].shown and SK.fired[#SK.fired] == 2, 'girl 3 in')
+assert(TF.leader == TM[3] and TM[3].transform.position == 'pos1' and not TM[2].shown and SK.fired[#SK.fired] == 2,
+       'girl 3 in')
 -- Girl 3 falls: the stock OnGirlDeath makes girl 1 (benched) the leader; she comes in where girl 3 fell.
 TM[3].playerController.IsDead = true
 TF:OnGirlDeath(TM[3])
 tick()
-assert(TF.leader == TM[1] and TM[1].shown and TM[1].pos == 'pos1' and SK.fired[#SK.fired] == 0, 'girl 1 rotates in')
+assert(TF.leader == TM[1] and TM[1].shown and TM[1].transform.position == 'pos1' and SK.fired[#SK.fired] == 0,
+       'girl 1 rotates in')
 assert(TF.AliveGirlCount == 2, 'two girls alive')
 -- The fallen girl stays out: swaps go girl 1 -> 2 -> 1.
 T = T + 30
