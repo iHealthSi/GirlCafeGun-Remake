@@ -247,6 +247,7 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
     <button data-tab="events">Event stories</button>
     <button data-tab="phone" title="Private chats and moments of the phone">Phone</button>
     <button data-tab="unlisted" title="Scripts in the story folders that the stage map and the story archive do not list">Unlisted</button>
+    <button data-tab="gcg1" id="tabGcg1" hidden title="The 2017 client 少女咖啡枪 1.12.1: every story scene, stage line, table and UI text">GCG-1</button>
   </div>
   <div class="navtools">Show
     <select id="filter">
@@ -381,6 +382,7 @@ function buildFlat() {
   n.events.forEach(e => e.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "events", path: [e.title, sc.label]})));
   n.unlisted.forEach(u => u.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "unlisted", path: [u.title, sc.label]})));
   (n.phone || []).forEach(g => g.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "phone", path: [KIND_LABEL[g.kind], g.title, sc.label]})));
+  (n.gcg1 || []).forEach(g => g.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "gcg1", path: [g.part, g.title, sc.label]})));
 }
 const KIND_LABEL = {chat: "Private chats", moment: "Moments"};
 function sceneRow(sc, idx) {
@@ -414,6 +416,15 @@ function renderTree() {
       if (g.kind !== last) { h += '<div class="kindh">' + esc(KIND_LABEL[g.kind]) + "</div>"; last = g.kind; }
       h += group("p" + g.kind + g.npc, g.title, "", rows, g.scenes.length + (g.kind === "chat" ? " chats" : " posts"));
     });
+  } else if (S.tab === "gcg1") {
+    let last = null;
+    (S.nav.gcg1 || []).forEach((g, j) => {
+      const path = [g.part, g.title];
+      const rows = g.scenes.filter(sceneMatches).map(sc => sceneRow(sc, ix("gcg1", path.concat([sc.label]), sc.id))).join("");
+      if (!rows) return;
+      if (g.part !== last) { h += '<div class="kindh">' + esc(g.part) + "</div>"; last = g.part; }
+      h += group("g" + j + g.title, g.title, "", rows, g.scenes.length + (g.scenes.length === 1 ? " scene" : " scenes"));
+    });
   } else {
     const list = S.tab === "events" ? S.nav.events : S.nav.unlisted;
     list.forEach((e, j) => {
@@ -426,9 +437,11 @@ function renderTree() {
   if (on) { const d = on.closest("details"); if (d) d.open = true; }
 }
 function renderTotals() {
-  const t = S.nav.totals;
+  const g1 = S.tab === "gcg1", t = g1 ? S.nav.gcg1Totals || {} : S.nav.totals;
+  $("#tabGcg1").hidden = !(S.nav.gcg1 || []).length;
   $("#totals").innerHTML = TAG_ORDER.filter(k => t[k]).map(k => '<span class="chip"><i class="dot t-' + k + '"></i>' + t[k].toLocaleString() + " " + esc(TAG_LABEL[k].toLowerCase()) + "</span>").join("");
-  $("#setinfo").textContent = "data: " + S.nav.set + " · " + S.nav.edits + " edited" + (S.nav.official ? "" : " · no official table (--official): lines have no tag") +
+  $("#setinfo").textContent = g1 ? "GCG-1: " + S.nav.gcg1Apk + " · " + S.nav.gcg1Edits + " edited" :
+    "data: " + S.nav.set + " · " + S.nav.edits + " edited" + (S.nav.official ? "" : " · no official table (--official): lines have no tag") +
     (S.nav.source ? "" : " · no Chinese table (--source)");
   $("#lang").hidden = !S.nav.source;
   if (!S.nav.source) S.lang = "en";
@@ -457,7 +470,7 @@ async function openScene(idx, key) {
   if (!f) return;
   S.scene = await api("/api/scene?id=" + encodeURIComponent(f.id));
   S.sceneId = f.id;
-  if (S.tab !== f.tab) { S.tab = f.tab; document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === S.tab)); }
+  if (S.tab !== f.tab) { S.tab = f.tab; document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === S.tab)); renderTotals(); }
   $("#crumb").innerHTML = f.path.map((p, i) => i === f.path.length - 1 ? "<b>" + esc(p) + "</b>" : "<span>" + esc(p) + " › </span>").join("") +
     ' <span class="sid">' + esc(f.id) + "</span>";
   try { localStorage.setItem("gcg-story-last", f.tab + "|" + f.id); } catch (e) {}
@@ -1026,7 +1039,7 @@ function setMode(m) {
   if (m === "script" && S.key) { const r = $('#script .row[data-k="' + CSS.escape(S.key) + '"]'); if (r) r.scrollIntoView({block: "center"}); }
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
-  S.tab = b.dataset.tab; document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b)); $("#tree").dataset.search = ""; renderTree();
+  S.tab = b.dataset.tab; document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b)); $("#tree").dataset.search = ""; renderTree(); renderTotals();
 });
 $("#filter").onchange = renderTree;
 $("#tree").onclick = e => {

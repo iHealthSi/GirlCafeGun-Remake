@@ -20,6 +20,11 @@ the tool, never by hand.
                     the phone's map/, setting.u and lang.u): the stage talk as the phone build shows it. A line a stage
                     calls with no row or no text is shown with the phone build's key and its text "MESSAGE NOT FOUND
                     [<key>]"; rows no stage calls go to "No stage calls these" under Event stories
+  --gcg1 FILE       the text file of the 2017 client 少女咖啡枪 (gcg1-text.json of tools/gcg1/gcg1.py extract in the
+                    offline checkout): its scenes and tables in the tab "GCG-1", keys gcg1.*
+  --gcg1-en FILE    its English (translation-en.json of gcg1.py translate); --gcg1-official FILE: official-en.json
+                    of gcg1.py match (English of the same Chinese line in the later game, tagged original English).
+                    Edits of gcg1.* keys stay in work/edits.json; gcg1.py patch reads them, Export lang.u skips them
   --port N          default 4310          --open     open the page in the default browser
   --rebuild         read the data again   --export   write work/export/lang.u and story-edits.json, then exit
 
@@ -45,7 +50,9 @@ import moc3_repair  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
-CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "calls": None, "label": "data"}   # set by configure()
+CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "calls": None, "label": "data",
+       "gcg1": None, "gcg1_en": None, "gcg1_official": None}   # set by configure()
+GCG1 = "gcg1."      # text keys of the 2017 client; its scene ids start with "gcg1/"
 SEED = 0x166920ED
 CACHE_VERSION = 14
 SOURCE_MEMBERS = ("assets/_lang_bundle.bin", "assets/lang.u")   # Chinese table of the Remake APK first
@@ -1174,7 +1181,53 @@ def build(setname, log=print):
     return data
 
 
+# ------------------------------------------------------------------ GCG-1: the 2017 client 少女咖啡枪 1.12.1
+def gcg1_stamps():
+    return [source_stamp(p) for p in (CFG["gcg1"], CFG["gcg1_en"], CFG["gcg1_official"]) if p and os.path.exists(p)]
+
+
+def attach_gcg1(data):
+    """Puts the GCG-1 text file into the data set: scenes gcg1/..., text keys gcg1.*, the English of the translation
+    file and the official match file, the Chinese as the source line. Read at each start and whenever one of its files
+    changes (never cached: the translation file grows while a translation runs)."""
+    for k in [k for k in data["scenes"] if k.startswith("gcg1/")]:
+        del data["scenes"][k]
+    for name in ("texts", "source"):
+        for k in [k for k in data.get(name, {}) if k.startswith(GCG1)]:
+            del data[name][k]
+    data["gcg1Stamps"] = gcg1_stamps()
+    data["gcg1Info"], data["nav"]["gcg1"] = {}, []
+    if not CFG["gcg1"]:
+        return data
+
+    def items(p):
+        if not p or not os.path.exists(p):
+            return {}
+        with open(p, encoding="utf-8") as f:
+            return json.load(f).get("items", {})
+    with open(CFG["gcg1"], encoding="utf-8") as f:
+        g = json.load(f)
+    en, official = items(CFG["gcg1_en"]), items(CFG["gcg1_official"])
+    data.setdefault("source", {})
+    for k, u in g["units"].items():
+        zh = u["zh"]
+        machine, off = en.get(zh), official.get(zh)
+        data["texts"][k] = [off or machine or zh]
+        data["source"][k] = zh
+        data["gcg1Info"][k] = {"m": machine, "o": off, "file": u["file"], "dev": bool(u.get("dev")),
+                               "same": bool(u.get("noTranslate")) or not is_cjk_text(zh)}
+    for sid, s in g["scenes"].items():
+        data["scenes"][sid] = dict(s, kind="cutscene")      # dialogue with choices and jumps: the script and play views
+    data["nav"]["gcg1"] = g["nav"]
+    data["gcg1Apk"] = g.get("apk", {}).get("name", "")
+    return data
+
+
 def load_data(setname, rebuild=False, log=print):
+    return attach_gcg1(load_remake_data(setname, rebuild, log))
+
+
+def load_remake_data(setname, rebuild=False, log=print):
     cache = os.path.join(WORK, "cache", "story-%s.json" % hashlib.sha1(setname.encode()).hexdigest()[:10])
     src = sources_for(setname)
     stamps = [source_stamp(s) for s in src.values()]
@@ -1227,6 +1280,8 @@ class Store:
         """The line as the page shows it. The tag follows from the text alone:
         missing (no text) > original (equals an official English text, also after an edit) > human (saved edit)
         > untranslated (Chinese) > untagged (no official table given) > machine (any other table text)."""
+        if key.startswith(GCG1):
+            return self.gcg1_info(key)
         vals = self.base(key)
         cur, refs = vals[0], vals[1:]
         e = self.edits.get(key, {})
@@ -1257,6 +1312,36 @@ class Store:
         return {"key": key, "text": text, "tag": tag, "edited": "text" in e, "base": cur, "refs": shown,
                 "source": source, "sourceFrom": self.data.get("sourceFrom", {}).get(key) or self.data.get("sourceName"),
                 "updated": e.get("updated")}
+
+    def gcg1_info(self, key):
+        """A GCG-1 line: original (the official match, or a line with nothing to translate such as "……") > human (saved
+        edit) > untranslated (still Chinese) > machine (the translation file)."""
+        g = self.data.get("gcg1Info", {}).get(key, {})
+        cur = self.base(key)[0]
+        e = self.edits.get(key, {})
+        text = e["text"] if "text" in e else cur
+        source = self.data.get("source", {}).get(key)
+        off = g.get("o")
+        if text is None:
+            tag = "missing"
+        elif off and text == off:
+            tag = "original"
+        elif "text" in e and e["text"] != cur:
+            tag = "human"
+        elif is_cjk_text(text):
+            tag = "untranslated"
+        elif g.get("same") and text == source:
+            tag = "original"
+        else:
+            tag = "machine"
+        refs = []
+        if off and off != text:
+            refs.append({"label": "Official text, EN 1.0.9 (same Chinese line in the later game)", "text": off, "source": False})
+        if g.get("m") and g["m"] not in (text, off):
+            refs.append({"label": "Machine translation", "text": g["m"], "source": False})
+        where = "GCG-1, " + (g.get("file") or "?") + (" (not shown in the game)" if g.get("dev") else "")
+        return {"key": key, "text": text, "tag": tag, "edited": "text" in e, "base": cur, "refs": refs,
+                "source": source, "sourceFrom": where, "updated": e.get("updated")}
 
     def save(self, key, text=None):
         with self.lock:
@@ -1352,12 +1437,22 @@ def nav_payload(store):
     for g in phone:
         if seen[(g["kind"], g["title"])] > 1:           # two contacts with one name ("Unknown"): add the contact id
             g["title"] += " #%s" % g["npc"]
-    allkeys = set()
-    for s in d["scenes"].values():
-        allkeys.update(s["keys"])
+    allkeys, gkeys = set(), set()
+    for sid, s in d["scenes"].items():
+        (gkeys if sid.startswith("gcg1/") else allkeys).update(s["keys"])
+
+    def gcg1_label(x):
+        t = title(x.get("labelKey")) if x.get("labelKey") else ""
+        return x["label"] + (" · " + t if t and t != x["label"] else "")
+    gcg1 = [{"part": g["part"], "title": title(g.get("titleKey"), g["title"]),
+             "scenes": [sc(x, gcg1_label(x)) for x in g["scenes"]]} for g in d["nav"].get("gcg1", [])]
     rev = hashlib.sha1(json.dumps(d["stamps"]).encode()).hexdigest()[:12]
-    return {"set": os.path.basename(CFG["data"] or CFG["archive"] or ""), "official": len(d.get("official", [])), "source": d.get("sourceName"), "rev": rev, "sources": d["sources"], "main": main, "events": events, "unlisted": unlisted,
-            "phone": phone, "totals": store.counts(allkeys), "edits": len(store.edits)}
+    return {"set": os.path.basename(CFG["data"] or CFG["archive"] or ""), "official": len(d.get("official", [])),
+            "source": d.get("sourceName") or ("GCG-1 Chinese" if gcg1 else None), "rev": rev, "sources": d["sources"],
+            "main": main, "events": events, "unlisted": unlisted, "phone": phone, "totals": store.counts(allkeys),
+            "gcg1": gcg1, "gcg1Totals": store.counts(gkeys), "gcg1Apk": d.get("gcg1Apk", ""),
+            "edits": sum(1 for k in store.edits if not k.startswith(GCG1)),
+            "gcg1Edits": sum(1 for k in store.edits if k.startswith(GCG1))}
 
 
 def scene_payload(store, sid):
@@ -1383,8 +1478,9 @@ def scene_payload(store, sid):
 def search(store, q, limit=200):
     q = q.lower()
     out = []
-    rank = {"cutscene": 0, "talk": 1}                  # story scenes first, then stage talk, then the phone
-    for sid, s in sorted(store.data["scenes"].items(), key=lambda x: rank.get(x[1].get("kind", "cutscene"), 2)):
+    rank = {"cutscene": 0, "talk": 1}                  # story scenes first, then stage talk, the phone, then GCG-1
+    for sid, s in sorted(store.data["scenes"].items(),
+                         key=lambda x: 3 if x[0].startswith("gcg1/") else rank.get(x[1].get("kind", "cutscene"), 2)):
         for k in s["keys"]:
             i = store.info(k)
             if q in k.lower() or (i["text"] and q in i["text"].lower()) or (i["source"] and q in i["source"].lower()):
@@ -1404,7 +1500,7 @@ def export(store, log=print):
     pos = {k: i for i, k in enumerate(keys)}
     changed = added = 0
     for k, e in sorted(store.edits.items()):
-        if "text" not in e:
+        if "text" not in e or k.startswith(GCG1):         # GCG-1 lines go into the 2017 APK (gcg1.py patch)
             continue
         if k in pos:
             if values[pos[k]] != e["text"]:
@@ -1423,7 +1519,7 @@ def export(store, log=print):
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "lang.u"), "wb") as f:
         f.write(out)
-    rows = [{"key": k, **store.info(k)} for k in sorted(store.edits)]
+    rows = [{"key": k, **store.info(k)} for k in sorted(store.edits) if not k.startswith(GCG1)]
     with open(os.path.join(d, "story-edits.json"), "w", encoding="utf-8") as f:
         json.dump({"exported": datetime.datetime.now().isoformat(timespec="seconds"), "data": os.path.basename(CFG["data"] or ""),
                    "base": source_name(src), "edits": [{"key": r["key"], "text": r["text"], "tag": r["tag"], "was": r["base"]}
@@ -1678,6 +1774,9 @@ def fresh_store(handler):
             if st is None or st.data["set"] != setname or st.data["stamps"] != stamps:
                 Handler.store = Store(load_data(setname, log=lambda *a: None))
                 print("game data loaded again", flush=True)
+            elif st.data.get("gcg1Stamps") != gcg1_stamps():
+                attach_gcg1(st.data)                      # the GCG-1 translation grew: read only its files again
+                print("GCG-1 text loaded again", flush=True)
             Handler.warning = None
         except (Exception, SystemExit) as ex:   # a bundle may be half written during a build: keep the old data
             Handler.warning = "cannot read the game data again: %s" % ex
@@ -1785,9 +1884,12 @@ def configure(a):
     if not data and not a.archive:
         sys.exit("Give the game data folder: --data <folder with com.u, setting.u, lang.u> (or set GCG_DATA).\n" + __doc__)
     src_arc, _, src_member = (a.source or "").partition("::")
-    for f in [data, a.archive, a.lang, src_arc, a.stage_calls] + list(a.official or []):
+    for f in [data, a.archive, a.lang, src_arc, a.stage_calls, a.gcg1] + list(a.official or []):
         if f and not os.path.exists(f):
             sys.exit("not found: " + f)
+    CFG.update(gcg1=os.path.abspath(a.gcg1) if a.gcg1 else None,
+               gcg1_en=os.path.abspath(a.gcg1_en) if a.gcg1_en else None,          # may not exist yet: read when it does
+               gcg1_official=os.path.abspath(a.gcg1_official) if a.gcg1_official else None)
     CFG.update(data=os.path.abspath(data) if data else None, archive=os.path.abspath(a.archive) if a.archive else None,
                lang=os.path.abspath(a.lang) if a.lang else None, official=[os.path.abspath(f) for f in a.official or []])
     CFG["source"] = (os.path.abspath(src_arc) + ("::" + src_member if src_member else "")) if src_arc else default_source()
@@ -1808,6 +1910,9 @@ def main():
     ap.add_argument("--archive", help=".obb or .zip with assets/<path>, for files the data folder does not have")
     ap.add_argument("--stage-calls", help="stage-message-calls.json of stage_message_calls.py on the phone's data: "
                                           "show the stage talk as the phone build shows it")
+    ap.add_argument("--gcg1", help="gcg1-text.json of tools/gcg1/gcg1.py extract: the 2017 client in the tab GCG-1")
+    ap.add_argument("--gcg1-en", help="translation-en.json of gcg1.py translate (its English)")
+    ap.add_argument("--gcg1-official", help="official-en.json of gcg1.py match (official English of the same line)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 4310))
     ap.add_argument("--rebuild", action="store_true")
     ap.add_argument("--export", action="store_true")

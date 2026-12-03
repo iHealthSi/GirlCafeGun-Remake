@@ -29,6 +29,9 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
 | `--source FILE` | the Chinese table shown next to the English: the release APK of this project (`GCG-Offline-v<version>.apk`, it holds `assets/_lang_bundle.bin`, the `zh_CN` table), a `lang.u`, or `ARCHIVE::MEMBER`. Default: `_lang_bundle.bin` of the data folder or of `--archive`, when there is one. |
 | `--archive FILE` | `.obb` or `.zip` with `assets/<path>`; used for every file the data folder does not have |
 | `--stage-calls FILE` | the stage call list of the phone build (`stage-message-calls.json`, from `stage_message_calls.py` of the offline checkout on the phone's `map/`, `setting.u`, `lang.u`): the stage talk as the phone build shows it (see Stage talk) |
+| `--gcg1 FILE` | the text file of the 2017 client 少女咖啡枪 1.12.1 (`gcg1-text.json` of `gcg1.py extract` in the offline checkout): shows the **GCG-1** tab |
+| `--gcg1-en FILE` | the machine translation of that text (`translation-en.json` of `gcg1.py translate`) |
+| `--gcg1-official FILE` | the English of the later game for the same Chinese lines (`official-en.json` of `gcg1.py match`) |
 | `--port N` | default 4310 |
 | `--rebuild` | read the data again |
 | `--export` | write the export (see Data) and exit |
@@ -81,6 +84,13 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
 - Pictures are layers with the script's stacking order, zoom, position and pan time. Three checkboxes switch them:
   **backgrounds**, **CG and pictures** (CG illustrations, card art, boss and NPC art, overlays) and **characters**
   (Live2D models).
+- **GCG-1** (with `--gcg1`): every text of the 2017 client, in the game's own order: the main story (scene before
+  and after each stage, and the lines during a stage), the chapter and stage texts, the girl stories, the cafe, the
+  special stories, the in-stage lines, then the UI, item, skill and character tables, the other tables, the Lua and
+  C# strings, the UI screens, and last the developer notes that the game does not show. A line shows its English:
+  a saved edit, else the later game's English for the same Chinese line (tag Original English), else the machine
+  translation (tag Machine), else the Chinese (tag Untranslated); the Chinese is always shown with it. Edits of
+  GCG-1 lines stay in `work/edits.json`: `gcg1.py patch` writes them into the English APK copy; Export skips them.
 
 Not shown: character motions and expressions, effects, voice, music and video (music and video show as a cue name).
 
