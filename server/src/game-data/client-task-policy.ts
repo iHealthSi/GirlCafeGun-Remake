@@ -1,6 +1,11 @@
 import { MONTH_CARD_TASK_GROUP, MONTH_CARD_TASK_ID } from "./ib-shop-data.js";
 import { DAILY_SIGN_UP_TASK_GROUP } from "./daily-sign-up-data.js";
 import { RENAME_COUNT_TASK_ID, SIGN_CHANGES_LEFT_TASK_ID } from "./user-page-data.js";
+import {
+  CLUB_BOSS_TIMES_TASK_ID,
+  CLUB_DISSOLVE_TIME_TASK_ID,
+  CLUB_QUIT_TIME_TASK_ID,
+} from "./club-data.js";
 
 /**
  * Task values the client may write with TASK_CHANGE_REQ (1027).
@@ -123,8 +128,18 @@ const CLIENT_GROUPS: ReadonlyMap<number, (taskId: number) => boolean> = new Map(
  * battle opens. Every OnlineActivities.txt window ended in 2022, so the
  * offline game never reaches it, and the server pays those claims.
  */
+// Club times and counters in open groups: the server writes them (club-data.ts,
+// club-boss-data.ts), the 0.1.3 client only reads them (UI_Search.lua:83,111;
+// ClubCommon.lua:12,23,759; UI_ClubBossMember.lua:89).
+const SERVER_OWNED_TASK_IDS: ReadonlySet<number> = new Set([
+  CLUB_QUIT_TIME_TASK_ID,
+  CLUB_DISSOLVE_TIME_TASK_ID,
+  CLUB_BOSS_TIMES_TASK_ID,
+]);
+
 export function isClientWritableTaskId(id: number): boolean {
   if (!Number.isSafeInteger(id) || id <= 0 || id > 0xffff_ffff) return false;
+  if (SERVER_OWNED_TASK_IDS.has(id)) return false;
   const rule = CLIENT_GROUPS.get(Math.trunc(id / 0x10000));
   return rule ? rule(id & 0xffff) : false;
 }
