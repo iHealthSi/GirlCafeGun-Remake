@@ -8,23 +8,22 @@ This recipe plays a co-op stage on the phone, alone:
 - UI_LevelInfoRaid.lua: Create Team becomes "Solo" (CoopSolo.Start); Quick Match and the Public toggle are
   hidden. Solo opens the team screen with the player's own six teams (UI_Formation, level type Pvp; the stage
   row goes in with nType 0, so not the locked one-girl co-op team), and its Fight button asks the local server
-  to start the run (LuaCall 9601). Girl 1 of the chosen team fights; girls 2 and 3 are two assists, called
-  one after the other with the fight HUD's Support button (the stock assist girl: 20 s on the field, once each).
+  to start the run (LuaCall 9601). The whole chosen team fights, as in a chapter stage: the girl-switch button
+  swaps girls in and out, each girl has her own HP and skills, a fallen girl is out and the next one comes in.
 - PvpClient.lua: the CoopSolo module (coop_solo.lua) is appended. On the server's yes it sets
   Online.FightConfig._isOnline = false and loads the stage map. Online.lua then runs the stage script on the
   phone at once (the released "pure local" path).
 - Online.lua: replaced by coop_solo_online.lua. The released file is an upstream diagnostic build: a message box
   at each step and a forced local start after 15 s. The new file keeps the online timing fix without them, and
   adds the solo branch: solo enemy strength, time limit x1.5, no team HUD, result through CoopSolo (LuaCall
-  9602 pays the run, 9603 closes a lost one), and around SingleFighting:InitFightingData the assist setup
-  (CoopSolo.BeforeInitFighting / AfterInitFighting: girl 2 is the stock assist, girl 3 a second hidden
-  assist girl made current when girl 2 has left). The fight runs on the stage's co-op team, into which
-  CoopSolo.SetFightTeam copies girl 1 alone before the map loads.
+  9602 pays the run, 9603 closes a lost one), and the fight setup (CoopSolo.InitFight: with the team, the fight
+  screens open before SpawnPlayer, as Chapter.lua; girl 1 alone after an error). The fight runs on the stage's
+  co-op team, into which CoopSolo.SetFightTeam copies the chosen team before the map loads.
 - setting.u, skill/monsterstrength/BaseStrength (settings stage, needs the APK's IL2CPP type data): one new row
-  per strength id of the co-op stages (SOLO_STRENGTH), id 20000 + id, BaseHitPoint x HP_FACTOR (1/4), every
-  other field (Attack, Defence, CritRate, move speed, energy, Break) unchanged. The stock strength types move HP
-  and attack together (601 vs 804 at level 64: 2344 vs 4646 HP, 228 vs 452 attack), so only a new row lowers HP
-  alone. The game finds a row by DicStrengthId -> DicStrengthStr -> name -> Minfos [INFER from the field names of
+  per strength id of the co-op stages (SOLO_STRENGTH), id 20000 + id, BaseHitPoint x HP_FACTOR (1/4), Attack x
+  ATTACK_FACTOR (3/2, Alex 2026-12-03: "let the enemies do 1.5x damage"), every other field (Defence, CritRate,
+  move speed, energy, Break) unchanged. The stock strength types move HP and attack together (601 vs 804 at level
+  64: 2344 vs 4646 HP, 228 vs 452 attack), so only a new row changes them apart. The game finds a row by DicStrengthId -> DicStrengthStr -> name -> Minfos [INFER from the field names of
   BaseStrengthTb and DoBaseStrengthTb.ToObject(Dictionary<string, MonsterStrength>, Dictionary<int, string>)].
 
 Both stages must carry the recipe: the Lua sets the solo strength ids that only the patched setting.u has.
@@ -40,13 +39,16 @@ ONLINE = HERE / 'coop_solo_online.lua'
 LUA_NAMES = {'Online.lua', 'PvpClient.lua', 'UI_LevelInfoRaid.lua'}
 
 # The released diagnostic Online.lua (Remake 0.1.3 lua.u). Another text means upstream changed it: review again.
-ONLINE_STOCK_SHA256 = "ca7dddd34df878504384c8133c992b898ccdc7129b776136549460a7e4d34a79"
+# Hash of the text with LF line ends: the file is CRLF (raw bytes ca7dddd3...), and patch_lua.patch_script hands
+# every recipe the LF text.
+ONLINE_STOCK_SHA256 = "018aa7c1ee8dccc05822546f58bd8ff9efc7025b585f375362b8296acbe13657"
 ONLINE_STOCK_MARKERS = ("local tbClass = Map.Register('Online');", 'FIXDBG_ONLINE', 'forceFightStart@15s')
 
 # Strength ids of the co-op stages (Pvp/Levels.txt rows of Type 1 and 2); the settings stage checks the list.
 SOLO_STRENGTH = (702, 802, 803, 804, 904, 907, 1001)
 STRENGTH_BASE = 20000
 HP_FACTOR = (1, 4)  # numerator, denominator
+ATTACK_FACTOR = (3, 2)
 SOLO_PREFIX = 'tbOnline_CoopSolo_'
 
 CREATE_OLD = (
@@ -80,7 +82,7 @@ def lua_script(name, source):
     if name == 'Online.lua':
         assert all(m in text for m in ONLINE_STOCK_MARKERS), 'Online.lua is not the released diagnostic build'
         if ONLINE_STOCK_SHA256:
-            assert hashlib.sha256(source).hexdigest() == ONLINE_STOCK_SHA256, 'Online.lua changed upstream'
+            assert hashlib.sha256(text.encode('utf8')).hexdigest() == ONLINE_STOCK_SHA256, 'Online.lua changed upstream'
         text = ONLINE.read_text(encoding='utf8')
     elif name == 'PvpClient.lua':
         assert 'CoopSolo' not in text
@@ -94,14 +96,24 @@ def lua_script(name, source):
 
 # ---------------------------------------------------------------- setting.u (settings stage)
 
+def scaled_curve(points, factor):
+    """[level, value, level, value, ...]; value x factor (numerator, denominator), rounded, at least 1."""
+    assert len(points) % 2 == 0, points[:6]
+    num, den = factor
+    out = []
+    for level, value in zip(points[0::2], points[1::2]):
+        out += [level, max(1, (value * num + den // 2) // den)]
+    return out
+
+
 def solo_hit_points(points):
     """BaseHitPoint is [level, hp, level, hp, ...]; hp x HP_FACTOR, at least 1."""
-    assert len(points) % 2 == 0, points[:6]
-    num, den = HP_FACTOR
-    out = []
-    for level, hp in zip(points[0::2], points[1::2]):
-        out += [level, max(1, (hp * num + den // 2) // den)]
-    return out
+    return scaled_curve(points, HP_FACTOR)
+
+
+def solo_attack(points):
+    """Attack is [level, attack, ...]; attack x ATTACK_FACTOR."""
+    return scaled_curve(points, ATTACK_FACTOR)
 
 
 def solo_table(value):
@@ -117,6 +129,7 @@ def solo_table(value):
         assert names.count(name) == 1, name
         info = copy.deepcopy(infos[names.index(name)])
         info['BaseHitPoint'] = solo_hit_points(info['BaseHitPoint'])
+        info['Attack'] = solo_attack(info['Attack'])
         solo_name = SOLO_PREFIX + name[len('tbOnline_'):] if name.startswith('tbOnline_') else SOLO_PREFIX + name
         assert solo_name not in names
         new['name'].append(solo_name)
@@ -124,9 +137,12 @@ def solo_table(value):
         new['DicStrengthId'].append(STRENGTH_BASE + sid)
         new['DicStrengthStr'].append(solo_name)
         old = infos[names.index(name)]['BaseHitPoint']
+        old_atk = infos[names.index(name)]['Attack']
         rows[STRENGTH_BASE + sid] = {'from': sid, 'name': solo_name,
                                      'hpLevel1': [old[1], info['BaseHitPoint'][1]],
-                                     'hpLast': [old[-1], info['BaseHitPoint'][-1]]}
+                                     'hpLast': [old[-1], info['BaseHitPoint'][-1]],
+                                     'attackLevel1': [old_atk[1], info['Attack'][1]],
+                                     'attackLast': [old_atk[-1], info['Attack'][-1]]}
     return new, rows
 
 
@@ -148,6 +164,25 @@ def coop_strengths(levels_text):
 LEVELS_PATH = 'assets/_game/settinggen/pvp/levels.txt'
 
 
+def solo_replacement(env, raw):
+    """-> ({BaseStrength object id: new bytes}, solo rows, new table value)."""
+    import asset_tools as w
+    levels = env.container[LEVELS_PATH].deref().read_typetree()['m_Script']
+    assert coop_strengths(levels) == set(SOLO_STRENGTH), sorted(coop_strengths(levels))
+    table = w.typed_tables(raw, {'BaseStrength'})['BaseStrength']
+    value, rows = solo_table(table['value'])
+    return {table['object']['path_id']: w.replace_native(raw, table, value)}, rows, value
+
+
+def settings_objects(env, raw):
+    """Replacement for the BaseStrength table of a loaded setting.u -> (replacements, proof).
+    env: UnityPy environment of the plain bundle; raw: its serialized file (patch_settings.build has both).
+    asset_tools.configure(apk) must have run (IL2CPP type data of BaseStrengthTb)."""
+    replacements, rows, _ = solo_replacement(env, raw)
+    return replacements, {'soloStrengthRows': rows, 'hpFactor': '%d/%d' % HP_FACTOR,
+                          'attackFactor': '%d/%d' % ATTACK_FACTOR}
+
+
 def build(source):
     """Patch a released setting.u (encrypted bundle bytes) -> (encrypted bytes, proof). Only BaseStrength changes.
     asset_tools.configure(apk) must have run (IL2CPP type data of BaseStrengthTb)."""
@@ -155,11 +190,7 @@ def build(source):
     meta, raw, encrypted, plain = w.unity.decode(source)
     assert encrypted
     env = w.unity.UnityPy.load(plain)
-    levels = env.container[LEVELS_PATH].deref().read_typetree()['m_Script']
-    assert coop_strengths(levels) == set(SOLO_STRENGTH), sorted(coop_strengths(levels))
-    table = w.typed_tables(raw, {'BaseStrength'})['BaseStrength']
-    value, rows = solo_table(table['value'])
-    replacements = {table['object']['path_id']: w.replace_native(raw, table, value)}
+    replacements, rows, value = solo_replacement(env, raw)
     changed = w.unity.pipeline.repack_objects(raw, replacements)
     assert len(meta['nodes']) == 1
     _, _, flags, cab = meta['nodes'][0]
@@ -174,4 +205,5 @@ def build(source):
     after = {o['path_id']: checked[o['start']:o['end']] for o in after_inv['objects']}
     assert before.keys() == after.keys() and {p for p in before if before[p] != after[p]} == set(replacements)
     return encoded, {'soloStrengthRows': rows, 'hpFactor': '%d/%d' % HP_FACTOR,
+                     'attackFactor': '%d/%d' % ATTACK_FACTOR,
                      'onlyChangedObjectIds': list(replacements)}

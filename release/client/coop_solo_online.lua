@@ -112,8 +112,8 @@ function tbClass:Init()
 		UI.Close("UI_CutIn");
 	end
 	if bSolo then
-		-- Solo: girl 1 fights, girls 2 and 3 of the team are assists; without them on an error. CoopSolo opens
-		-- the screens itself (with assists before SpawnPlayer, as Chapter.lua).
+		-- Solo: the whole team fights (girl switching as in a chapter stage); girl 1 alone after an error.
+		-- CoopSolo opens the screens itself (with the team before SpawnPlayer, as Chapter.lua).
 		CoopSolo.InitFight(bInitData, OpenScreens);
 	else
 		if bInitData then Game.SingleFighting.Ins:InitFightingData(); end
