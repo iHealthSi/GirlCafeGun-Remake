@@ -1602,6 +1602,16 @@ export function createGatewayServer({
           ...(call ? { method: call.method, json: call.json } : {}),
         });
         send(COMMAND.C2S_CALL_RSP, packet.serial);
+        if (luaCommand === 7) {
+          // Force_Fight: the client ignores the reply content. Source: C# build
+          // server/src/SssjServer.Game/Handlers/EventMiscFeature.cs:50.
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", { sCmd: 7, tbParam: {} }),
+          );
+          return;
+        }
         if (luaCommand === 76) {
           const outer = call!.parameters as Record<string, unknown>;
           const parameters =
