@@ -163,7 +163,7 @@ rawset(Game.GameMode.instance, 'SpawnPlayer', function() log.seq[#log.seq + 1] =
 -- fight HUD: as the stock code, SetMemberEnabled shows a member at the leader's place or hides her and moves
 -- AliveGirlCount by one, refuses to hide the leader; ChangeLeader takes the first living member the filter accepts;
 -- OnGirlDeath counts her out and changes the leader when the leader fell. U3D.Time.time is T.
-local function CsList(items)
+function CsList(items)
   return setmetatable({ items = items }, { __index = function(t, k)
     if k == 'Count' then return #rawget(t, 'items') end
     if type(k) == 'number' then return rawget(t, 'items')[k + 1] end
@@ -321,6 +321,44 @@ assert(TF.leader == TM[1], 'girl 3 skipped')
 m:OnLeave({})
 assert(CoopSolo.tag == nil, 'tag team ended')
 return true
+'''
+
+# A failed start leaves the stock team: the bench of girl 3 throws after girl 2 was benched.
+TAG_FAIL = r'''
+local real = TF.SetMemberEnabled
+TF.SetMemberEnabled = function(self, m, show, kill)
+  if not show and m == TM[3] then error('bench boom') end
+  return real(self, m, show, kill)
+end
+local m = Map.class
+m:OnLoading({})
+m:OnEnter()
+return TM[1].shown and TM[2].shown and TM[3].shown, CoopSolo.tag == nil, TF.AliveGirlCount, SK.banned[102] == false,
+       TM[2].data.ForceAutoFight, BTN.listener ~= nil
+'''
+
+# The skill list is built late: the start waits 30 ticks, the tick locks the skills again when the list changes.
+TAG_WAIT = r'''
+SKILLS = CsList({})
+local m = Map.class
+m:OnLoading({})
+m:OnEnter()
+local function tick()
+  local fns = log.timerFns
+  log.timerFns = {}
+  for _, fn in ipairs(fns) do fn() end
+end
+for _ = 1, 20 do tick() end
+local waiting = TM[2].shown and TM[3].shown and CoopSolo.tag == nil
+SKILLS = CsList({ { skill = { skillId = 101 } }, { skill = { skillId = 102 } }, { skill = { skillId = 103 } } })
+tick()
+tick()
+local started = not TM[2].shown and not TM[3].shown and CoopSolo.tag ~= nil
+SK.banned = {}
+SKILLS = CsList({ { skill = { skillId = 101 } }, { skill = { skillId = 102 } }, { skill = { skillId = 103 } },
+                  { skill = { skillId = 104 } } })
+tick()
+return waiting, started, SK.banned[102] == true and SK.banned[103] == true and not SK.banned[101]
 '''
 
 # Team of three: all of them fight on the co-op team, the screens before the spawn, no assist.
@@ -581,9 +619,13 @@ local n = #log.opened
 for _, fn in ipairs(log.timerFns) do fn() end
 for _, fn in ipairs(log.timerFns) do fn() end
 assert(#log.opened == n + 1 and log.opened[#log.opened].name == 'UI_MissionSuccess', 'fallback screen once')
-assert(log.boxes[#log.boxes]:find('did not answer'), 'fallback message')
+assert(log.boxes[#log.boxes]:find('not confirmed by the server yet'), 'fallback message')
+assert(not log.boxes[#log.boxes]:find('not paid'), 'no claim that the run was not paid')
+-- The server paid after all: the late answer opens the normal result.
 LuaCall.tbCMD[9602](9602, { nRet = 0, tbAward = {} })
-return #log.opened == n + 1
+assert(#log.opened == n + 2 and log.opened[#log.opened].name == 'UI_MissionSuccess', 'late answer shows the result')
+LuaCall.tbCMD[9602](9602, { nRet = 0, tbAward = {} })
+return #log.opened == n + 2
 '''
 
 
@@ -622,6 +664,14 @@ def replay_team(pvp_client, online):
 def replay_tag(pvp_client, online, no_func):
     """Tag team on the fight team of three; no_func: ChangeLeader cannot take the Lua filter."""
     return team_runtime(pvp_client, online).execute(TAG, no_func)
+
+
+def replay_tag_fail(pvp_client, online):
+    return tuple(team_runtime(pvp_client, online).execute(TAG_FAIL))
+
+
+def replay_tag_wait(pvp_client, online):
+    return tuple(team_runtime(pvp_client, online).execute(TAG_WAIT))
 
 
 def replay_few_girls(pvp_client, online, girls):
@@ -709,6 +759,9 @@ def check_team(pvp_client, online):
     # (loaded, reports, inits, spawns, UI_Fight opens, started, loading mark, girls, progress, order)
     assert replay_tag(pvp_client, online, False) is True
     assert replay_tag(pvp_client, online, True) is True
+    assert replay_tag_fail(pvp_client, online) == (True, True, 3, True, False, True)
+    wait = replay_tag_wait(pvp_client, online)
+    assert wait == (True, True, True), wait
     none = replay_failsafe(pvp_client, online, 'none')
     assert none == (True, '', 1, 1, 2, 1, 0, '3,7,12', 'tag on/3;init done/3;stage shown/3', 'hud,spawn'), none
     init = replay_failsafe(pvp_client, online, 'init')
@@ -725,7 +778,8 @@ def check_team(pvp_client, online):
     assert replay_setteam_fail(pvp_client) == (True, 3, True, True)
     assert replay_stale_mark(pvp_client) is True
     assert replay_report_cut(pvp_client) == (1999, True)
-    return {'tagTeamSwapCooldownSkill': True, 'tagTeamFallenGirlOut': True, 'leaderByHandWithoutFunc': True,
+    return {'tagTeamSwapCooldownSkill': True, 'tagTeamFallenGirlOut': True, 'tagStartFailureShowsGirls': True, 'tagSkillListWait30': True,
+            'latePassAnswerShowsResult': True, 'leaderByHandWithoutFunc': True,
             'wholeTeamFights': True, 'teamOfTwo': True, 'girlOneAloneOldOrder': True, 'emptySlot1Refused': True,
             'failSafeInit': True, 'failSafeScreens': True, 'spawnErrorStops': True, 'loadErrorReported': True,
             'unfinishedLoadGirlOneAloneOneRun': True, 'failedCopyEmptiesSlots': True, 'oldMarksIgnored': True}
