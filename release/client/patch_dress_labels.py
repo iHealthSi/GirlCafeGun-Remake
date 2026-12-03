@@ -58,6 +58,7 @@ def replace_one(text, old, new):
 def lua_script(name, source):
     assert name in LUA_NAMES, name
     text = source.decode('utf8').replace('\r\n', '\n')
+    assert 'OfflineFitToggleLabel' not in text, name + ' is already patched'
     text = replace_one(text, INIT_OLD, INIT_NEW)
     text = replace_one(text, TOGGLE_OLD, TOGGLE_NEW)
     return text.encode('utf8')

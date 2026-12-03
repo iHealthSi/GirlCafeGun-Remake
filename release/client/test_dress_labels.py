@@ -100,6 +100,12 @@ def run_script(stock):
     assert failing[:8] == UNCHANGED and failing[8] == 2, failing  # one log line per label, the screen as before
     again = g.lua_script('UI_GirlClothes.lua', stock)
     assert again == patched_script
+    try:
+        g.lua_script('UI_GirlClothes.lua', patched_script)
+    except AssertionError as error:
+        assert 'already patched' in str(error), error
+    else:
+        raise AssertionError('a second run was accepted')
     return {'stockCombatBox': stock_result[0], 'patchedCombatBox': patched[0], 'patchedGunIconX': patched[4],
             'mainGirlBoxUnchanged': patched[5] == 95, 'missingIconLeavesScreen': True, 'failingMeasureLogged': True}
 
