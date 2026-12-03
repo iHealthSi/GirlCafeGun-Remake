@@ -206,6 +206,8 @@ function TF:OnGirlDeath(m)
   if m == self.leader then self:ChangeLeader(nil) end
 end
 Game.TeamFighting = { GetLocalTeam = function() return TF end }
+CAM = { InitCamera = function() end }
+rawset(Game.GameMode.instance, 'fightCamera', CAM)
 SK = { banned = {}, fired = {}, moveInfo = nil }
 SKILLS = CsList({ { skill = { skillId = 101 } }, { skill = { skillId = 102 } }, { skill = { skillId = 103 } } })
 BTN = { onClick = { RemoveAllListeners = function() BTN.listener = nil end, AddListener = function(_, f) BTN.listener = f end } }
@@ -219,7 +221,15 @@ UIF = { objSupport = { active = false, SetActive = function(self, v) self.active
 Game.UI_Fight = { Ins = UIF, GetSkills = function() return SKILLS end,
                   BanSkillByID = function(id) SK.banned[id] = true end,
                   OpenSkillByID = function(id) SK.banned[id] = false end,
-                  OnUseSkillByIdx = function(i) SK.fired[#SK.fired + 1] = i end,
+                  OnUseSkillByIdx = function(i)
+                    SK.fired[#SK.fired + 1] = i
+                    for _, t in ipairs(TM) do
+                      if t.data.tacticalSkill1.skillId == SKILLS[i].skill.skillId then
+                        t.data.tacticalSkill1.curCD = t.data.tacticalSkill1.maxCD + 1
+                      end
+                    end
+                    return true
+                  end,
                   SetSkillMoveInfo = function(team, x) assert(team == TF, 'SetSkillMoveInfo(team, skill)'); SK.moveInfo = x end }
 UIText = function(k) return 'name:' .. k end
 Sprite = function(p) return 'sprite:' .. p end
@@ -257,8 +267,13 @@ assert(SK.banned[102] and SK.banned[103] and not SK.banned[101], 'skills of benc
 assert(BTN.listener and UIF.objSupport.active and UIF.BgName.text == 'name:itemsort.girl7', 'Support swaps in girl 2')
 assert(TIMG.sprite == 'sprite:UI/UI_FightNpc/icon_girl_07.png' and UIF.BgTime.active == false, 'icon, no cooldown')
 -- Swap: girl 2 comes in where girl 1 stood and leads, girl 1 benched, only skill 102 open and cast; cooldown 8 s.
+assert(CAM.playerTrans == TM[1].transform, 'camera on the girl on the field')
+TM[2].data.tacticalSkill1.curCD = 3
+local nFired = #SK.fired
 BTN.listener()
 assert(TF.leader == TM[2] and TM[2].shown and TM[2].transform.position == 'pos1' and not TM[1].shown, 'girl 2 in')
+assert(#SK.fired == nFired and CAM.playerTrans == TM[2].transform, 'camera follows her, cast not yet')
+tick()
 assert(not TM[2].data.ForceAutoFight and TM[1].data.ForceAutoFight, 'centre flags follow the swap')
 assert(SK.banned[101] and not SK.banned[102] and SK.banned[103] and SK.fired[#SK.fired] == 1, 'her skill cast')
 assert(TF.AliveGirlCount == 3 and UIF.BgName.text == 'name:itemsort.girl12', 'next is girl 3')
@@ -272,11 +287,13 @@ T = T + 4.1
 tick()
 assert(UIF.BgTime.active == false, 'cooldown over')
 BTN.listener()
+tick()
 assert(TF.leader == TM[3] and TM[3].transform.position == 'pos1' and not TM[2].shown and SK.fired[#SK.fired] == 2,
        'girl 3 in')
 -- Girl 3 falls: the stock OnGirlDeath makes girl 1 (benched) the leader; she comes in where girl 3 fell.
 TM[3].playerController.IsDead = true
 TF:OnGirlDeath(TM[3])
+tick()
 tick()
 assert(TF.leader == TM[1] and TM[1].shown and TM[1].transform.position == 'pos1' and SK.fired[#SK.fired] == 0,
        'girl 1 rotates in')
