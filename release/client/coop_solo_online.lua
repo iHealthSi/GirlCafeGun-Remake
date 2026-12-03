@@ -14,6 +14,11 @@ local function IsSolo()
 	return CoopSolo ~= nil and CoopSolo.IsActive ~= nil and CoopSolo.IsActive();
 end
 
+local function Traceback(e)
+	local ok, s = pcall(debug.traceback, tostring(e), 2);
+	return ok and s or tostring(e);
+end
+
 -- 加载
 function tbClass:OnLoading(pMap)
 	self.super:OnLoading(pMap);
@@ -57,9 +62,16 @@ function tbClass:OnEnter()
 	end
 
 	Game.AssetPreload.DO(function()
-		self:Init();
-		if Online.FightConfig.IsServer or not Online.FightConfig.IsOnline then self.super:OnEnter(); end
-		Game.AssetPreload.BeginAsyncLoad();
+		-- A solo run sends an error of its loading to the server log (CoopSolo.Report) before it stops.
+		local ok, err = xpcall(function()
+			self:Init();
+			if Online.FightConfig.IsServer or not Online.FightConfig.IsOnline then self.super:OnEnter(); end
+			Game.AssetPreload.BeginAsyncLoad();
+		end, Traceback);
+		if not ok then
+			if IsSolo() then CoopSolo.Report('load', err) end
+			error(err, 0);
+		end
 	end)
 	Game.GlobalEvent.DispatchLuaEvent(Game.eEventName.OnGameQulitySettingChanged_OnlineMode)
 end
@@ -82,16 +94,15 @@ function tbClass:Init()
 	Game.SoundManager.ResumeAllSound();
 	tbClass.bStarted = false;
 
-	if not Online.FightInterface.IsInit() then
-		-- Solo: girl 1 fights, girls 2 and 3 of the team are assists (CoopSolo, PvpClient.lua).
-		local bSolo = IsSolo();
-		if bSolo then CoopSolo.BeforeInitFighting(); end
-		local ok, err = pcall(function() Game.SingleFighting.Ins:InitFightingData(); end);
-		if bSolo then CoopSolo.AfterInitFighting(); end
-		if not ok then error(err, 0); end
+	local bSolo = IsSolo();
+	local bInitData = not Online.FightInterface.IsInit();
+	if bSolo then
+		-- Solo: girl 1 fights, girls 2 and 3 of the team are assists; without them on an error (CoopSolo).
+		CoopSolo.InitFight(bInitData);
+	else
+		if bInitData then Game.SingleFighting.Ins:InitFightingData(); end
+		Game.GameMode.instance:SpawnPlayer();
 	end
-
-	Game.GameMode.instance:SpawnPlayer();
 
 	if not Online.FightConfig.IsServer and Online.FightConfig.IsOnline then
 		RetryLoadingEnd();
@@ -99,13 +110,16 @@ function tbClass:Init()
 	Online.FightInterface.SetFightStartCall(tbClass.fightStartCall);
 
 	if not Online.FightConfig.IsServer then
-		UI.Open("UI_Fight");
-		UI.Close("UI_Fight");
+		local function OpenScreens()
+			UI.Open("UI_Fight");
+			UI.Close("UI_Fight");
 
-		UI.Open("UI_HUD");
+			UI.Open("UI_HUD");
 
-		UI.Open("UI_CutIn");
-		UI.Close("UI_CutIn");
+			UI.Open("UI_CutIn");
+			UI.Close("UI_CutIn");
+		end
+		if bSolo then CoopSolo.OpenFightUI(OpenScreens) else OpenScreens() end
 		GameManager.DebugWWiseSound(false, 0.2)
 	end
 
@@ -114,11 +128,16 @@ function tbClass:Init()
 		self.fightStartCall();
 	end
 	Online.FightConfig.IsServerLoadingEnd = true;
+	if bSolo then CoopSolo.Progress('init done') end
 end
 
 -- 准备就绪
 function tbClass:OnReady()
 	Game.Loading.Hide();
+	if IsSolo() then
+		CoopSolo.MarkLoaded();
+		CoopSolo.Progress('stage shown');
+	end
 end
 
 -- 离开地图调用

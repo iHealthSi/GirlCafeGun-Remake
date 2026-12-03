@@ -16,6 +16,10 @@ Lua (lupa, stub globals: any unknown global is a callable stub):
   and left (AssistData.IsAssisting), girl 3 becomes the current assist and the Support button shows her (icon,
   colour, name, mask hidden); the result screen clears the assist data. Two girls: one assist, no watch. One
   girl: no assist. Girl 1 empty: Fight is refused.
+- fail-safe: an error in InitFightingData, SpawnPlayer or the fight screens with the assists in is sent to the
+  server log (LuaCall 9604) and the fight is set up again without them; an error also without them is reported
+  ('load') and stops the load as before; every solo run reports 'init done' and 'stage shown'. A run with
+  assists whose loading never ended turns the assists off at the next Solo (message, report, no hint).
 - stock Online.lua on the same run: message boxes ("[OnlineFix] ...") and UI_PVPSuccess on a clear.
 setting.u: one solo BaseStrength row per co-op strength id, HP / 4, every other field and row unchanged.
 
@@ -110,7 +114,8 @@ end
 for _, t in ipairs({ Game, UI, Map, LevelManager, PvpCommon, LuaCall, me, Online.FightInterface, CS.Game,
                      PlayerLogic, ActivitiesLogic }) do soft(t) end
 PREFS = {}
-U3D = { PlayerPrefs = { GetInt = function(k, d) return PREFS[k] or d end, SetInt = function(k, v) PREFS[k] = v end } }
+U3D = { PlayerPrefs = { GetInt = function(k, d) return PREFS[k] or d end, SetInt = function(k, v) PREFS[k] = v end,
+                        Save = function() log.prefSaves = (log.prefSaves or 0) + 1 end } }
 PvpClient = nil
 '''
 
@@ -236,6 +241,86 @@ m:OnLoading({})
 m:OnEnter()
 assert(GM.IsTestFightCountOpen == false, 'count switch restored')
 return #AD.setData, log.added or 0, #log.timerFns, AD.destroyed
+'''
+
+# Fail-safe: mode 'init' (InitFightingData fails with the assists in), 'spawn' (SpawnPlayer fails), 'ui'
+# (UI_Fight fails to open), 'always' (InitFightingData fails every time), 'none'. The map loads and starts
+# without the assists, and each error reaches the server log as LuaCall 9604.
+FAILSAFE = r'''
+local mode = ...
+local m = Map.class
+local nInit, nSpawn, nUIFight = 0, 0, 0
+local realInit = Game.SingleFighting.Ins.InitFightingData
+Game.SingleFighting.Ins.InitFightingData = function(self)
+  nInit = nInit + 1
+  realInit(self)
+  if mode == 'always' or (mode == 'init' and nInit == 1) then error('init boom') end
+end
+rawset(Game.GameMode.instance, 'SpawnPlayer', function()
+  nSpawn = nSpawn + 1
+  if mode == 'spawn' and nSpawn == 1 then error('spawn boom') end
+end)
+local realOpen = UI.Open
+UI.Open = function(name, ...)
+  if name == 'UI_Fight' then
+    nUIFight = nUIFight + 1
+    if mode == 'ui' and nUIFight == 1 then error('ui boom') end
+  end
+  return realOpen(name, ...)
+end
+assert(PREFS[CoopSolo.LOADING_KEY] == 1, 'loading mark set before the map load')
+log.timerFns = {}
+local nSent = #log.sent
+m:OnLoading({})
+local ok = pcall(m.OnEnter, m)
+local reports = {}
+for i = nSent + 1, #log.sent do
+  local s = log.sent[i]
+  if s.cmd == 9604 and s.tb.sWhere ~= 'progress' then
+    local where = s.tb.sWhere
+    local boom = tostring(s.tb.sError):match('(%a+ boom)') or '?'
+    reports[#reports + 1] = where .. ':' .. boom
+  end
+end
+if ok then m:OnReady() end
+local steps = {}
+for i = nSent + 1, #log.sent do
+  local s = log.sent[i]
+  if s.cmd == 9604 and s.tb.sWhere == 'progress' then steps[#steps + 1] = s.tb.sStep .. '/' .. s.tb.nAssists end
+end
+return ok, table.concat(reports, ';'), nInit, nSpawn, nUIFight, #log.started, AD.destroyed,
+       PREFS[CoopSolo.LOADING_KEY], CoopSolo.assistQueue ~= nil, table.concat(steps, ';')
+'''
+
+# A run with assists that never finished loading (the app closed on the loading screen, no OnReady): the next
+# Solo says the assists are off, reports it, and the next run sets no assist and no loading mark.
+HANG = r'''
+assert(PREFS[CoopSolo.LOADING_KEY] == 1, 'loading mark')
+local nBoxes = #log.boxes
+CoopSolo.Start({}, 3, 2)
+assert(#log.boxes == nBoxes + 1 and log.boxes[#log.boxes] == CoopSolo.ASSIST_OFF_TEXT, 'assists-off message')
+assert(PREFS[CoopSolo.ASSIST_OFF_KEY] == 1 and PREFS[CoopSolo.LOADING_KEY] == 0, 'assists off, mark cleared')
+local r = log.sent[#log.sent]
+assert(r.cmd == 9604 and r.tb.sWhere == 'hang', 'hang reported')
+local f = log.opened[#log.opened]
+me.currentEquipSolutionId = 2
+f.args[2]()
+LuaCall.tbCMD[9601](9601, { nRet = 0, nId = 3, nDiff = 2 })
+assert(PREFS[CoopSolo.LOADING_KEY] == 0, 'no loading mark without assists')
+local nDestroyed = AD.destroyed
+local m = Map.class
+m:OnLoading({})
+m:OnEnter()
+assert(#AD.setData == 0 and (log.added or 0) == 0 and log.init.assists == 0, 'no assist')
+assert(AD.destroyed == nDestroyed + 1 and CoopSolo.assistQueue == nil, 'stale assist cleared, no watch')
+assert(#log.started == 1, 'fight started')
+-- No assist hint and no second message while they stay off.
+m:OnPass()
+LuaCall.tbCMD[9602](9602, { nRet = 0, tbAward = {} })
+nBoxes = #log.boxes
+CoopSolo.Start({}, 3, 2)
+assert(#log.boxes == nBoxes, 'no hint, no message')
+return true
 '''
 
 SOLO = r'''
@@ -391,6 +476,16 @@ def replay_few_assists(pvp_client, online, girls):
     return tuple(assist_runtime(pvp_client, online).execute(FEW_ASSISTS, girls))
 
 
+def replay_failsafe(pvp_client, online, mode):
+    """-> (loaded, reports, InitFightingData calls, SpawnPlayer calls, UI_Fight opens, fights started,
+    OnDestroy calls, loading mark after OnReady, assist watch on)."""
+    return tuple(assist_runtime(pvp_client, online).execute(FAILSAFE, mode))
+
+
+def replay_hang(pvp_client, online):
+    return assist_runtime(pvp_client, online).execute(HANG)
+
+
 def replay_no_leader(pvp_client):
     lua = runtime()
     lua.execute(text(pvp_client))
@@ -439,7 +534,22 @@ def check_assists(pvp_client, online):
     assert one[3] == two[3] + 1, (two, one)
     sent, box = replay_no_leader(pvp_client)
     assert sent == 0 and 'slot 1' in box, (sent, box)
-    return {'twoAssistsInTurn': True, 'oneAssist': True, 'noAssist': True, 'emptySlot1Refused': True}
+    # (loaded, reports, inits, spawns, UI_Fight opens, started, OnDestroy calls, loading mark, watch on)
+    none = replay_failsafe(pvp_client, online, 'none')
+    assert none == (True, '', 1, 1, 2, 1, 0, 0, True, 'init done/2;stage shown/2'), none
+    init = replay_failsafe(pvp_client, online, 'init')
+    assert init == (True, 'assists:init boom', 2, 1, 2, 1, 1, 0, False, 'init done/0;stage shown/0'), init
+    spawn = replay_failsafe(pvp_client, online, 'spawn')
+    assert spawn == (True, 'assists:spawn boom', 2, 2, 2, 1, 1, 0, False, 'init done/0;stage shown/0'), spawn
+    ui = replay_failsafe(pvp_client, online, 'ui')
+    assert ui == (True, 'fight screens:ui boom', 1, 1, 3, 1, 1, 0, False, 'init done/0;stage shown/0'), ui
+    always = replay_failsafe(pvp_client, online, 'always')
+    assert always[:4] == (False, 'assists:init boom;load:init boom', 2, 0) and always[5] == 0, always
+    assert always[7] == 1 and always[9] == '', always
+    assert replay_hang(pvp_client, online) is True
+    return {'twoAssistsInTurn': True, 'oneAssist': True, 'noAssist': True, 'emptySlot1Refused': True,
+            'failSafeInit': True, 'failSafeSpawn': True, 'failSafeScreens': True, 'loadErrorReported': True,
+            'unfinishedLoadTurnsAssistsOff': True}
 
 
 def scripts_from_bundle(bundle, names):
