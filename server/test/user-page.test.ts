@@ -3,7 +3,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { createConnection, type Server, type Socket } from "node:net";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { loadConfig } from "../src/config.js";
 import { dailyMissionOperationalDate } from "../src/game-data/daily-mission-data.js";
@@ -448,6 +448,79 @@ describe("profile signature allowance", () => {
         dailyMissionOperationalDate(tomorrow),
       );
     } finally {
+      await r.done();
+    }
+  });
+
+  // A client mail list after 04:00 that runs before the gateway's 04:00 timer
+  // marks the day as refreshed, so the timer skips it: the list itself has to
+  // send the refill (found by the 2026-12-04 review).
+  it("sends the refilled allowance with the first mail list of a new day", async () => {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      shouldAdvanceTime: true,
+      now: Date.parse("2026-12-04T12:00:00.000Z"), // 20:00 UTC+8
+    });
+    const r = await repository();
+    const config = await loadConfig(path.resolve(import.meta.dirname, ".."));
+    let server: Server | undefined;
+    let socket: Socket | undefined;
+    try {
+      server = createGatewayServer({ config, logger: silent, players: r.players });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("no port");
+      socket = createConnection({ host: "127.0.0.1", port: address.port });
+      await once(socket, "connect");
+      let serial = 0;
+      await request(
+        socket,
+        COMMAND.VERIFY_REQ,
+        ++serial,
+        Buffer.concat([fieldBytes(1, "android"), fieldBytes(2, account)]),
+        (packet) => packet.command === COMMAND.VERIFY_RSP,
+      );
+      await request(
+        socket,
+        COMMAND.LOGIN_REQ,
+        ++serial,
+        fieldBytes(1, "profile-wire"),
+        (packet) => packet.command === COMMAND.LOGIN_RSP,
+      );
+      for (let i = 0; i < SIGN_CHANGES_PER_DAY; i++)
+        await request(
+          socket,
+          COMMAND.C2S_CALL_REQ,
+          ++serial,
+          makeServerLuaCall("LuaCall", {
+            sCmd: LUA_COMMAND_SET_SIGN,
+            tbParam: [`s${i}`],
+          }),
+          (packet) => luaReply(packet)?.sCmd === LUA_COMMAND_SET_SIGN,
+        );
+      expect(r.players.get(account)!.taskValues[key(SIGN_CHANGES_LEFT_TASK_ID)]).toBe(
+        0,
+      );
+
+      vi.setSystemTime(Date.parse("2026-12-04T20:30:00.000Z")); // 04:30 the next day
+      const packets = await request(
+        socket,
+        COMMAND.GET_MAIL_REQ,
+        ++serial,
+        Buffer.alloc(0),
+        (packet) => packet.command === COMMAND.GET_MAIL_RSP,
+      );
+      expect(tasks(packets).get(SIGN_CHANGES_LEFT_TASK_ID)).toBe(SIGN_CHANGES_PER_DAY);
+    } finally {
+      vi.useRealTimers();
+      if (socket) {
+        const closed = once(socket, "close");
+        socket.destroy();
+        await closed;
+      }
+      if (server?.listening)
+        await new Promise<void>((resolve) => server!.close(() => resolve()));
       await r.done();
     }
   });
