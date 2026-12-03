@@ -9,21 +9,22 @@ Lua (lupa, stub globals: any unknown global is a callable stub):
   sets the solo strength (20000 + id), starts the fight at once with time x1.5 and no team HUD, and shows no
   message box; a clear sends 9602 and the reply opens UI_MissionSuccess with the awards; a loss sends 9603 and
   opens UI_MissionFailed with tbLevelConfig; leaving the map ends the run.
-- assists (team of three): girl 1 is copied into the stage's co-op team 4003 (slots 2 and 3 emptied) and
-  InitFightingData runs on it with girl 2 set as the stock assist and GameMode.IsTestFightCountOpen untouched
-  (on, it makes InitFightingData skip the team for a developer test team); girl 3 is spawned hidden
-  (SingleFighting:AddAssistData(group, true)) and taken out of the debug list; once girl 2 has been on the field
-  and left (AssistData.IsAssisting), girl 3 becomes the current assist and the Support button shows her (icon,
-  colour, name, mask hidden); the result screen clears the assist data. Two girls: one assist, no watch. One
-  girl: no assist. Girl 1 empty: Fight is refused.
-- fail-safe: an error in InitFightingData or the fight screens with the assists in is sent to the server log
-  (LuaCall 9604) and the fight is set up again without them; an error in SpawnPlayer with assists, or an error
-  also without them, is reported ('spawn', 'load') and stops the load as before; every solo run reports
-  'init done' and 'stage shown' (after the map's base OnEnter, which hides the loading screen; OnReady never runs
-  in a solo run). A run with girl 2 or 3 whose loading never ended turns the assists off at the next Solo
-  (message, report, no hint); a team with girl 1 only sets no mark. Long error texts are cut on a UTF-8 boundary.
+- team (three girls): the chosen team 2 is copied slot by slot into the stage's co-op team 4003 and
+  InitFightingData runs on it with all three girls, GameMode.IsTestFightCountOpen untouched (on, it makes
+  InitFightingData skip the team for a developer test team) and no assist set (a helper left from a chapter
+  stage is cleared); the fight screens open before SpawnPlayer (Chapter.lua order). Two girls: team of two.
+  One girl: girl 1 alone, the order of releases 71-81 (SpawnPlayer, then the screens), no loading mark. Girl 1
+  empty: Fight is refused. A clear sends the chosen team id; the next Solo opens the team screen on it.
+- fail-safe: an error in InitFightingData or the fight screens with the team is sent to the server log (LuaCall
+  9604) and the fight is set up again with girl 1 alone; an error in SpawnPlayer, or an error also with girl 1
+  alone, is reported ('spawn', 'load') and stops the load; every solo run reports 'init done' and 'stage shown'
+  with its number of girls (after the map's base OnEnter, which hides the loading screen; OnReady never runs in
+  a solo run). A team run whose loading never ended turns the team off at the next Solo (message, report, no
+  hint; girl 1 alone after that); marks of the assist releases 84-86 are not read. Long error texts are cut on
+  a UTF-8 boundary.
 - stock Online.lua on the same run: message boxes ("[OnlineFix] ...") and UI_PVPSuccess on a clear.
-setting.u: one solo BaseStrength row per co-op strength id, HP / 4, every other field and row unchanged.
+setting.u: one solo BaseStrength row per co-op strength id, HP / 4, attack x 1.5, every other field and row
+unchanged.
 
 Command: python test_coop_solo.py <release APK>   (UnityPy venv; the APK gives lua.u, setting.u and IL2CPP types)
 """
@@ -121,144 +122,95 @@ U3D = { PlayerPrefs = { GetInt = function(k, d) return PREFS[k] or d end, SetInt
 PvpClient = nil
 '''
 
-# The player's team 2: girl 3 fights, girls 7 and 12 assist. A C# List of PlayerFightingData (0-based index,
-# Count, Clear) for AssistData.DebugFighintDataList; the HUD fields of UI_Fight that UI_Fight.Awake fills.
-ASSIST_HARNESS = r'''
-local function Card(d, attr) return { D = d, AttributeType = attr } end
-TEAM = { [0] = { MainCharacterCard = Card(3, 2) }, [1] = { MainCharacterCard = Card(7, 1) },
-         [2] = { MainCharacterCard = Card(12, 3) } }
+# The player's team 2: girls 3, 7 and 12. The stage's co-op team 4003 holds an old girl 9 in every slot. A slot
+# copied with CardGroup:Copy takes the source girl, a cleared slot holds none. InitFightingData records the girls of
+# the current team; UI_HUD opens and SpawnPlayer calls are recorded in order.
+TEAM_HARNESS = r'''
+local function Group(n, d)
+  return { n = n, girl = d, MainCharacterCard = d and { D = d } or nil,
+           Copy = function(self, dst) dst.girl = self.girl end,
+           Clear = function(self) self.girl = nil end }
+end
+TEAM = { [0] = Group('t0', 3), [1] = Group('t1', 7), [2] = Group('t2', 12) }
 SOL = { GetGroup = function(_, i) return TEAM[i] end }
-TEAM[0].Copy = function(self, dst) log.copy = { src = self, dst = dst } end
--- The stage's co-op team 4003 (SolutionBegin 4000 + stage 3): an old girl in slot 1, slots 2 and 3 empty.
-local function Slot(n) return { n = n, MainCharacterCard = Card(9, 1), Clear = function(self) self.cleared = true end } end
-PVP = { [0] = Slot(0), [1] = Slot(1), [2] = Slot(2) }
+PVP = { [0] = Group('p0', 9), [1] = Group('p1', 9), [2] = Group('p2', 9) }
 PVPSOL = { GetGroup = function(_, i) return PVP[i] end }
 PvpCommon.UpdatePvpSolution = function(id) log.updatePvp = id; return id end
-Game.EquipManager = { CopyEquipSolution = function(id) log.copied = id; return SOL end,
-                      GetEquipSolution = function(id) if id == 4003 then return PVPSOL end return SOL end }
-Game.Utils = { EnumToInt = function(x) return x end }
-UIText = function(k) return 'name:' .. k end
-Sprite = function(p) return 'sprite:' .. p end
-xlua = { private_accessible = function() log.private = true end }
-LIST = { items = {} }
-setmetatable(LIST, {
-  __index = function(t, k)
-    if k == 'Count' then return #rawget(t, 'items') end
-    if k == 'Clear' then return function(self) rawset(self, 'items', {}) end end
-    if type(k) == 'number' then return rawget(t, 'items')[k + 1] end
-  end })
-AD = { setData = {}, current = nil, busy = false, destroyed = 0 }
-Game.AssistData = {
-  SetData = function(g, role, name, head) AD.setData[#AD.setData + 1] = { g = g, role = role, name = name } end,
-  OnDestroy = function() AD.destroyed = AD.destroyed + 1 end,
-  DebugFighintDataList = LIST,
-  GetNextDebugFightingData = function() return LIST.items[1] end,
-  SetPlayerFightingData = function(d) AD.current = d end,
-  IsAssisting = function() return AD.busy end,
-}
+Game.EquipManager = { GetEquipSolution = function(id) if id == 4003 then return PVPSOL end return SOL end }
+AD = { destroyed = 0 }
+Game.AssistData = { OnDestroy = function() AD.destroyed = AD.destroyed + 1 end,
+                    SetData = function() log.setData = true end }
 GM = Game.GameMode
 rawset(GM, 'IsTestFightCountOpen', false)
-rawset(GM, 'TestFightingDataCount', 0)
+local function Girls()
+  local sol = Game.EquipManager.GetEquipSolution(me.currentEquipSolutionId)
+  local t = {}
+  for i = 0, 2 do t[#t + 1] = tostring(sol:GetGroup(i).girl or '-') end
+  return table.concat(t, ',')
+end
 Game.SingleFighting.Ins.InitFightingData = function()
-  log.init = { team = me.currentEquipSolutionId, assists = #AD.setData, testCount = GM.IsTestFightCountOpen }
+  log.inits = (log.inits or 0) + 1
+  log.init = { team = me.currentEquipSolutionId, girls = Girls(), testCount = GM.IsTestFightCountOpen }
 end
-Game.SingleFighting.Ins.AddAssistData = function(_, g, dbg)
-  log.added = (log.added or 0) + 1
-  log.addedDebug = dbg
-  local items = LIST.items
-  items[#items + 1] = { group = g }
+log.seq = {}
+local realOpen = UI.Open
+UI.Open = function(name, ...)
+  if name == 'UI_HUD' then log.seq[#log.seq + 1] = 'hud' end
+  return realOpen(name, ...)
 end
-IMG = { material = 'grey', sprite = 'old' }
-READY = { color = 'old' }
-UIF = {
-  BgIcon = { GetComponent = function(_, n) return n == 'Image' and IMG or nil end },
-  BgReady = { GetComponent = function(_, n) return n == 'Image' and READY or nil end },
-  BgName = { text = 'old' },
-  BgTime = { active = true, SetActive = function(self, v) self.active = v end },
-  AttColor = setmetatable({}, { __index = function(_, i) return 'color' .. i end }),
-  SetSupportMask = function(_, v) log.mask = v end,
-}
-Game.UI_Fight = { Ins = UIF }
+rawset(Game.GameMode.instance, 'SpawnPlayer', function() log.seq[#log.seq + 1] = 'spawn' end)
 '''
 
-ASSISTS = r'''
+# Team of three: all of them fight on the co-op team, the screens before the spawn, no assist.
+TEAM_RUN = r'''
 local m = Map.class
-log.timerFns = {}
 m:OnLoading({})
 m:OnEnter()
-local function tick()
-  local fns = log.timerFns
-  log.timerFns = {}
-  for _, fn in ipairs(fns) do fn() end
-  return #log.timerFns
-end
--- The fight runs on the co-op team 4003 holding girl 1 of team 2 alone; the first assist is set before
--- InitFightingData; the test-count switch stays off (it would make InitFightingData skip the team).
--- Not the stock copy (PvpCommon.UpdatePvpSolution: only into an empty team, strips runes, saves to the server).
-assert(log.updatePvp == nil, 'no stock single-team copy')
-assert(log.copy and log.copy.src == TEAM[0] and log.copy.dst == PVP[0], 'girl 1 copied into the co-op team')
-assert(PVP[1].cleared and PVP[2].cleared and not PVP[0].cleared, 'slots 2 and 3 of the co-op team emptied')
-assert(log.init.team == 4003 and log.init.assists == 1 and log.init.testCount == false, 'init on the co-op team')
-assert(GM.IsTestFightCountOpen == false and GM.TestFightingDataCount == 0, 'test-count switch untouched')
-assert(log.copied == 2, 'assists from the chosen team')
-local first = AD.setData[1]
-assert(first.g == TEAM[1] and first.role == 0 and first.name == 'name:itemsort.girl7', 'first assist = girl 2')
-assert(log.added == 1 and log.addedDebug == true, 'second assist spawned hidden')
-assert(LIST.Count == 0, 'second assist taken out of the debug list')
--- Not called yet: nothing changes, the watch goes on.
-assert(tick() == 1 and AD.current == nil, 'idle tick')
-AD.busy = true
-assert(tick() == 1 and AD.current == nil, 'first assist on the field')
-AD.busy = false
-assert(tick() == 1, 'tick after she left')
-assert(AD.current and AD.current.group == TEAM[2], 'second assist is current')
-assert(UIF.BgTime.active == false, 'Support button free again')
-assert(IMG.material == nil and IMG.sprite == 'sprite:UI/UI_FightNpc/icon_girl_12.png', 'icon of girl 3')
-assert(READY.color == 'color3' and UIF.BgName.text == 'name:itemsort.girl12', 'colour and name of girl 3')
--- Second one called and gone: no third, the watch ends.
-AD.busy = true
-tick()
-AD.busy = false
-assert(tick() == 0, 'watch ends after the last assist')
--- The result screen: no assist data left (no friend request for her).
-local nDestroyed = AD.destroyed
+assert(PVP[0].girl == 3 and PVP[1].girl == 7 and PVP[2].girl == 12, 'team copied into the co-op team')
+assert(log.init.team == 4003 and log.init.girls == '3,7,12' and log.init.testCount == false, 'fight on the team')
+assert(log.inits == 1 and log.updatePvp == nil and GM.IsTestFightCountOpen == false, 'one init, no stock copy')
+assert(log.setData == nil and AD.destroyed == 1, 'no assist, a stale helper cleared')
+assert(table.concat(log.seq, ',') == 'hud,spawn', 'screens before the spawn')
+assert(PREFS[CoopSolo.LOADING_KEY] == 0, 'loading mark cleared once the stage is shown')
 m:OnPass()
+local p = log.sent[#log.sent]
+assert(p.cmd == 9602 and p.tb.nFormationId == 2, 'clear sends the chosen team')
 LuaCall.tbCMD[9602](9602, { nRet = 0, tbAward = {} })
-assert(AD.destroyed == nDestroyed + 1, 'assist data cleared before the result screen')
--- The next Solo opens the team screen on team 2 again, not on the co-op team (which it turns into team 1).
 assert(me.currentEquipSolutionId == 4003, 'fight team current after the run')
 CoopSolo.Start({}, 3, 2)
 assert(me.currentEquipSolutionId == 2, 'team screen opens on the last team')
 return true
 '''
 
-# One assist only (girl 3 slot empty) and none at all.
-FEW_ASSISTS = r'''
+# Fewer girls (set before Solo): -> (girls at InitFightingData, order, mark after the server's yes, mark after the
+# map loaded, team flag).
+TRIM_TEAM = r'''
 local nGirls = ...
-if nGirls < 3 then TEAM[2] = {} end
-if nGirls < 2 then TEAM[1] = {} end
+if nGirls < 3 then TEAM[2].girl = nil; TEAM[2].MainCharacterCard = nil end
+if nGirls < 2 then TEAM[1].girl = nil; TEAM[1].MainCharacterCard = nil end
+'''
+FEW_GIRLS = r'''
+local markBefore = PREFS[CoopSolo.LOADING_KEY] or 0
 local m = Map.class
-log.timerFns = {}
 m:OnLoading({})
 m:OnEnter()
-assert(GM.IsTestFightCountOpen == false, 'count switch restored')
-return #AD.setData, log.added or 0, #log.timerFns, AD.destroyed
+return log.init.girls, table.concat(log.seq, ','), markBefore, PREFS[CoopSolo.LOADING_KEY] or 0,
+       CoopSolo.run.bTeam and true or false
 '''
 
-# Fail-safe: mode 'init' (InitFightingData fails with the assists in), 'spawn' (SpawnPlayer fails), 'ui'
-# (UI_Fight fails to open), 'always' (InitFightingData fails every time), 'none'. The map loads and starts
-# without the assists, and each error reaches the server log as LuaCall 9604.
+# Fail-safe: mode 'init' (InitFightingData fails with the team), 'ui' (UI_Fight fails to open), 'spawn' (SpawnPlayer
+# fails), 'always' (InitFightingData fails every time), 'none'. Each error reaches the server log as LuaCall 9604.
 FAILSAFE = r'''
 local mode = ...
 local m = Map.class
 local nInit, nSpawn, nUIFight = 0, 0, 0
+local seq = {}
 local realInit = Game.SingleFighting.Ins.InitFightingData
 Game.SingleFighting.Ins.InitFightingData = function(self)
   nInit = nInit + 1
   realInit(self)
   if mode == 'always' or (mode == 'init' and nInit == 1) then error('init boom') end
 end
-local seq = {}
 rawset(Game.GameMode.instance, 'SpawnPlayer', function()
   nSpawn = nSpawn + 1
   seq[#seq + 1] = 'spawn'
@@ -278,47 +230,40 @@ log.timerFns = {}
 local nSent = #log.sent
 m:OnLoading({})
 local ok = pcall(m.OnEnter, m)
-local reports = {}
+local reports, steps = {}, {}
 for i = nSent + 1, #log.sent do
   local s = log.sent[i]
-  if s.cmd == 9604 and s.tb.sWhere ~= 'progress' then
-    local where = s.tb.sWhere
-    local boom = tostring(s.tb.sError):match('(%a+ boom)') or '?'
-    reports[#reports + 1] = where .. ':' .. boom
+  if s.cmd == 9604 and s.tb.sWhere == 'progress' then
+    steps[#steps + 1] = s.tb.sStep .. '/' .. s.tb.nGirls
+  elseif s.cmd == 9604 then
+    reports[#reports + 1] = s.tb.sWhere .. ':' .. (tostring(s.tb.sError):match('(%a+ boom)') or '?')
   end
 end
-local steps = {}
-for i = nSent + 1, #log.sent do
-  local s = log.sent[i]
-  if s.cmd == 9604 and s.tb.sWhere == 'progress' then steps[#steps + 1] = s.tb.sStep .. '/' .. s.tb.nAssists end
-end
-return ok, table.concat(reports, ';'), nInit, nSpawn, nUIFight, #log.started, AD.destroyed,
-       PREFS[CoopSolo.LOADING_KEY], CoopSolo.assistQueue ~= nil, table.concat(steps, ';'), table.concat(seq, ',')
+return ok, table.concat(reports, ';'), nInit, nSpawn, nUIFight, #log.started, PREFS[CoopSolo.LOADING_KEY],
+       log.init and log.init.girls or '', table.concat(steps, ';'), table.concat(seq, ',')
 '''
 
-# A run with assists that never finished loading (the app closed on the loading screen, no OnReady): the next
-# Solo says the assists are off, reports it, and the next run sets no assist and no loading mark.
+# A team run whose loading never ended (the app closed on the loading screen, no stage shown): the next Solo turns
+# the team off (message, report); the next run is girl 1 alone, no mark, no hint.
 HANG = r'''
 assert(PREFS[CoopSolo.LOADING_KEY] == 1, 'loading mark')
 local nBoxes = #log.boxes
 CoopSolo.Start({}, 3, 2)
-assert(#log.boxes == nBoxes + 1 and log.boxes[#log.boxes] == CoopSolo.ASSIST_OFF_TEXT, 'assists-off message')
-assert(PREFS[CoopSolo.ASSIST_OFF_KEY] == 1 and PREFS[CoopSolo.LOADING_KEY] == 0, 'assists off, mark cleared')
+assert(#log.boxes == nBoxes + 1 and log.boxes[#log.boxes] == CoopSolo.TEAM_OFF_TEXT, 'team-off message')
+assert(PREFS[CoopSolo.TEAM_OFF_KEY] == 1 and PREFS[CoopSolo.LOADING_KEY] == 0, 'team off, mark cleared')
 local r = log.sent[#log.sent]
 assert(r.cmd == 9604 and r.tb.sWhere == 'hang', 'hang reported')
 local f = log.opened[#log.opened]
 me.currentEquipSolutionId = 2
 f.args[2]()
 LuaCall.tbCMD[9601](9601, { nRet = 0, nId = 3, nDiff = 2 })
-assert(PREFS[CoopSolo.LOADING_KEY] == 0, 'no loading mark without assists')
-local nDestroyed = AD.destroyed
+assert(PREFS[CoopSolo.LOADING_KEY] == 0, 'no loading mark with girl 1 alone')
 local m = Map.class
 m:OnLoading({})
 m:OnEnter()
-assert(#AD.setData == 0 and (log.added or 0) == 0 and log.init.assists == 0, 'no assist')
-assert(AD.destroyed == nDestroyed + 1 and CoopSolo.assistQueue == nil, 'stale assist cleared, no watch')
+assert(log.init.girls == '3,-,-', 'girl 1 alone: ' .. log.init.girls)
+assert(table.concat(log.seq, ',') == 'spawn,hud', 'order of releases 71-81')
 assert(#log.started == 1, 'fight started')
--- No assist hint and no second message while they stay off.
 m:OnPass()
 LuaCall.tbCMD[9602](9602, { nRet = 0, tbAward = {} })
 nBoxes = #log.boxes
@@ -327,26 +272,16 @@ assert(#log.boxes == nBoxes, 'no hint, no message')
 return true
 '''
 
-# A team with girl 1 only: no loading mark (a hang with no assist in it must not turn the assists off).
-NO_ASSIST_MARK = r'''
-TEAM[1] = {}
-TEAM[2] = {}
-CoopSolo.Start({}, 3, 2)
-local f = log.opened[#log.opened]
-me.currentEquipSolutionId = 2
-f.args[2]()
-LuaCall.tbCMD[9601](9601, { nRet = 0, nId = 3, nDiff = 2 })
-return PREFS[CoopSolo.LOADING_KEY] or 0, #log.loaded
-'''
-
-# A loading mark and an assists-off flag left by releases 84/85 (keys ending in 1 or none) are not read.
+# Marks of the assist releases 84-86 (other key names) are not read.
 STALE_MARK = r'''
+PREFS['CoopSoloAssistLoading2'] = 1
+PREFS['CoopSoloAssistOff2'] = 1
 PREFS['CoopSoloAssistLoading'] = 1
 PREFS['CoopSoloAssistOff1'] = 1
 local n = #log.boxes
 CoopSolo.Start({}, 3, 2)
-for i = n + 1, #log.boxes do assert(log.boxes[i] ~= CoopSolo.ASSIST_OFF_TEXT, 'no assists-off message') end
-return CoopSolo.AssistsAllowed()
+for i = n + 1, #log.boxes do assert(log.boxes[i] ~= CoopSolo.TEAM_OFF_TEXT, 'no team-off message') end
+return CoopSolo.TeamAllowed()
 '''
 
 # A long error text is cut at 2000 bytes without half a UTF-8 character.
@@ -490,47 +425,40 @@ return #log.sent - n, log.boxes[#log.boxes]
 '''
 
 
-def assist_runtime(pvp_client, online):
+def team_runtime(pvp_client, online, girls=3):
     lua = runtime()
     lua.execute(text(pvp_client))
-    lua.execute(ASSIST_HARNESS)
+    lua.execute(TEAM_HARNESS)
+    lua.execute(TRIM_TEAM, girls)
     lua.execute(SOLO)
     lua.execute(text(online))
     return lua
 
 
-def replay_assists(pvp_client, online):
-    """Team 2 with three girls: girl 1 fights, girl 2 is the first assist, girl 3 the second."""
-    return assist_runtime(pvp_client, online).execute(ASSISTS)
+def replay_team(pvp_client, online):
+    """Team 2 with three girls: all three fight."""
+    return team_runtime(pvp_client, online).execute(TEAM_RUN)
 
 
-def replay_few_assists(pvp_client, online, girls):
-    """-> (SetData calls, AddAssistData calls, timers after OnEnter, OnDestroy calls)."""
-    return tuple(assist_runtime(pvp_client, online).execute(FEW_ASSISTS, girls))
+def replay_few_girls(pvp_client, online, girls):
+    return tuple(team_runtime(pvp_client, online, girls).execute(FEW_GIRLS))
 
 
 def replay_failsafe(pvp_client, online, mode):
-    """-> (loaded, reports, InitFightingData calls, SpawnPlayer calls, UI_Fight opens, fights started,
-    OnDestroy calls, loading mark after the map OnEnter (OnReady never runs in a solo run), assist watch on,
-    progress steps)."""
-    return tuple(assist_runtime(pvp_client, online).execute(FAILSAFE, mode))
+    """-> (loaded, reports, InitFightingData calls, SpawnPlayer calls, UI_Fight opens, fights started, loading mark
+    after the map OnEnter (OnReady never runs in a solo run), girls at the last InitFightingData, progress steps,
+    order of UI_HUD and SpawnPlayer)."""
+    return tuple(team_runtime(pvp_client, online).execute(FAILSAFE, mode))
 
 
 def replay_hang(pvp_client, online):
-    return assist_runtime(pvp_client, online).execute(HANG)
-
-
-def replay_no_assist_mark(pvp_client):
-    lua = runtime()
-    lua.execute(text(pvp_client))
-    lua.execute(ASSIST_HARNESS)
-    return tuple(lua.execute(NO_ASSIST_MARK))
+    return team_runtime(pvp_client, online).execute(HANG)
 
 
 def replay_stale_mark(pvp_client):
     lua = runtime()
     lua.execute(text(pvp_client))
-    lua.execute(ASSIST_HARNESS)
+    lua.execute(TEAM_HARNESS)
     return lua.execute(STALE_MARK)
 
 
@@ -543,7 +471,7 @@ def replay_report_cut(pvp_client):
 def replay_no_leader(pvp_client):
     lua = runtime()
     lua.execute(text(pvp_client))
-    lua.execute(ASSIST_HARNESS)
+    lua.execute(TEAM_HARNESS)
     return tuple(lua.execute(NO_LEADER))
 
 
@@ -568,51 +496,44 @@ def run_scripts(stock):
                 'UI_MissionFailed', 9603, 'Psionic Area', False)
     assert fight == expected, fight
     assert replay_no_answer(patched['PvpClient.lua'], patched['Online.lua']) is True
-    assists = check_assists(patched['PvpClient.lua'], patched['Online.lua'])
-    return {'noAnswerFallbackOnce': True, 'assists': assists,
+    team = check_team(patched['PvpClient.lua'], patched['Online.lua'])
+    return {'noAnswerFallbackOnce': True, 'team': team,
             'levelInfoStockCreateTeamCalls': 2, 'levelInfoPatchedSolo': [3, 2],
             'stockOnlineMessageBoxes': stock_fight[3], 'stockWinScreen': stock_fight[7],
             'soloStrength': fight[1], 'soloTime': fight[2], 'soloMessageBoxes': fight[3],
             'soloWinScreen': fight[7], 'soloLossScreen': fight[10]}
 
 
-def check_assists(pvp_client, online):
-    assert replay_assists(pvp_client, online) is True
-    three = replay_few_assists(pvp_client, online, 3)
-    two = replay_few_assists(pvp_client, online, 2)
-    one = replay_few_assists(pvp_client, online, 1)
-    # Three girls: one SetData, one hidden spawn, a watch timer. Two: SetData only, no watch.
-    # One: no assist at all, stale assist data cleared.
-    assert three[:2] == (1, 1) and two[:2] == (1, 0) and one[:2] == (0, 0), (three, two, one)
-    assert three[2] == two[2] + 1 and one[2] == two[2], (three, two, one)
-    assert one[3] == two[3] + 1, (two, one)
+def check_team(pvp_client, online):
+    assert replay_team(pvp_client, online) is True
+    # (girls at InitFightingData, order, mark after the server's yes, mark after the map, team flag)
+    three = replay_few_girls(pvp_client, online, 3)
+    two = replay_few_girls(pvp_client, online, 2)
+    one = replay_few_girls(pvp_client, online, 1)
+    assert three == ('3,7,12', 'hud,spawn', 1, 0, True), three
+    assert two == ('3,7,-', 'hud,spawn', 1, 0, True), two
+    assert one == ('3,-,-', 'spawn,hud', 0, 0, True), one
     sent, box = replay_no_leader(pvp_client)
     assert sent == 0 and 'slot 1' in box, (sent, box)
-    # (loaded, reports, inits, spawns, UI_Fight opens, started, OnDestroy calls, loading mark, watch on)
-    # With assists the HUD opens before SpawnPlayer (SingleUIInterface needs HUD_Hp.ins for an assist member);
-    # without them the order of releases 71-81 (spawn, then the screens).
+    # (loaded, reports, inits, spawns, UI_Fight opens, started, loading mark, girls, progress, order)
     none = replay_failsafe(pvp_client, online, 'none')
-    assert none == (True, '', 1, 1, 2, 1, 0, 0, True, 'init done/2;stage shown/2', 'hud,spawn'), none
+    assert none == (True, '', 1, 1, 2, 1, 0, '3,7,12', 'init done/3;stage shown/3', 'hud,spawn'), none
     init = replay_failsafe(pvp_client, online, 'init')
-    assert init == (True, 'assists:init boom', 2, 1, 2, 1, 1, 0, False, 'init done/0;stage shown/0',
-                    'spawn,hud'), init
-    # SpawnPlayer may have spawned girl 1 already: no second spawn; reported, loading stops, the mark stays.
-    spawn = replay_failsafe(pvp_client, online, 'spawn')
-    assert spawn == (False, 'spawn:spawn boom;load:spawn boom', 1, 1, 1, 0, 1, 1, False, '', 'hud,spawn'), spawn
-    # A screen error comes before any spawn: the fight data are made again without assists.
+    assert init == (True, 'team:init boom', 2, 1, 2, 1, 0, '3,-,-', 'init done/1;stage shown/1', 'spawn,hud'), init
     ui = replay_failsafe(pvp_client, online, 'ui')
-    assert ui == (True, 'fight screens:ui boom', 2, 1, 3, 1, 1, 0, False, 'init done/0;stage shown/0',
+    assert ui == (True, 'fight screens:ui boom', 2, 1, 3, 1, 0, '3,-,-', 'init done/1;stage shown/1',
                   'hud,spawn'), ui
+    # SpawnPlayer may have spawned girls already: no second spawn; reported, loading stops, the mark stays.
+    spawn = replay_failsafe(pvp_client, online, 'spawn')
+    assert spawn == (False, 'spawn:spawn boom;load:spawn boom', 1, 1, 1, 0, 1, '3,7,12', '', 'hud,spawn'), spawn
     always = replay_failsafe(pvp_client, online, 'always')
-    assert always[:4] == (False, 'assists:init boom;load:init boom', 2, 0) and always[5] == 0, always
-    assert always[7] == 1 and always[9] == '', always
+    assert always == (False, 'team:init boom;load:init boom', 2, 0, 0, 0, 1, '3,-,-', '', ''), always
     assert replay_hang(pvp_client, online) is True
-    assert replay_no_assist_mark(pvp_client) == (0, 1)
     assert replay_stale_mark(pvp_client) is True
     assert replay_report_cut(pvp_client) == (1999, True)
-    return {'twoAssistsInTurn': True, 'oneAssist': True, 'noAssist': True, 'emptySlot1Refused': True,
-            'failSafeInit': True, 'failSafeSpawn': True, 'failSafeScreens': True, 'loadErrorReported': True,
-            'unfinishedLoadTurnsAssistsOff': True}
+    return {'wholeTeamFights': True, 'teamOfTwo': True, 'girlOneAloneOldOrder': True, 'emptySlot1Refused': True,
+            'failSafeInit': True, 'failSafeScreens': True, 'spawnErrorStops': True, 'loadErrorReported': True,
+            'unfinishedLoadTurnsTeamOff': True, 'oldMarksIgnored': True}
 
 
 def scripts_from_bundle(bundle, names):
@@ -636,7 +557,7 @@ def run_bundle(built):
     assert g.CREATE_NEW in text(s['UI_LevelInfoRaid.lua']) and g.OPEN_NEW in text(s['UI_LevelInfoRaid.lua'])
     fight = replay_fight(s['PvpClient.lua'], s['Online.lua'])
     assert fight[1] == 20804 and fight[7] == 'UI_MissionSuccess', fight
-    check_assists(s['PvpClient.lua'], s['Online.lua'])
+    check_team(s['PvpClient.lua'], s['Online.lua'])
     return True
 
 
@@ -650,7 +571,7 @@ def run_settings(source):
 def check_settings(source, encoded):
     """source: setting.u before the recipe; encoded: a setting.u built from it (this recipe alone, or
     patch_settings.build with it). BaseStrength holds the stock rows unchanged plus one solo row per co-op
-    strength id: HP / 4, every other field of the stock row."""
+    strength id: HP / 4, attack x 1.5, every other field of the stock row."""
     import asset_tools as w
     _, raw, _, _ = w.unity.decode(source)
     _, new_raw, _, _ = w.unity.decode(encoded)
@@ -666,9 +587,13 @@ def check_settings(source, encoded):
         assert solo['BaseHitPoint'][0::2] == base['BaseHitPoint'][0::2]
         for hp, hp4 in zip(base['BaseHitPoint'][1::2], solo['BaseHitPoint'][1::2]):
             assert hp4 == max(1, (hp + 2) // 4), (sid, hp, hp4)
-        for f in ('Attack', 'Defence', 'CritRate', 'AddMoveSpeedRate', 'ContainingEnergy', 'Break', 'ID'):
+        assert solo['Attack'][0::2] == base['Attack'][0::2]
+        for atk, atk15 in zip(base['Attack'][1::2], solo['Attack'][1::2]):
+            assert atk15 == max(1, (atk * 3 + 1) // 2), (sid, atk, atk15)
+        for f in ('Defence', 'CritRate', 'AddMoveSpeedRate', 'ContainingEnergy', 'Break', 'ID'):
             assert solo[f] == base[f], (sid, f)
-    return {'soloRows': len(g.SOLO_STRENGTH), 'stockRowsUnchanged': n, 'hpFactor': '%d/%d' % g.HP_FACTOR}
+    return {'soloRows': len(g.SOLO_STRENGTH), 'stockRowsUnchanged': n, 'hpFactor': '%d/%d' % g.HP_FACTOR,
+            'attackFactor': '%d/%d' % g.ATTACK_FACTOR}
 
 
 if __name__ == '__main__':
