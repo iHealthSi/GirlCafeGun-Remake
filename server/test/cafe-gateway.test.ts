@@ -823,4 +823,23 @@ describe("cafe actual TCP persistence", () => {
       await f.cleanup();
     }
   }, 20_000);
+
+  it("answers LvFirstSnapReq (1038) with LvFirstSnapRsp on the same serial and lvid", async () => {
+    const f = await fixture();
+    try {
+      const packets = await f.native(
+        COMMAND.LV_FIRST_SNAP_REQ,
+        fieldVarint(1, 1_001_003n),
+        COMMAND.LV_FIRST_SNAP_RSP,
+      );
+      const reply = packets.at(-1)!;
+      expect(reply.serial).toBeGreaterThan(0);
+      const fields = decodeFields(reply.payload);
+      expect(firstNumber(fields, 1)).toBe(1_001_003);
+      expect(fields.some((field) => field.fieldNumber === 2)).toBe(false);
+      expect(firstNumber(fields, 3, -1)).toBe(0);
+    } finally {
+      await f.cleanup();
+    }
+  }, 20_000);
 });
