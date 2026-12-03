@@ -20,9 +20,10 @@
 --
 -- Fail-safe (release 82 stuck on the loading screen twice with assists, and logcat had lost the error):
 -- any error while the fight is set up with assists is sent to the local server's log (LuaCall 9604,
--- logged as "lua.unhandled") and the fight is set up again without assists, as releases 71-81 ran it.
--- A run with assists that never finished loading (the app was closed on the loading screen) turns the
--- assists off for the next runs, with a message.
+-- logged as "lua.unhandled"). After an error in InitFightingData or the fight screens the fight is set up
+-- again without assists, as releases 71-81 ran it; an error in SpawnPlayer stops the loading (a second
+-- spawn could put girl 1 in twice). A run with assists that never finished loading (the app was closed on
+-- the loading screen) turns the assists off for the next runs, with a message.
 -- ======================================================================
 CoopSolo = {};
 CoopSolo.CMD_ENTER = 9601;
