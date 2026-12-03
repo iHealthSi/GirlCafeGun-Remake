@@ -67,6 +67,12 @@ function tbClass:OnEnter()
 			self:Init();
 			if Online.FightConfig.IsServer or not Online.FightConfig.IsOnline then self.super:OnEnter(); end
 			Game.AssetPreload.BeginAsyncLoad();
+			-- The base OnEnter (Map.lua) hid the loading screen: the stage is shown. OnReady is the PvP room's
+			-- step and never runs in a solo run.
+			if IsSolo() then
+				CoopSolo.MarkLoaded();
+				CoopSolo.Progress('stage shown');
+			end
 		end, Traceback);
 		if not ok then
 			if IsSolo() then CoopSolo.Report('load', err) end
@@ -134,10 +140,6 @@ end
 -- 准备就绪
 function tbClass:OnReady()
 	Game.Loading.Hide();
-	if IsSolo() then
-		CoopSolo.MarkLoaded();
-		CoopSolo.Progress('stage shown');
-	end
 end
 
 -- 离开地图调用

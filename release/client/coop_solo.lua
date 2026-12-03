@@ -99,14 +99,17 @@ end
 -- its parameters ("lua.unhandled", command 9604) and sends no answer. Logcat keeps only minutes.
 function CoopSolo.Report(sWhere, err)
 	local sErr = tostring(err);
+	-- At most 2000 bytes, without half a UTF-8 character at the cut (the server parses the JSON).
+	if #sErr > 2000 then sErr = (string.sub(sErr, 1, 2000):gsub('[\192-\255][\128-\191]*$', '')) end
 	pcall(function() Game.Logger.Error('[CoopSolo] ' .. sWhere .. ': ' .. sErr) end);
 	pcall(function()
-		LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = sWhere, sError = string.sub(sErr, 1, 2000) });
+		LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = sWhere, sError = sErr });
 	end);
 end
 
 -- The loading steps of a solo run in the same log (sWhere 'progress'): the assists in the fight after Init,
--- then the stage shown (Online.lua OnReady). A loading that stops with no error shows the last step.
+-- then the stage shown (Online.lua, after the base OnEnter hid the loading screen). A loading that stops with
+-- no error shows the last step.
 function CoopSolo.Progress(sStep)
 	local run = CoopSolo.run;
 	local nAssists = run and run.assists and #run.assists or 0;
@@ -115,8 +118,9 @@ function CoopSolo.Progress(sStep)
 	end);
 end
 
--- A run with assists marks its loading (OnEnter) and clears the mark when the stage is shown (Online.lua
--- OnReady) or ends. A mark still set at the next Solo means the app was closed on the loading screen:
+-- A run whose team has girl 2 or 3 marks its loading (OnEnter) and clears the mark when the stage is shown
+-- (Online.lua, after the base OnEnter) or ends. A mark still set at the next Solo means the app was closed on
+-- the loading screen:
 -- the assists go off. The number in ASSIST_OFF_KEY goes up when a release changes the assists, so they
 -- come back on with it.
 CoopSolo.LOADING_KEY = 'CoopSoloAssistLoading';
@@ -256,7 +260,7 @@ function CoopSolo.OnEnter(tbParam)
 	p.fightTeamId = CoopSolo.FightTeamId(p.nId);
 	CoopSolo.SetFightTeam(p.fightTeamId, p.teamId);
 	me.currentEquipSolutionId = p.fightTeamId;
-	if CoopSolo.AssistsAllowed() then SetPref(CoopSolo.LOADING_KEY, 1) end
+	if CoopSolo.AssistsAllowed() and #CoopSolo.AssistGroups(p.teamId) > 0 then SetPref(CoopSolo.LOADING_KEY, 1) end
 	ActivitiesLogic.CurActivityType = ActivitiesLogic.ActivityType.Pvp;
 	-- bActivity = true (UI_MissionFailed reads levelinfo.nMapID otherwise) and the exp snapshot that
 	-- UI_MissionSuccess:UpdateExp compares with (LevelManager:UpdatePlayerInfo).
@@ -358,24 +362,37 @@ function CoopSolo.DropAssists()
 	ClearDebugList();
 end
 
--- Online.lua Init (inside the loading): the fight data and the spawn of the girls. With assists, an error
--- in InitFightingData, the second assist or SpawnPlayer is reported and the fight is set up again without
--- them, as releases 71-81 ran it (InitFightingData makes a new local room and fight data list, Fight.InitLocal).
--- bInitData: Online.FightInterface is not set up (always so in a solo run).
+-- Online.lua Init (inside the loading): the fight data and the spawn of the girls. With assists, an error in
+-- InitFightingData is reported and the fight data are made again without them, as releases 71-81 ran it
+-- (InitFightingData makes a new local room and fight data list, Fight.InitLocal); the second assist drops only
+-- itself (AfterInitFighting). An error in SpawnPlayer with assists is reported and stops the loading: it may
+-- have spawned girl 1 already, and a second spawn would put her in twice. The loading mark then stays, so the
+-- next Solo turns the assists off. bInitData: Online.FightInterface is not set up (always so in a solo run).
 function CoopSolo.InitFight(bInitData)
+	local bAssists = false;
 	if bInitData and CoopSolo.run and CoopSolo.AssistsAllowed() then
 		local ok, err = pcall(function()
 			CoopSolo.BeforeInitFighting();
 			Game.SingleFighting.Ins:InitFightingData();
 			CoopSolo.AfterInitFighting();
-			Game.GameMode.instance:SpawnPlayer();
 		end);
-		if ok then return end
-		CoopSolo.Report('assists', err);
+		if ok then
+			bAssists = true;
+		else
+			CoopSolo.Report('assists', err);
+		end
 	end
+	if not bAssists then
+		CoopSolo.DropAssists();
+		if bInitData then Game.SingleFighting.Ins:InitFightingData(); end
+		Game.GameMode.instance:SpawnPlayer();
+		return
+	end
+	local ok, err = pcall(function() Game.GameMode.instance:SpawnPlayer() end);
+	if ok then return end
+	CoopSolo.Report('spawn', err);
 	CoopSolo.DropAssists();
-	if bInitData then Game.SingleFighting.Ins:InitFightingData(); end
-	Game.GameMode.instance:SpawnPlayer();
+	error(err, 0);
 end
 
 -- Online.lua Init: the fight screens (UI_Fight.Awake reads the first assist for the Support button). An
