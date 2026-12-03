@@ -2537,11 +2537,8 @@ export function createGatewayServer({
             for (const money of result.updatedMoney) {
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
             }
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            // Full list, recorded by the socket's delta tracker.
+            sendTaskValues(0, result.player.taskValues, true);
             reply({ nId: activityId, nIdx: day, tbAward: result.awards });
             logger.info("recruit_plan.claimed", {
               peer,
@@ -7019,12 +7016,9 @@ export function createGatewayServer({
                   send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
                 }
                 // The plan screen reads the bought flag and the day flags, so the
-                // task values go out before the replies.
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                // task values go out before the replies (full list, recorded by
+                // the socket's delta tracker).
+                sendTaskValues(0, result.player.taskValues, true);
                 // Row 131 costs Earth Coins in the patched client table (Currency
                 // -2), so IBLogic:ResponseTradeNo takes its paid branch and lists
                 // tbItem. The pack's own item is the plan (6-10-1-2 BuyRecruitAuto).
