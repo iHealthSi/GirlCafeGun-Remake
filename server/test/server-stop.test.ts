@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { Logger, LogFields } from "../src/logger.js";
-import { createSignalShutdown, stopServer, type StopOutcome } from "../src/server-stop.js";
+import {
+  createSignalShutdown,
+  stopServer,
+  type StopOutcome,
+} from "../src/server-stop.js";
 
 function recordingLogger() {
   const entries: { level: string; event: string; fields?: LogFields | undefined }[] =
