@@ -9848,9 +9848,37 @@ export class PlayerRepository {
         case "enter":
           outcome = enterDataDrill(player, request.args, now, catalog);
           break;
-        case "settle":
+        case "settle": {
+          // A resent result answers from the stored reply and counts once only.
+          const resent = Boolean(player.dataDrill?.run?.reply);
           outcome = settleDataDrill(player, request.args, now, catalog, grant);
+          const reply = outcome.ok
+            ? (outcome.reply as { isPass?: unknown } | undefined)
+            : undefined;
+          const run = player.dataDrill?.run;
+          // A won, non-story stage counts for the birthday board missions
+          // (types 103, 105 and 147), as the event tower stages do.
+          if (!resent && reply?.isPass === true && run && request.args?.[5] !== true) {
+            const formation = player.formations.find(
+              (entry) => entry.id === run.formation,
+            );
+            this.#activities.dispatch(
+              player,
+              [
+                {
+                  type: "tower.cleared",
+                  activityType: 6,
+                  girlIds: cardGirlIds(
+                    player,
+                    (formation?.fightCards ?? []).map((card) => card.mainCardGuid),
+                  ),
+                },
+              ],
+              now,
+            );
+          }
           break;
+        }
         case "exit":
           exitSaveDataDrill(player, request.keep, now, catalog);
           break;

@@ -19,6 +19,7 @@ import {
   BIRTHDAY_BOARD_YEAR_INDEX,
   SUDOKU_MARK_TASK_GROUP,
 } from "../src/game-data/birthday-board-data.js";
+import { DataDrillCatalog, dataDrillSeason } from "../src/game-data/data-drill-data.js";
 import { parseEventTowerCall } from "../src/game-data/event-tower-data.js";
 import { GachaCatalog } from "../src/game-data/gacha-data.js";
 import { girlAffectionMaxLevel } from "../src/game-data/girl-gift-data.js";
@@ -326,6 +327,71 @@ describe("birthday board counters: event towers", () => {
     for (const cell of cells) expect(progress(repository.get(account)!, cell)).toBe(1);
     expect((await pass()).rejected).toBeNull();
     for (const cell of cells) expect(progress(repository.get(account)!, cell)).toBe(1);
+  });
+});
+
+describe("birthday board counters: Data Drill", () => {
+  it("a won Data Drill stage counts 103, 105 and 147 once, not on a lost or resent result", async () => {
+    const now = at("2026-06-14T04:00:00Z"); // board 401 (girl 1)
+    const drill = DataDrillCatalog.loadDefault();
+    const season = dataDrillSeason(now / 1000, drill.rowCount);
+    const node = drill.rows
+      .get(season.row)!
+      .find((id) => drill.nodes.get(id)!.zone === 1)!;
+    const level = drill.nodes.get(node)!.levels[0]!;
+    const { repository, store } = await fixture();
+    await store.update((state) => {
+      const target = state.players[account]!;
+      addItem(target, 11, [1, 1, 1, 1], 1);
+      target.formations = [
+        {
+          id: 1,
+          title: "one",
+          fightCards: [
+            {
+              mainCardGuid: 11,
+              secondaryCardGuids: [],
+              usedCardGuid: 0,
+              weaponGuid: 0,
+              runeItemGuids: [],
+            },
+          ],
+        },
+      ];
+    });
+    const target = [6, season.row, node, level, 1];
+    const result = (isPass: boolean): unknown[] => [
+      ...target,
+      { isPass, leftTime: 100, nDamage: 500, enemyMaxHp: 1000, maxHp: 10 },
+      null,
+      [],
+      0,
+    ];
+    const cells = [103, 105, 147].map((type) => cellOfType(401, type));
+    const counts = (): number[] =>
+      cells.map((cell) => progress(repository.get(account)!, cell));
+
+    await repository.handleDataDrill(account, { kind: "enter", args: target }, now);
+    await repository.handleDataDrill(
+      account,
+      { kind: "settle", args: result(false) },
+      now,
+    );
+    expect(counts()).toEqual([0, 0, 0]);
+
+    await repository.handleDataDrill(account, { kind: "enter", args: target }, now);
+    await repository.handleDataDrill(
+      account,
+      { kind: "settle", args: result(true) },
+      now,
+    );
+    expect(counts()).toEqual([1, 1, 1]);
+    await repository.handleDataDrill(
+      account,
+      { kind: "settle", args: result(true) },
+      now,
+    );
+    expect(counts()).toEqual([1, 1, 1]);
   });
 });
 
