@@ -8340,21 +8340,35 @@ export class PlayerRepository {
 
   /**
    * LuaCall 72: stores the signature and uses one of the day's changes
-   * (task 1/29). sign is null when the call holds no text; nothing changes.
+   * (task 1/29, the changes left). The day's allowance is refilled first when
+   * the stored sign date is old, so a session that crosses 04:00 (UTC+8) gets
+   * its changes. sign is null when the call holds no text or no change is left;
+   * nothing changes and the reply carries the stored signature.
    */
   async setProfileSign(
     account: string,
     parameters: unknown,
+    now = Date.now(),
   ): Promise<{ player: Player; sign: string | null }> {
-    const sign = parseSign(parameters);
+    let sign = parseSign(parameters);
     let player: Player | undefined;
     await this.#store.update((state) => {
       player = state.players[account];
       if (!player) throw new Error(`Unknown player account: ${account}`);
       if (sign === null) return;
-      (player.profilePage ??= makeProfilePage()).sign = sign;
+      reconcileProfilePage(
+        player,
+        this.#defaults.name,
+        dailyMissionOperationalDate(now),
+      );
       const key = String(SIGN_CHANGES_LEFT_TASK_ID);
-      player.taskValues[key] = Math.max(0, (player.taskValues[key] ?? 0) - 1);
+      const left = player.taskValues[key] ?? 0;
+      if (left <= 0) {
+        sign = null;
+        return;
+      }
+      (player.profilePage ??= makeProfilePage()).sign = sign;
+      player.taskValues[key] = left - 1;
     });
     if (!player) throw new Error(`Failed to set signature: ${account}`);
     this.#logger.info("player.profile_sign", { account, length: sign?.length ?? null });
