@@ -342,3 +342,76 @@ describe("profile page gateway", () => {
     }
   });
 });
+
+describe("profile signature allowance", () => {
+  async function repository() {
+    await mkdir(scratchRoot, { recursive: true });
+    const directory = await mkdtemp(path.join(scratchRoot, "tcp-test-"));
+    const config = await loadConfig(path.resolve(import.meta.dirname, ".."));
+    const store = new JsonStore({
+      filePath: path.join(directory, "state.json"),
+      initialState: makeInitialState(),
+      logger: silent,
+    });
+    await store.initialize();
+    const players = new PlayerRepository({
+      store,
+      defaults: config.playerDefaults,
+      logger: silent,
+    });
+    await players.getOrCreate(account);
+    return {
+      players,
+      store,
+      done: async () => {
+        await store.flush();
+        await rm(directory, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it("refuses a signature change when none is left and keeps the stored text", async () => {
+    const r = await repository();
+    try {
+      const now = Date.now();
+      await r.players.setProfileSign(account, { 1: "first" }, now);
+      await r.store.update((state) => {
+        state.players[account]!.taskValues[key(SIGN_CHANGES_LEFT_TASK_ID)] = 0;
+      });
+      const result = await r.players.setProfileSign(account, { 1: "second" }, now);
+      expect(result.sign).toBeNull();
+      expect(result.player.profilePage?.sign).toBe("first");
+      expect(result.player.taskValues[key(SIGN_CHANGES_LEFT_TASK_ID)]).toBe(0);
+    } finally {
+      await r.done();
+    }
+  });
+
+  it("refills the allowance when the session crosses the daily reset", async () => {
+    const r = await repository();
+    try {
+      const now = Date.now();
+      await r.store.update((state) => {
+        const player = state.players[account]!;
+        player.taskValues[key(SIGN_CHANGES_LEFT_TASK_ID)] = 0;
+        player.profilePage = {
+          ...(player.profilePage ?? { sign: "", cards: [0, 0, 0], weapons: [0, 0, 0] }),
+          signDate: dailyMissionOperationalDate(now),
+        };
+      });
+      const tomorrow = now + 24 * 60 * 60 * 1000;
+      const result = await r.players.setProfileSign(
+        account,
+        { 1: "new day" },
+        tomorrow,
+      );
+      expect(result.sign).toBe("new day");
+      expect(result.player.profilePage?.sign).toBe("new day");
+      expect(result.player.taskValues[key(SIGN_CHANGES_LEFT_TASK_ID)]).toBe(
+        SIGN_CHANGES_PER_DAY - 1,
+      );
+    } finally {
+      await r.done();
+    }
+  });
+});
