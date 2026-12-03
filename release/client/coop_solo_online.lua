@@ -102,9 +102,19 @@ function tbClass:Init()
 
 	local bSolo = IsSolo();
 	local bInitData = not Online.FightInterface.IsInit();
+	local function OpenScreens()
+		UI.Open("UI_Fight");
+		UI.Close("UI_Fight");
+
+		UI.Open("UI_HUD");
+
+		UI.Open("UI_CutIn");
+		UI.Close("UI_CutIn");
+	end
 	if bSolo then
-		-- Solo: girl 1 fights, girls 2 and 3 of the team are assists; without them on an error (CoopSolo).
-		CoopSolo.InitFight(bInitData);
+		-- Solo: girl 1 fights, girls 2 and 3 of the team are assists; without them on an error. CoopSolo opens
+		-- the screens itself (with assists before SpawnPlayer, as Chapter.lua).
+		CoopSolo.InitFight(bInitData, OpenScreens);
 	else
 		if bInitData then Game.SingleFighting.Ins:InitFightingData(); end
 		Game.GameMode.instance:SpawnPlayer();
@@ -116,16 +126,7 @@ function tbClass:Init()
 	Online.FightInterface.SetFightStartCall(tbClass.fightStartCall);
 
 	if not Online.FightConfig.IsServer then
-		local function OpenScreens()
-			UI.Open("UI_Fight");
-			UI.Close("UI_Fight");
-
-			UI.Open("UI_HUD");
-
-			UI.Open("UI_CutIn");
-			UI.Close("UI_CutIn");
-		end
-		if bSolo then CoopSolo.OpenFightUI(OpenScreens) else OpenScreens() end
+		if not bSolo then OpenScreens() end
 		GameManager.DebugWWiseSound(false, 0.2)
 	end
 
