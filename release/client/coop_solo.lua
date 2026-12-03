@@ -1,10 +1,10 @@
 -- ======================================================================
 -- CoopSolo (patch_coop_solo.py): solo runs of the Coordinated Attack (co-op) stages.
 -- Every official room server is shut down, so the level info screen of a co-op stage starts the
--- stage on this phone: one player, no matchmaking. The team screen shows the player's own teams, and
--- the whole chosen team fights, as in a chapter stage: the girl-switch button of the fight HUD swaps
--- girls in and out, each girl has her own HP and skills, and when the girl on the field falls the next
--- one comes in; a fallen girl stays out (the stock team rules; not yet seen in play on this map, 2026-12-03).
+-- stage on this phone: one player, no matchmaking. The team screen shows the player's own teams. The
+-- chosen team fights as a tag team: one girl on the field, the others benched; the HUD Support button
+-- swaps the next girl in, she casts her skill on arrival, and the swap cools down as long as that skill;
+-- each girl keeps her own HP; when the girl on the field falls the next one comes in, a fallen girl is out.
 -- The local server checks the run (LuaCall 9601), pays it (9602) or closes it (9603). Enemies use the solo
 -- strength rows of setting.u (HP x1/4, attack x1.5, see patch_coop_solo.py); the time limit is x1.5.
 --
@@ -74,10 +74,10 @@ function CoopSolo.SetupLevelInfo(view)
 	if txt then txt.text = CoopSolo.LABEL end
 end
 
-CoopSolo.HINT_KEY = 'CoopSoloTeamHint';
-CoopSolo.HINT = 'Solo: your whole team fights. Swap girls in and out with the girl button; each girl has '
-	.. 'her own HP and skills. When the girl on the field falls, the next one comes in, and the fallen girl '
-	.. 'stays out.';
+CoopSolo.HINT_KEY = 'CoopSoloTagHint';
+CoopSolo.HINT = 'Solo: one girl of your team is on the field. Tap Support to swap the next girl in: she uses '
+	.. 'her skill when she arrives, and Support then cools down. When the girl on the field falls, the next '
+	.. 'one comes in, and the fallen girl is out.';
 
 local function Copy(t)
 	local c = {};
@@ -349,9 +349,251 @@ function CoopSolo.InitFight(bInitData, fnOpenScreens)
 	error(err, 0);
 end
 
+-- ---------------------------------------------------------------- tag team: one girl on the field
+-- Alex 2026-12-03: one girl on the field at a time; the Support button swaps the next girl in, she casts her skill
+-- on arrival, the swap has its own cooldown as long as that skill's cooldown; when the girl on the field falls the
+-- next one comes in, a fallen girl stays out. The stock team puts every member on the field (the leader is the
+-- girl the player controls, the others fight on their own), and its girl-switch path is a stub
+-- (UIFightInterface.ApplySwitchGirl -> OnSwitchGirl only logs). Stock parts used (libil2cpp of 0.1.3):
+-- TeamFighting:SetMemberEnabled(member, show, kill) hides a member (GameObject off, HUD HideGirl) or shows her at
+-- the leader's position, and moves AliveGirlCount by one; TeamFighting:ChangeLeader(filter) makes the first living
+-- member the filter accepts the leader (SetAutoMoveDirty, leader, UI_Fight.SetSkillMoveInfo(data.tacticalSkill2));
+-- OnGirlDeath calls ChangeLeader(nil) when the leader falls; UI_Fight.GetSkills() lists one skill button per girl
+-- (FightSkillAim.skill = GirlSkill: skillId, maxCD); UI_Fight.BanSkillByID / OpenSkillByID / OnUseSkillByIdx.
+CoopSolo.TAG_TICK = 0.2;
+CoopSolo.SWAP_MIN_CD = 5;   -- seconds, when the arriving girl's skill has no cooldown [INFER]
+
+local function Now()
+	local ok, t = pcall(function() return U3D.Time.time end);
+	return ok and t or 0;
+end
+
+local function IsDead(m)
+	local ok, dead = pcall(function() return m.playerController.IsDead end);
+	return ok and dead == true;
+end
+
+-- The girls of the local team (pets left out), in team order: { m = TeamMember, idx = index in team.members }.
+local function TagGirls(team)
+	local out = {};
+	local list = team.members;
+	for i = 0, list.Count - 1 do
+		local m = list[i];
+		local ok, pet = pcall(function() return m.IsPet end);
+		if not (ok and pet) then out[#out + 1] = { m = m, idx = i } end
+	end
+	return out;
+end
+
+local function GirlSkill(m)
+	local ok, s = pcall(function() return m.data.tacticalSkill1 end);
+	return ok and s or nil;
+end
+
+-- The index of a girl's skill button in UI_Fight.GetSkills() (matched by skill id).
+local function SkillButton(nSkillId)
+	local ok, k = pcall(function()
+		local list = Game.UI_Fight.GetSkills();
+		for i = 0, list.Count - 1 do
+			if list[i].skill.skillId == nSkillId then return i end
+		end
+	end);
+	return ok and k or nil;
+end
+
+-- Show or hide a member; a benched girl still counts as alive (the team falls when AliveGirlCount reaches 0, and
+-- SetMemberEnabled moves it by one).
+local function SetShown(team, m, bShow)
+	local nAlive = team.AliveGirlCount;
+	team:SetMemberEnabled(m, bShow, false);
+	team.AliveGirlCount = nAlive;
+end
+
+-- The girl the player controls. ChangeLeader needs a C# Func<TeamMember, bool>; when the Lua function cannot pass
+-- as one, the same three steps by hand.
+local function SetLeader(tag, m)
+	local team = tag.team;
+	local ok = pcall(function() team:ChangeLeader(function(x) return x == m end) end);
+	if ok and team.leader == m then
+		tag.leaderBy = 'ChangeLeader';
+		return
+	end
+	pcall(function() m.autoController:SetAutoMoveDirty() end);
+	team.leader = m;
+	pcall(function() Game.UI_Fight.SetSkillMoveInfo(m.data.tacticalSkill2) end);
+	tag.leaderBy = 'leader field';
+end
+
+local function Report(sWhere, err) CoopSolo.Report('tag ' .. sWhere, err) end
+
+-- The next living girl after girl k (team order, round), or nil.
+local function NextGirl(tag, k)
+	local n = #tag.girls;
+	for step = 1, n - 1 do
+		local j = (k - 1 + step) % n + 1;
+		if not IsDead(tag.girls[j].m) then return j end
+	end
+	return nil;
+end
+
+-- The Support button: the girl a tap brings in, and the swap cooldown on its timer mask.
+function CoopSolo.TagButton(tag)
+	pcall(function() xlua.private_accessible(CS.Game.UI_Fight) end);
+	local ui = Game.UI_Fight.Ins;
+	if not ui then return end
+	local j = NextGirl(tag, tag.active);
+	if j ~= tag.btnNext then
+		tag.btnNext = j;
+		pcall(function() ui.objSupport:SetActive(j ~= nil) end);
+		if j then
+			local m = tag.girls[j].m;
+			local ok, err = pcall(function()
+				local nGirl = m.data.card.MainCharacterCard.D;
+				local img = ui.BgIcon:GetComponent('Image');
+				img.material = nil;
+				img.sprite = Sprite(string.format('UI/UI_FightNpc/icon_girl_%02d.png', nGirl));
+				ui.BgName.text = UIText('itemsort.girl' .. tostring(nGirl)) or '';
+			end);
+			if not ok then Report('button', err) end
+		end
+	end
+	if not j then return end
+	local nLeft = tag.readyAt - Now();
+	pcall(function()
+		if nLeft > 0 then
+			ui.BgTime:SetActive(true);
+			ui:SetSupportMask(nLeft / math.max(tag.cd, 0.01));
+		else
+			ui:SetSupportMask(0);
+			ui.BgTime:SetActive(false);
+		end
+	end);
+end
+
+-- Girl k comes in: she stands where fromMember stood, becomes the girl the player controls, the others stay benched
+-- with their skills locked, her skill unlocked and cast; the swap cooldown starts with her skill's cooldown.
+local function Arrive(tag, k, fromMember)
+	local team = tag.team;
+	local g = tag.girls[k];
+	local old = tag.girls[tag.active];
+	if fromMember and team.leader ~= fromMember then team.leader = fromMember end
+	local ok, err = pcall(function() SetShown(team, g.m, true) end);
+	if not ok then Report('show', err) end
+	ok, err = pcall(function() SetLeader(tag, g.m) end);
+	if not ok then Report('leader', err) end
+	if old ~= g and not IsDead(old.m) then
+		ok, err = pcall(function() SetShown(team, old.m, false) end);
+		if not ok then Report('bench', err) end
+	end
+	tag.active = k;
+	for j, o in ipairs(tag.girls) do
+		local s = GirlSkill(o.m);
+		if s then
+			pcall(function()
+				if j == k then Game.UI_Fight.OpenSkillByID(s.skillId) else Game.UI_Fight.BanSkillByID(s.skillId) end
+			end);
+		end
+	end
+	local s = GirlSkill(g.m);
+	local nCD = 0;
+	if s then
+		pcall(function() nCD = s.maxCD end);
+		local b = SkillButton(s.skillId);
+		if b then
+			ok, err = pcall(function() Game.UI_Fight.OnUseSkillByIdx(b) end);
+			if not ok then Report('skill', err) end
+		end
+	end
+	tag.cd = math.max(nCD or 0, CoopSolo.SWAP_MIN_CD);
+	tag.readyAt = Now() + tag.cd;
+	CoopSolo.TagButton(tag);
+end
+
+-- Support button tap: the next living girl comes in (not while the swap cools down).
+function CoopSolo.Swap()
+	local tag = CoopSolo.tag;
+	if not tag or Now() < tag.readyAt then return end
+	local j = NextGirl(tag, tag.active);
+	if not j then return end
+	local ok, err = pcall(function() Arrive(tag, j, tag.girls[tag.active].m) end);
+	if not ok then Report('swap', err) end
+end
+
+-- Every TAG_TICK: the girl on the field fell and the stock OnGirlDeath made another girl the leader (a benched one):
+-- she comes in where the fallen girl stood. The cooldown mask follows the clock.
+local function TagTick(tag)
+	if CoopSolo.tag ~= tag then return end
+	local ok, err = pcall(function()
+		local team = tag.team;
+		local cur = tag.girls[tag.active];
+		if IsDead(cur.m) then
+			for k, g in ipairs(tag.girls) do
+				if g.m == team.leader and k ~= tag.active and not IsDead(g.m) then
+					Arrive(tag, k, cur.m);
+					break
+				end
+			end
+		end
+		CoopSolo.TagButton(tag);
+	end);
+	if not ok and not tag.tickLogged then
+		tag.tickLogged = true;
+		Report('tick', err);
+	end
+	Game.Timer.Add(CoopSolo.TAG_TICK, function() TagTick(tag) end);
+end
+
+-- Fight start (Online.lua fightStartCall) of a run with two or three girls: the leader stays, the others are
+-- benched with their skills locked; the Support button becomes the swap button. A skill list that is not ready yet
+-- (UI_Fight.InitSkills) is waited for, up to 3 s.
+function CoopSolo.TagStart(nTry)
+	local run = CoopSolo.run;
+	if not run or not run.bTeam or (run.nGirls or 0) < 2 then return end
+	nTry = nTry or 0;
+	local ok, err = pcall(function()
+		local team = Game.TeamFighting.GetLocalTeam();
+		local girls = TagGirls(team);
+		local nSkills = 0;
+		pcall(function() nSkills = Game.UI_Fight.GetSkills().Count end);
+		if #girls < 2 or nSkills < #girls then
+			if nTry < 15 then
+				Game.Timer.Add(CoopSolo.TAG_TICK, function() CoopSolo.TagStart(nTry + 1) end);
+				return
+			end
+			if #girls < 2 then return end
+		end
+		local active = 1;
+		for k, g in ipairs(girls) do if g.m == team.leader then active = k end end
+		local tag = { team = team, girls = girls, active = active, readyAt = 0, cd = 0 };
+		CoopSolo.tag = tag;
+		for k, g in ipairs(girls) do
+			if k ~= active then SetShown(team, g.m, false) end
+			local s = GirlSkill(g.m);
+			if s and k ~= active then pcall(function() Game.UI_Fight.BanSkillByID(s.skillId) end) end
+		end
+		pcall(function() xlua.private_accessible(CS.Game.UI_Fight) end);
+		local ui = Game.UI_Fight.Ins;
+		local btn = ui.objSupport:GetComponent('Button');
+		btn.onClick:RemoveAllListeners();
+		btn.onClick:AddListener(function() CoopSolo.Swap() end);
+		CoopSolo.TagButton(tag);
+		pcall(function()
+			LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = 'tag on',
+				nGirls = #girls, nSkills = nSkills, nAlive = team.AliveGirlCount });
+		end);
+		Game.Timer.Add(CoopSolo.TAG_TICK, function() TagTick(tag) end);
+	end);
+	if not ok then Report('start', err) end
+end
+
+local function TagEnd()
+	CoopSolo.tag = nil;
+end
+
 -- No helper girl past the end of the stage; the result screen offers no friend request (stock
 -- UI_MissionSuccess:ShowAddFriendPanel does while AssistData.HasData()).
 local function EndAssist()
+	TagEnd();
 	pcall(function() Game.AssistData.OnDestroy() end);
 end
 
@@ -413,6 +655,7 @@ end
 
 function CoopSolo.OnLeave()
 	if CoopSolo.run then CoopSolo.MarkLoaded() end
+	TagEnd();
 	CoopSolo.run = nil;
 	CoopSolo.map = nil;
 	CoopSolo.waitPass = false;

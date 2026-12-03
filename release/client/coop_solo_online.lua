@@ -216,6 +216,8 @@ function tbClass.fightStartCall()
 	if info then nTime = info.LevelTime end
 	if bSolo then nTime = CoopSolo.LevelTime(nTime) end
 	Game.GameMode.instance:GameStart(nTime);
+	-- Solo with two or three girls: one girl on the field, the Support button swaps (CoopSolo.TagStart).
+	if bSolo then CoopSolo.TagStart() end
 end
 
 function tbClass:CloseOthersUI()
