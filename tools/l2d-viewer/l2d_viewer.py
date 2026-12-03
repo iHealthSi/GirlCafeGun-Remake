@@ -520,6 +520,20 @@ class Handler(BaseHTTPRequestHandler):
             with _extract_lock:
                 clear_cache(a)
             return self.send_json(200, cache_status(a))
+        if self.path == "/api/reveal":             # export done: show its video in Explorer
+            try:
+                jid = json.loads(raw or b"{}").get("id")
+            except ValueError:
+                return self.send_json(400, {"error": "bad json"})
+            job = self.jobs.get(jid) if isinstance(jid, str) else None
+            webm = ((job or {}).get("report") or {}).get("webm")
+            root = os.path.realpath(os.path.join(a.cache, "exports"))
+            if not webm or not os.path.isfile(webm) or not os.path.realpath(webm).startswith(root + os.sep):
+                return self.send_json(404, {"error": "no finished export with that id"})
+            if os.name != "nt":
+                return self.send_json(501, {"error": "reveal needs Windows Explorer", "path": webm})
+            subprocess.Popen(["explorer.exe", "/select," + os.path.normpath(webm)])
+            return self.send_json(200, {"ok": True, "path": webm})
         if self.path == "/api/export":
             try:
                 flags = export_args(body)
