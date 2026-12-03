@@ -258,12 +258,15 @@ Game.SingleFighting.Ins.InitFightingData = function(self)
   realInit(self)
   if mode == 'always' or (mode == 'init' and nInit == 1) then error('init boom') end
 end
+local seq = {}
 rawset(Game.GameMode.instance, 'SpawnPlayer', function()
   nSpawn = nSpawn + 1
+  seq[#seq + 1] = 'spawn'
   if mode == 'spawn' and nSpawn == 1 then error('spawn boom') end
 end)
 local realOpen = UI.Open
 UI.Open = function(name, ...)
+  if name == 'UI_HUD' then seq[#seq + 1] = 'hud' end
   if name == 'UI_Fight' then
     nUIFight = nUIFight + 1
     if mode == 'ui' and nUIFight == 1 then error('ui boom') end
@@ -290,7 +293,7 @@ for i = nSent + 1, #log.sent do
   if s.cmd == 9604 and s.tb.sWhere == 'progress' then steps[#steps + 1] = s.tb.sStep .. '/' .. s.tb.nAssists end
 end
 return ok, table.concat(reports, ';'), nInit, nSpawn, nUIFight, #log.started, AD.destroyed,
-       PREFS[CoopSolo.LOADING_KEY], CoopSolo.assistQueue ~= nil, table.concat(steps, ';')
+       PREFS[CoopSolo.LOADING_KEY], CoopSolo.assistQueue ~= nil, table.concat(steps, ';'), table.concat(seq, ',')
 '''
 
 # A run with assists that never finished loading (the app closed on the loading screen, no OnReady): the next
@@ -334,6 +337,16 @@ me.currentEquipSolutionId = 2
 f.args[2]()
 LuaCall.tbCMD[9601](9601, { nRet = 0, nId = 3, nDiff = 2 })
 return PREFS[CoopSolo.LOADING_KEY] or 0, #log.loaded
+'''
+
+# A loading mark and an assists-off flag left by releases 84/85 (keys ending in 1 or none) are not read.
+STALE_MARK = r'''
+PREFS['CoopSoloAssistLoading'] = 1
+PREFS['CoopSoloAssistOff1'] = 1
+local n = #log.boxes
+CoopSolo.Start({}, 3, 2)
+for i = n + 1, #log.boxes do assert(log.boxes[i] ~= CoopSolo.ASSIST_OFF_TEXT, 'no assists-off message') end
+return CoopSolo.AssistsAllowed()
 '''
 
 # A long error text is cut at 2000 bytes without half a UTF-8 character.
@@ -514,6 +527,13 @@ def replay_no_assist_mark(pvp_client):
     return tuple(lua.execute(NO_ASSIST_MARK))
 
 
+def replay_stale_mark(pvp_client):
+    lua = runtime()
+    lua.execute(text(pvp_client))
+    lua.execute(ASSIST_HARNESS)
+    return lua.execute(STALE_MARK)
+
+
 def replay_report_cut(pvp_client):
     lua = runtime()
     lua.execute(text(pvp_client))
@@ -569,20 +589,26 @@ def check_assists(pvp_client, online):
     sent, box = replay_no_leader(pvp_client)
     assert sent == 0 and 'slot 1' in box, (sent, box)
     # (loaded, reports, inits, spawns, UI_Fight opens, started, OnDestroy calls, loading mark, watch on)
+    # With assists the HUD opens before SpawnPlayer (SingleUIInterface needs HUD_Hp.ins for an assist member);
+    # without them the order of releases 71-81 (spawn, then the screens).
     none = replay_failsafe(pvp_client, online, 'none')
-    assert none == (True, '', 1, 1, 2, 1, 0, 0, True, 'init done/2;stage shown/2'), none
+    assert none == (True, '', 1, 1, 2, 1, 0, 0, True, 'init done/2;stage shown/2', 'hud,spawn'), none
     init = replay_failsafe(pvp_client, online, 'init')
-    assert init == (True, 'assists:init boom', 2, 1, 2, 1, 1, 0, False, 'init done/0;stage shown/0'), init
+    assert init == (True, 'assists:init boom', 2, 1, 2, 1, 1, 0, False, 'init done/0;stage shown/0',
+                    'spawn,hud'), init
     # SpawnPlayer may have spawned girl 1 already: no second spawn; reported, loading stops, the mark stays.
     spawn = replay_failsafe(pvp_client, online, 'spawn')
-    assert spawn == (False, 'spawn:spawn boom;load:spawn boom', 1, 1, 0, 0, 1, 1, False, ''), spawn
+    assert spawn == (False, 'spawn:spawn boom;load:spawn boom', 1, 1, 1, 0, 1, 1, False, '', 'hud,spawn'), spawn
+    # A screen error comes before any spawn: the fight data are made again without assists.
     ui = replay_failsafe(pvp_client, online, 'ui')
-    assert ui == (True, 'fight screens:ui boom', 1, 1, 3, 1, 1, 0, False, 'init done/0;stage shown/0'), ui
+    assert ui == (True, 'fight screens:ui boom', 2, 1, 3, 1, 1, 0, False, 'init done/0;stage shown/0',
+                  'hud,spawn'), ui
     always = replay_failsafe(pvp_client, online, 'always')
     assert always[:4] == (False, 'assists:init boom;load:init boom', 2, 0) and always[5] == 0, always
     assert always[7] == 1 and always[9] == '', always
     assert replay_hang(pvp_client, online) is True
     assert replay_no_assist_mark(pvp_client) == (0, 1)
+    assert replay_stale_mark(pvp_client) is True
     assert replay_report_cut(pvp_client) == (1999, True)
     return {'twoAssistsInTurn': True, 'oneAssist': True, 'noAssist': True, 'emptySlot1Refused': True,
             'failSafeInit': True, 'failSafeSpawn': True, 'failSafeScreens': True, 'loadErrorReported': True,

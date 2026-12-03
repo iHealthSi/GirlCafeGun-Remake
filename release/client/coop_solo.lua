@@ -124,8 +124,9 @@ end
 -- the loading screen:
 -- the assists go off. The number in ASSIST_OFF_KEY goes up when a release changes the assists, so they
 -- come back on with it.
-CoopSolo.LOADING_KEY = 'CoopSoloAssistLoading';
-CoopSolo.ASSIST_OFF_KEY = 'CoopSoloAssistOff1';
+-- Both keys end in 2 since the screens-before-spawn fix: a mark left by a stuck release 82-85 run is not read.
+CoopSolo.LOADING_KEY = 'CoopSoloAssistLoading2';
+CoopSolo.ASSIST_OFF_KEY = 'CoopSoloAssistOff2';
 CoopSolo.ASSIST_OFF_TEXT = 'Solo assists are off: the last solo run with assists did not finish loading. '
 	.. 'Girl 1 of the team still fights.';
 
@@ -363,14 +364,21 @@ function CoopSolo.DropAssists()
 	ClearDebugList();
 end
 
--- Online.lua Init (inside the loading): the fight data and the spawn of the girls. With assists, an error in
--- InitFightingData is reported and the fight data are made again without them, as releases 71-81 ran it
--- (InitFightingData makes a new local room and fight data list, Fight.InitLocal); the second assist drops only
--- itself (AfterInitFighting). An error in SpawnPlayer with assists is reported and stops the loading: it may
--- have spawned girl 1 already, and a second spawn would put her in twice. The loading mark then stays, so the
--- next Solo turns the assists off. bInitData: Online.FightInterface is not set up (always so in a solo run).
-function CoopSolo.InitFight(bInitData)
-	local bAssists = false;
+-- Online.lua Init (inside the loading): the fight data, the fight screens (fnOpenScreens: UI_Fight, UI_HUD,
+-- UI_CutIn) and the spawn of the girls.
+-- With assists the screens open BEFORE SpawnPlayer, as Chapter.lua does (Enter: UI_Fight, UI_HUD, UI_CutIn, then
+-- SpawnPlayer). SpawnPlayer -> GameMode.NotifyPlayerInitComplete -> SingleUIInterface..ctor calls
+-- HUD_Hp.ins:InitAssistHp for each assist member (fight data flag 0x21; libil2cpp 0x17cb428-0x17cb46c), and
+-- HUD_Hp.ins exists only once UI_HUD is open. Online.lua opened the screens after SpawnPlayer, so release 82-85
+-- stopped there with a NullReferenceException (server.log 2026-12-03 03:53:14Z, LuaCall 9604 'spawn').
+-- Without assists the order stays as releases 71-81 ran it (SpawnPlayer, then the screens).
+-- Errors: an error in InitFightingData or the screens with assists is reported and the fight data are made again
+-- without them (no girl is spawned yet; InitFightingData makes a new local room and fight data list,
+-- Fight.InitLocal). An error in SpawnPlayer with assists is reported and stops the loading: it may have spawned
+-- girl 1 already, and a second spawn would put her in twice; the loading mark stays, so the next Solo turns the
+-- assists off. bInitData: Online.FightInterface is not set up (always so in a solo run).
+function CoopSolo.InitFight(bInitData, fnOpenScreens)
+	local bData = false;
 	if bInitData and CoopSolo.run and CoopSolo.AssistsAllowed() then
 		local ok, err = pcall(function()
 			CoopSolo.BeforeInitFighting();
@@ -378,14 +386,23 @@ function CoopSolo.InitFight(bInitData)
 			CoopSolo.AfterInitFighting();
 		end);
 		if ok then
-			bAssists = true;
+			bData = true;
 		else
 			CoopSolo.Report('assists', err);
 		end
 	end
-	if not bAssists then
+	if not bData then
 		CoopSolo.DropAssists();
 		if bInitData then Game.SingleFighting.Ins:InitFightingData(); end
+	end
+	local run = CoopSolo.run;
+	if not (run and run.assists and #run.assists > 0) then
+		Game.GameMode.instance:SpawnPlayer();
+		fnOpenScreens();
+		return
+	end
+	CoopSolo.OpenFightUI(fnOpenScreens, bInitData);
+	if not (run.assists and #run.assists > 0) then
 		Game.GameMode.instance:SpawnPlayer();
 		return
 	end
@@ -396,18 +413,17 @@ function CoopSolo.InitFight(bInitData)
 	error(err, 0);
 end
 
--- Online.lua Init: the fight screens (UI_Fight.Awake reads the first assist for the Support button). An
--- error with assists is reported, the assists dropped and the screens opened again.
-function CoopSolo.OpenFightUI(fnOpen)
-	local run = CoopSolo.run;
-	local bAssists = run ~= nil and run.assists ~= nil and #run.assists > 0;
+-- The fight screens before SpawnPlayer (UI_Fight.Awake reads the first assist for the Support button). An error
+-- is reported, the assists dropped, the fight data made again without them (no girl spawned yet) and the screens
+-- opened again.
+function CoopSolo.OpenFightUI(fnOpen, bInitData)
 	local ok, err = pcall(fnOpen);
 	if ok then return end
 	CoopSolo.Report('fight screens', err);
-	if not bAssists then error(err, 0) end
 	CoopSolo.DropAssists();
 	pcall(function() UI.Close('UI_Fight') end);
 	pcall(function() UI.Close('UI_HUD') end);
+	if bInitData then Game.SingleFighting.Ins:InitFightingData(); end
 	fnOpen();
 end
 
