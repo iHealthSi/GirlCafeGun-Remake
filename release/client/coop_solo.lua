@@ -361,6 +361,7 @@ end
 -- OnGirlDeath calls ChangeLeader(nil) when the leader falls; UI_Fight.GetSkills() lists one skill button per girl
 -- (FightSkillAim.skill = GirlSkill: skillId, maxCD); UI_Fight.BanSkillByID / OpenSkillByID / OnUseSkillByIdx.
 CoopSolo.TAG_TICK = 0.1;
+CoopSolo.TAG_WAIT_TICKS = 30;
 CoopSolo.SWAP_MIN_CD = 5;   -- seconds, when the arriving girl's skill has no cooldown [INFER]
 
 local function Now()
@@ -509,6 +510,19 @@ function CoopSolo.TagButton(tag)
 	end);
 end
 
+-- The skill of the girl on the field open, the skills of the benched girls locked. Run again by the tick when the
+-- skill list changes (UI_Fight.InitSkills builds the buttons late).
+local function ApplyBans(tag)
+	for j, o in ipairs(tag.girls) do
+		local s = GirlSkill(o.m);
+		if s then
+			pcall(function()
+				if j == tag.active then Game.UI_Fight.OpenSkillByID(s.skillId) else Game.UI_Fight.BanSkillByID(s.skillId) end
+			end);
+		end
+	end
+end
+
 -- Girl k comes in: she stands where fromMember stood, becomes the girl the player controls, the others stay benched
 -- with their skills locked, her skill unlocked and cast; the swap cooldown starts with her skill's cooldown.
 local function Arrive(tag, k, fromMember)
@@ -525,14 +539,7 @@ local function Arrive(tag, k, fromMember)
 		if not ok then Report('bench', err) end
 	end
 	tag.active = k;
-	for j, o in ipairs(tag.girls) do
-		local s = GirlSkill(o.m);
-		if s then
-			pcall(function()
-				if j == k then Game.UI_Fight.OpenSkillByID(s.skillId) else Game.UI_Fight.BanSkillByID(s.skillId) end
-			end);
-		end
-	end
+	ApplyBans(tag);
 	-- The camera follows the team centre object (GameMode.SpawnPlayer: fightCamera.playerTrans = team.center), which
 	-- did not follow the girl after a swap (release 89/90): it follows the girl on the field instead.
 	local bCamera = pcall(function() Game.GameMode.instance.fightCamera.playerTrans = g.m.transform end);
@@ -631,6 +638,12 @@ local function TagTick(tag)
 			end
 		end
 		KeepBenched(tag);
+		local nSkills = nil;
+		pcall(function() nSkills = Game.UI_Fight.GetSkills().Count end);
+		if nSkills and nSkills ~= tag.nSkills then
+			tag.nSkills = nSkills;
+			ApplyBans(tag);
+		end
 		CoopSolo.TagButton(tag);
 	end);
 	if not ok and not tag.tickLogged then
@@ -642,7 +655,7 @@ end
 
 -- Fight start (Online.lua fightStartCall) of a run with two or three girls: the leader stays, the others are
 -- benched with their skills locked; the Support button becomes the swap button. A skill list that is not ready yet
--- (UI_Fight.InitSkills) is waited for, up to 3 s.
+-- (UI_Fight.InitSkills) is waited for, up to 3 s (30 ticks); the tick locks the skills again when the list changes.
 function CoopSolo.TagStart(nTry)
 	local run = CoopSolo.run;
 	if not run or not run.bTeam or (run.nGirls or 0) < 2 then return end
@@ -653,7 +666,7 @@ function CoopSolo.TagStart(nTry)
 		local nSkills = 0;
 		pcall(function() nSkills = Game.UI_Fight.GetSkills().Count end);
 		if #girls < 2 or nSkills < #girls then
-			if nTry < 15 then
+			if nTry < CoopSolo.TAG_WAIT_TICKS then
 				Game.Timer.Add(CoopSolo.TAG_TICK, function() CoopSolo.TagStart(nTry + 1) end);
 				return
 			end
@@ -661,25 +674,45 @@ function CoopSolo.TagStart(nTry)
 		end
 		local active = 1;
 		for k, g in ipairs(girls) do if g.m == team.leader then active = k end end
-		local tag = { team = team, girls = girls, active = active, readyAt = 0, cd = 0 };
+		local tag = { team = team, girls = girls, active = active, readyAt = 0, cd = 0, nSkills = nSkills };
 		CoopSolo.tag = tag;
-		for k, g in ipairs(girls) do
-			if k ~= active then SetShown(team, g, false) end
-			local s = GirlSkill(g.m);
-			if s and k ~= active then pcall(function() Game.UI_Fight.BanSkillByID(s.skillId) end) end
+		-- Support and the tick first: whatever fails after the benching below, the girls are shown again.
+		local okWire, errWire = pcall(function()
+			pcall(function() xlua.private_accessible(CS.Game.UI_Fight) end);
+			local ui = Game.UI_Fight.Ins;
+			local btn = ui.objSupport:GetComponent('Button');
+			btn.onClick:RemoveAllListeners();
+			btn.onClick:AddListener(function() CoopSolo.Swap() end);
+			CoopSolo.TagButton(tag);
+		end);
+		if not okWire then
+			CoopSolo.tag = nil;
+			error(errWire, 0);
 		end
-		pcall(function() Game.GameMode.instance.fightCamera.playerTrans = team.leader.transform end);
-		pcall(function() xlua.private_accessible(CS.Game.UI_Fight) end);
-		local ui = Game.UI_Fight.Ins;
-		local btn = ui.objSupport:GetComponent('Button');
-		btn.onClick:RemoveAllListeners();
-		btn.onClick:AddListener(function() CoopSolo.Swap() end);
-		CoopSolo.TagButton(tag);
+		Game.Timer.Add(CoopSolo.TAG_TICK, function() TagTick(tag) end);
+		local okBench, errBench = pcall(function()
+			for k, g in ipairs(girls) do
+				if k ~= active then SetShown(team, g, false) end
+			end
+			ApplyBans(tag);
+			pcall(function() Game.GameMode.instance.fightCamera.playerTrans = team.leader.transform end);
+		end);
+		if not okBench then
+			-- A failed start leaves the stock team: every benched girl shown again, her skill open, no tag.
+			CoopSolo.tag = nil;
+			for k, g in ipairs(girls) do
+				if k ~= active then
+					pcall(function() SetShown(team, g, true) end);
+					local s = GirlSkill(g.m);
+					if s then pcall(function() Game.UI_Fight.OpenSkillByID(s.skillId) end) end
+				end
+			end
+			error(errBench, 0);
+		end
 		pcall(function()
 			LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = 'tag on',
 				nGirls = #girls, nSkills = nSkills, nAlive = team.AliveGirlCount });
 		end);
-		Game.Timer.Add(CoopSolo.TAG_TICK, function() TagTick(tag) end);
 	end);
 	if not ok then Report('start', err) end
 end
@@ -718,18 +751,24 @@ function CoopSolo.OnStagePass(map)
 	-- No answer (a dropped socket, a server error): the result screen still opens, so the cleared field
 	-- never stays without a way out.
 	Game.Timer.Add(10, function()
-		if CoopSolo.waitPass then CoopSolo.OnPass({ nError = -1 }) end
+		if CoopSolo.waitPass then
+			CoopSolo.OnPass({ nError = -1 });
+			CoopSolo.passTimedOut = true;
+		end
 	end);
 end
 
 function CoopSolo.OnPass(tbParam)
-	if not CoopSolo.waitPass then return end
+	-- A late 9602 answer after the 10 s fallback: the server paid, so the normal result opens.
+	local bLate = not CoopSolo.waitPass and CoopSolo.passTimedOut and tbParam and tbParam.nError == nil;
+	if not CoopSolo.waitPass and not bLate then return end
 	CoopSolo.waitPass = false;
+	CoopSolo.passTimedOut = false;
 	tbParam = tbParam or {};
 	local tbAward = {};
 	for _, a in ipairs(tbParam.tbAward or {}) do tbAward[#tbAward + 1] = a end
 	if tbParam.nError and tbParam.nError ~= 0 then
-		Message(tbParam.nError == -1 and 'The server did not answer: this run was not paid.'
+		Message(tbParam.nError == -1 and 'This run is not confirmed by the server yet.'
 			or ('The server did not pay this run (error ' .. tostring(tbParam.nError) .. ').'));
 	end
 	CoopSolo.ShowWin(tbAward, tbParam.nMasterExp or 0, tbParam.nCardExp or 0);
@@ -757,4 +796,5 @@ function CoopSolo.OnLeave()
 	CoopSolo.run = nil;
 	CoopSolo.map = nil;
 	CoopSolo.waitPass = false;
+	CoopSolo.passTimedOut = false;
 end

@@ -83,7 +83,7 @@ const CLIENT_GROUPS: ReadonlyMap<number, (taskId: number) => boolean> = new Map(
   [31, anyTask], // GirlCommon.task_group login time, CoffeeCommon, UI_BusinessReport
   [32, anyTask], // UI_User userdefineGroupId
   [34, only(1010, 1499, 3010, 3499)], // AnimalizeLogic, EighthTowerLogic (see above)
-  [38, anyTask], // PvpCommon.TaskGroup
+  [38, (taskId: number) => taskId === 0], // PvpCommon.SetIsOnline (TaskIsOnline); pass flags and counters are the server's
   [39, anyTask], // CartoonData.TaskGroup read marks (the server only reads them)
   [44, anyTask], // GirlPromise.taskGroup UI flags (UI_PromiseMain)
   [45, anyTask], // ShopData.lua:265-281

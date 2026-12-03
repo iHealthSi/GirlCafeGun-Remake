@@ -63,7 +63,7 @@ const CLIENT_WRITES: readonly [string, number][] = [
   ["AnimalizeLogic.lua:257 34/1010 round award flag", task(34, 1_010)],
   ["EighthTowerLogic.lua:148 34/3499 auto fight", task(34, 3_499)],
   ["EighthTowerLogic.lua:257 34/3010 round award flag", task(34, 3_010)],
-  ["PvpCommon.lua:412 38", task(38, 1)],
+  ["PvpCommon.lua:328 SetIsOnline 38/0", task(38, 0)],
   ["CartoonData.lua:83 39", task(39, 1)],
   ["UI_PromiseMain.lua:203 44/100", task(44, 100)],
   ["ShopData.lua:265 45/11", task(45, 11)],
@@ -138,6 +138,9 @@ const SERVER_OWNED: readonly [string, number][] = [
   ["joint event node bits 68/1002", task(68, 1_002)],
   ["anniversary record 81/1", task(81, 1)],
   ["fourteenth tower record 96/101", task(96, 101)],
+  ["co-op solo pass flag 38/1000", task(38, 1_000)],
+  ["co-op solo difficulty 38/101", task(38, 101)],
+  ["co-op solo daily 38/1", task(38, 1)],
   ["unknown group", task(200, 1)],
 ];
 
