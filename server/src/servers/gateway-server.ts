@@ -7716,9 +7716,9 @@ export function createGatewayServer({
       if (packet.command === COMMAND.LV_FIRST_SNAP_REQ) {
         // LvFirstSnapReq (the stage team screen's "Best team" button). Reply with
         // LvFirstSnapRsp: 1 lvid echoed, 2 snapinfo (repeated SnapSolution) none,
-        // 3 version 0. Field numbers [INFER]: from the 2026-12-03 review of the
-        // IL2CPP dump (gsproto.cs LvFirstSnapRsp declares lvid_, snapinfo_,
-        // version_ in that order; the stub shows no tags).
+        // 3 version 0. Field numbers: the C# build's generated
+        // gsproto_LvFirstSnapRsp.cs (fields 1, 2, 3). How the client shows an
+        // empty list is not tried in play.
         const lvidField = decodeFields(packet.payload).find(
           (field) => field.fieldNumber === 1 && field.wireType === 0,
         );
