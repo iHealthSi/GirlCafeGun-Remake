@@ -16,6 +16,7 @@ import { createHttpServer } from "./servers/http-server.js";
 import { createPvpFightServers } from "./servers/pvp-fight-server.js";
 import { PvpSessionManager } from "./game-data/pvp-session.js";
 import { preloadGameData } from "./game-data/preload.js";
+import { stopServer, type StopOutcome } from "./server-stop.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const config = await loadConfig(projectRoot);
@@ -106,26 +107,37 @@ async function closeServer(server: Server): Promise<void> {
   });
 }
 
-async function shutdown(signal: NodeJS.Signals): Promise<void> {
-  if (shuttingDown) return;
+// Time the open connections get to end after SIGTERM before the server stops
+// without them (see stopServer).
+const STOP_GRACE_MS = 3_000;
+
+async function shutdown(signal: NodeJS.Signals): Promise<StopOutcome | undefined> {
+  if (shuttingDown) return undefined;
   shuttingDown = true;
   logger.info("server.stopping", { signal });
-  await Promise.all([
-    closeServer(httpServer),
-    closeServer(gatewayServer),
-    closeServer(pvpFightServers.tcp),
-  ]);
-  pvpFightServers.udp.close();
-  await store.flush();
-  logger.info("server.stopped");
+  const outcome = await stopServer({
+    closeListeners: async () => {
+      await Promise.all([
+        closeServer(httpServer),
+        closeServer(gatewayServer),
+        closeServer(pvpFightServers.tcp),
+      ]);
+      pvpFightServers.udp.close();
+    },
+    flushStore: () => store.flush(),
+    logger,
+    graceMs: STOP_GRACE_MS,
+  });
+  logger.info("server.stopped", { outcome });
   await logger.close();
+  return outcome;
 }
 
 const shutdownSignals: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
 for (const signal of shutdownSignals) {
   process.on(signal, () => {
     shutdown(signal)
-      .then(() => process.exit(0))
+      .then((outcome) => process.exit(outcome === "close_failed" ? 1 : 0))
       .catch((error) => {
         console.error(error);
         process.exit(1);
