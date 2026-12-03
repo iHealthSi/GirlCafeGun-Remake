@@ -221,13 +221,18 @@ UIF = { objSupport = { active = false, SetActive = function(self, v) self.active
 Game.UI_Fight = { Ins = UIF, GetSkills = function() return SKILLS end,
                   BanSkillByID = function(id) SK.banned[id] = true end,
                   OpenSkillByID = function(id) SK.banned[id] = false end,
+                  -- As TeamFighting.FireSkill: no charge (currUseCount < 1, GirlSkill.IsCDTime) -> false; a cast uses
+                  -- a charge and starts the recharge timer (EnterCD: curCD = maxCD).
                   OnUseSkillByIdx = function(i)
-                    SK.fired[#SK.fired + 1] = i
                     for _, t in ipairs(TM) do
-                      if t.data.tacticalSkill1.skillId == SKILLS[i].skill.skillId then
-                        t.data.tacticalSkill1.curCD = t.data.tacticalSkill1.maxCD + 1
+                      local sk = t.data.tacticalSkill1
+                      if sk.skillId == SKILLS[i].skill.skillId then
+                        if (sk.currUseCount or 0) < 1 then return false end
+                        sk.currUseCount = sk.currUseCount - 1
+                        sk.curCD = sk.maxCD
                       end
                     end
+                    SK.fired[#SK.fired + 1] = i
                     return true
                   end,
                   SetSkillMoveInfo = function(team, x) assert(team == TF, 'SetSkillMoveInfo(team, skill)'); SK.moveInfo = x end }
@@ -268,12 +273,19 @@ assert(BTN.listener and UIF.objSupport.active and UIF.BgName.text == 'name:items
 assert(TIMG.sprite == 'sprite:UI/UI_FightNpc/icon_girl_07.png' and UIF.BgTime.active == false, 'icon, no cooldown')
 -- Swap: girl 2 comes in where girl 1 stood and leads, girl 1 benched, only skill 102 open and cast; cooldown 8 s.
 assert(CAM.playerTrans == TM[1].transform, 'camera on the girl on the field')
+-- Girl 2 has no charge (her skill recharging, 3 s left): the arrival cast gives her one, the recharge timer is not
+-- touched before the cast (release 92 set it to 0 and the skill never recharged).
+TM[2].data.tacticalSkill1.currUseCount = 0
 TM[2].data.tacticalSkill1.curCD = 3
+TM[3].data.tacticalSkill1.currUseCount = 1
+TM[1].data.tacticalSkill1.currUseCount = 1
 local nFired = #SK.fired
 BTN.listener()
 assert(TF.leader == TM[2] and TM[2].shown and TM[2].transform.position == 'pos1' and not TM[1].shown, 'girl 2 in')
 assert(#SK.fired == nFired and CAM.playerTrans == TM[2].transform, 'camera follows her, cast not yet')
+assert(TM[2].data.tacticalSkill1.curCD == 3, 'recharge timer untouched')
 tick()
+assert(TM[2].data.tacticalSkill1.currUseCount == 0 and TM[2].data.tacticalSkill1.curCD == 8, 'free charge used, recharge on')
 assert(not TM[2].data.ForceAutoFight and TM[1].data.ForceAutoFight, 'centre flags follow the swap')
 assert(SK.banned[101] and not SK.banned[102] and SK.banned[103] and SK.fired[#SK.fired] == 1, 'her skill cast')
 assert(TF.AliveGirlCount == 3 and UIF.BgName.text == 'name:itemsort.girl12', 'next is girl 3')
