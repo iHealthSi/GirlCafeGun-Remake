@@ -430,6 +430,11 @@ end
 -- every hidden member) is benched again.
 local function KeepBenched(tag)
 	local team = tag.team;
+	local cur = tag.girls[tag.active];
+	-- The girl on the field never keeps the benched flag (it hands a member to the AI and out of the team centre).
+	if cur and not IsDead(cur.m) then
+		pcall(function() if cur.m.data.ForceAutoFight then cur.m.data.ForceAutoFight = false end end);
+	end
 	local pos = nil;
 	pcall(function() pos = team.leader.transform.position end);
 	for k, g in ipairs(tag.girls) do
@@ -528,19 +533,58 @@ local function Arrive(tag, k, fromMember)
 			end);
 		end
 	end
+	-- The camera follows the team centre object (GameMode.SpawnPlayer: fightCamera.playerTrans = team.center), which
+	-- did not follow the girl after a swap (release 89/90): it follows the girl on the field instead.
+	local bCamera = pcall(function() Game.GameMode.instance.fightCamera.playerTrans = g.m.transform end);
 	local s = GirlSkill(g.m);
 	local nCD = 0;
-	if s then
-		pcall(function() nCD = s.maxCD end);
-		local b = SkillButton(s.skillId);
-		if b then
-			ok, err = pcall(function() Game.UI_Fight.OnUseSkillByIdx(b) end);
-			if not ok then Report('skill', err) end
-		end
-	end
+	if s then pcall(function() nCD = s.maxCD end) end
 	tag.cd = math.max(nCD or 0, CoopSolo.SWAP_MIN_CD);
 	tag.readyAt = Now() + tag.cd;
 	CoopSolo.TagButton(tag);
+	tag.swaps = (tag.swaps or 0) + 1;
+	local nForce = nil;
+	pcall(function() nForce = g.m.data.ForceAutoFight end);
+	pcall(function()
+		LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = 'swap', nSwap = tag.swaps, nGirl = k,
+			sLeaderBy = tag.leaderBy, bLeader = team.leader == g.m, bCamera = bCamera, bForce = nForce,
+			nAlive = team.AliveGirlCount });
+	end);
+	-- Her skill on arrival, a moment after she is on the field (in the frame she is switched on, FireSkill did not
+	-- cast). The arrival cast is free: her skill cooldown is cleared first (the swap has its own timer).
+	Game.Timer.Add(0.2, function() CoopSolo.CastOnArrival(tag, k, 0) end);
+end
+
+-- FightSkillAim.FireSkill (UI_Fight.OnUseSkillByIdx) returns false while the button is pressed or dragged;
+-- TeamFighting.FireSkill refuses while GirlSkill.IsCDTime or AimArea.CanCast says no. Tried every 0.25 s, 6 times,
+-- until the skill reports a cast or starts its cooldown.
+CoopSolo.CAST_TRIES = 6;
+function CoopSolo.CastOnArrival(tag, k, nTry)
+	if CoopSolo.tag ~= tag or tag.active ~= k then return end
+	local g = tag.girls[k];
+	local s = GirlSkill(g.m);
+	if not s or IsDead(g.m) then return end
+	if nTry == 0 then pcall(function() s.curCD = 0 end) end
+	local b = SkillButton(s.skillId);
+	local fired, nCur = false, 0;
+	if b then
+		local ok, r = pcall(function() return Game.UI_Fight.OnUseSkillByIdx(b) end);
+		fired = ok and r == true;
+		if not ok and nTry == 0 then Report('skill', r) end
+	end
+	pcall(function() nCur = s.curCD end);
+	if fired or (nCur or 0) > 0 then
+		pcall(function()
+			LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = 'arrival skill', nGirl = k,
+				nTry = nTry, bFired = fired });
+		end);
+		return
+	end
+	if nTry + 1 < CoopSolo.CAST_TRIES then
+		Game.Timer.Add(0.25, function() CoopSolo.CastOnArrival(tag, k, nTry + 1) end);
+	else
+		Report('skill', 'not cast after ' .. CoopSolo.CAST_TRIES .. ' tries (button ' .. tostring(b) .. ')');
+	end
 end
 
 -- Support button tap: the next living girl comes in (not while the swap cools down).
@@ -606,6 +650,7 @@ function CoopSolo.TagStart(nTry)
 			local s = GirlSkill(g.m);
 			if s and k ~= active then pcall(function() Game.UI_Fight.BanSkillByID(s.skillId) end) end
 		end
+		pcall(function() Game.GameMode.instance.fightCamera.playerTrans = team.leader.transform end);
 		pcall(function() xlua.private_accessible(CS.Game.UI_Fight) end);
 		local ui = Game.UI_Fight.Ins;
 		local btn = ui.objSupport:GetComponent('Button');
