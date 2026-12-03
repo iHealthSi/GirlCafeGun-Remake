@@ -1662,8 +1662,8 @@ export function createGatewayServer({
           context.player = result.player;
           if (action.kind === "list") {
             mailDate = dailySignUpOperationalDate(now);
-            // The list may start a new day (girl mission, roster, energy
-            // activity); the 04:00 refresh then skips, so sync here.
+            // The list may start a new day (girl mission, signature changes,
+            // roster, energy activity); the 04:00 refresh then skips, so sync here.
             if (result.taskValuesChanged)
               send(
                 COMMAND.TASK_VALUE_RSP,
