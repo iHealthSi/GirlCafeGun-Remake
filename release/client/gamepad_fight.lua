@@ -166,7 +166,17 @@ end
 local function fireStop()
 	local cam = fightCamera(); if cam then cam:OnFightStop() end
 end
+-- A skill button the game has locked (FightSkillAim.Isbanned, set by UI_Fight.BanSkillByID: the solo co-op tag team
+-- locks the skills of benched girls) does not fire from the pad either: OnUseSkillByIdx does not read the flag.
+local function skillBanned(idx)
+	local ok, banned = pcall(function()
+		local a = Game.UI_Fight.GetSkills()[idx]
+		return a ~= nil and a.Isbanned == true
+	end)
+	return ok and banned
+end
 local function skill(idx, dir)
+	if idx < 3 and skillBanned(idx) then return end
 	Game.UI_FightProxy.OnUseSkillByIdx(idx, dir)
 end
 local function pause()

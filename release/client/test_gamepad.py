@@ -80,6 +80,7 @@ end
 function enemy(x, z) return { IsMonster = true, IsAlive = true, CanAutoAim = true, IsDestructible = false, CurrPostion = { x = x, y = 0, z = z } } end
 function foes(...) Game.DamageCompentList.Instance.ComList = list({ ... }) end
 skillMoving = false
+skillList = list({ { Isbanned = false }, { Isbanned = false }, { Isbanned = false } })
 xlua = { private_accessible = function(t) privateOpened = t end }
 CS = { SchoolPlayerController = { name = "SchoolPlayerController" } }
 team = { center = { transform = { position = { x = 0, y = 0, z = 0 } } }, members = list({}),
@@ -95,7 +96,7 @@ Game = {
   Fight = { GetLocalTeam = function() return team end },
   DamageCompentList = { Instance = { ComList = { Count = 0 } } },
   -- objSupport: the HUD's private Support button (shown while a helper can be called)
-  UI_Fight = { Ins = { OnClickBtnAuto = function(self) log("auto") end,
+  UI_Fight = { GetSkills = function() return skillList end, Ins = { OnClickBtnAuto = function(self) log("auto") end,
                        objSupport = { name = "Support", activeInHierarchy = true } } },
   Utils = { ExecutePointerDownEvents = function(go) log("down " .. go.name) end,
             ExecutePointerUpEvents = function(go) log("up " .. go.name) end,
@@ -146,7 +147,9 @@ RAW_STEPS = [
     ("pad.axes[3] = 0.5; pad.axes[4] = 0.8", ""),        # aim stick (3rd/4th axis) alone aims, it does not fire
     ("pad.axes[12] = 0.9", "fire 0.53 -0.85"),           # trigger fires along it (Y down = positive, unit)
     ("pad.axes[3] = 0; pad.axes[4] = 0; pad.axes[12] = 0", "firestop"),
-    ("pad.buttons[2] = true", "skill 0"),
+    ("skillList[0].Isbanned = true; pad.buttons[2] = true", ""),       # locked skill (benched girl): no call
+    ("pad.buttons[2] = false", ""),
+    ("skillList[0].Isbanned = false; pad.buttons[2] = true", "skill 0"),
     ("", ""),                                             # edge only
     ("pad.buttons[2] = false; pad.buttons[3] = true; pad.buttons[4] = true", "skill 3|skill 1"),
     ("pad.buttons[3] = false; pad.buttons[4] = false; pad.buttons[11] = true", "auto"),  # Select: auto-fight on / off
