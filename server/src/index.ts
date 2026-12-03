@@ -15,7 +15,7 @@ import { createGatewayServer } from "./servers/gateway-server.js";
 import { createHttpServer } from "./servers/http-server.js";
 import { createPvpFightServers } from "./servers/pvp-fight-server.js";
 import { PvpSessionManager } from "./game-data/pvp-session.js";
-import { stopServer, type StopOutcome } from "./server-stop.js";
+import { createSignalShutdown, stopServer, type StopOutcome } from "./server-stop.js";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const config = await loadConfig(projectRoot);
@@ -95,7 +95,6 @@ logger.info("server.started", {
   utcOffsetMinutes: -new Date().getTimezoneOffset(),
 });
 
-let shuttingDown = false;
 async function closeServer(server: Server): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     server.close((error?: Error) => (error ? reject(error) : resolve()));
@@ -106,9 +105,7 @@ async function closeServer(server: Server): Promise<void> {
 // without them (see stopServer).
 const STOP_GRACE_MS = 3_000;
 
-async function shutdown(signal: NodeJS.Signals): Promise<StopOutcome | undefined> {
-  if (shuttingDown) return undefined;
-  shuttingDown = true;
+async function shutdown(signal: NodeJS.Signals): Promise<StopOutcome> {
   logger.info("server.stopping", { signal });
   const outcome = await stopServer({
     closeListeners: async () => {
@@ -129,14 +126,11 @@ async function shutdown(signal: NodeJS.Signals): Promise<StopOutcome | undefined
 }
 
 const shutdownSignals: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
+// A second signal during the shutdown waits for it (see createSignalShutdown).
+const onShutdownSignal = createSignalShutdown(shutdown, (code) => process.exit(code));
 for (const signal of shutdownSignals) {
   process.on(signal, () => {
-    shutdown(signal)
-      .then((outcome) => process.exit(outcome === "close_failed" ? 1 : 0))
-      .catch((error) => {
-        console.error(error);
-        process.exit(1);
-      });
+    void onShutdownSignal(signal);
   });
 }
 
