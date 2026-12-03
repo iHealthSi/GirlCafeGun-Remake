@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { Logger, LogFields } from "../src/logger.js";
-import { stopServer } from "../src/server-stop.js";
+import {
+  createSignalShutdown,
+  stopServer,
+  type StopOutcome,
+} from "../src/server-stop.js";
 
 function recordingLogger() {
   const entries: { level: string; event: string; fields?: LogFields | undefined }[] =
@@ -123,5 +127,46 @@ describe("stopServer", () => {
         fields: { reason: "Server is not running." },
       },
     ]);
+  });
+});
+
+describe("createSignalShutdown", () => {
+  it("lets a second signal wait for the first shutdown so the save flush runs before exit", async () => {
+    const steps: string[] = [];
+    let finishRun: (outcome: StopOutcome) => void = () => {};
+    const handler = createSignalShutdown(
+      async () => {
+        steps.push("run");
+        const outcome = await new Promise<StopOutcome>((resolve) => {
+          finishRun = resolve;
+        });
+        steps.push("flushed");
+        return outcome;
+      },
+      (code) => steps.push(`exit ${code}`),
+    );
+
+    const first = handler("SIGTERM");
+    const second = handler("SIGINT");
+    await Promise.resolve();
+    expect(steps).toEqual(["run"]);
+
+    finishRun("closed");
+    await Promise.all([first, second]);
+    expect(steps).toEqual(["run", "flushed", "exit 0"]);
+  });
+
+  it("exits 1 after a failed close and after a thrown shutdown", async () => {
+    const codes: number[] = [];
+    await createSignalShutdown(
+      async () => "close_failed",
+      (code) => codes.push(code),
+    )("SIGTERM");
+    await createSignalShutdown(
+      () => Promise.reject(new Error("boom")),
+      (code) => codes.push(code),
+      () => {},
+    )("SIGTERM");
+    expect(codes).toEqual([1, 1]);
   });
 });

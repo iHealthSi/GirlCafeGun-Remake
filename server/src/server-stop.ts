@@ -54,3 +54,26 @@ export async function stopServer({
     await flushStore();
   }
 }
+
+/**
+ * One signal handler for SIGINT and SIGTERM. The first signal starts `run` and
+ * keeps its promise. A second signal while it runs waits for the same promise
+ * and starts nothing: exiting on it would skip the save flush in `stopServer`.
+ */
+export function createSignalShutdown(
+  run: (signal: NodeJS.Signals) => Promise<StopOutcome>,
+  exit: (code: number) => void,
+  reportError: (error: unknown) => void = console.error,
+): (signal: NodeJS.Signals) => Promise<void> {
+  let pending: Promise<void> | undefined;
+  return (signal) => {
+    pending ??= run(signal).then(
+      (outcome) => exit(outcome === "close_failed" ? 1 : 0),
+      (error: unknown) => {
+        reportError(error);
+        exit(1);
+      },
+    );
+    return pending;
+  };
+}
