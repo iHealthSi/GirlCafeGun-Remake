@@ -102,9 +102,19 @@ function tbClass:Init()
 
 	local bSolo = IsSolo();
 	local bInitData = not Online.FightInterface.IsInit();
+	local function OpenScreens()
+		UI.Open("UI_Fight");
+		UI.Close("UI_Fight");
+
+		UI.Open("UI_HUD");
+
+		UI.Open("UI_CutIn");
+		UI.Close("UI_CutIn");
+	end
 	if bSolo then
-		-- Solo: girl 1 fights, girls 2 and 3 of the team are assists; without them on an error (CoopSolo).
-		CoopSolo.InitFight(bInitData);
+		-- Solo: the whole team fights (girl switching as in a chapter stage); girl 1 alone after an error.
+		-- CoopSolo opens the screens itself (with the team before SpawnPlayer, as Chapter.lua).
+		CoopSolo.InitFight(bInitData, OpenScreens);
 	else
 		if bInitData then Game.SingleFighting.Ins:InitFightingData(); end
 		Game.GameMode.instance:SpawnPlayer();
@@ -116,16 +126,7 @@ function tbClass:Init()
 	Online.FightInterface.SetFightStartCall(tbClass.fightStartCall);
 
 	if not Online.FightConfig.IsServer then
-		local function OpenScreens()
-			UI.Open("UI_Fight");
-			UI.Close("UI_Fight");
-
-			UI.Open("UI_HUD");
-
-			UI.Open("UI_CutIn");
-			UI.Close("UI_CutIn");
-		end
-		if bSolo then CoopSolo.OpenFightUI(OpenScreens) else OpenScreens() end
+		if not bSolo then OpenScreens() end
 		GameManager.DebugWWiseSound(false, 0.2)
 	end
 
@@ -215,6 +216,8 @@ function tbClass.fightStartCall()
 	if info then nTime = info.LevelTime end
 	if bSolo then nTime = CoopSolo.LevelTime(nTime) end
 	Game.GameMode.instance:GameStart(nTime);
+	-- Solo with two or three girls: one girl on the field, the Support button swaps (CoopSolo.TagStart).
+	if bSolo then CoopSolo.TagStart() end
 end
 
 function tbClass:CloseOthersUI()
