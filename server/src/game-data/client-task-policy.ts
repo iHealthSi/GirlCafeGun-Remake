@@ -49,6 +49,9 @@ const CLIENT_GROUPS: ReadonlyMap<number, (taskId: number) => boolean> = new Map(
   [9, (taskId: number) => taskId === 3],
   // GuideManager steps, EvaluateGuide, NoticeCommon 10002.
   [10, anyTask],
+  // Per-stage flags the client sets during stages (stage tips); a refused write
+  // made the server resend 0 and the tips repeat (server-1203.log, ~150 refusals).
+  [12, anyTask],
   // UI_NormalActivity.lua:188 red dot on ActivityList ids (1 to 401). Ids from
   // 11001 (NormalActivityConfig.TID_SIGNUP) are the daily sign-up state.
   [DAILY_SIGN_UP_TASK_GROUP, (taskId: number) => taskId < 11_000],
