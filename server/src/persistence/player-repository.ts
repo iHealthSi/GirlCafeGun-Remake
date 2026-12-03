@@ -4087,7 +4087,11 @@ export class PlayerRepository {
       player = state.players[account];
       if (!player) throw new Error(`Unknown player account: ${account}`);
       if (sign === null) return;
-      reconcileProfilePage(player, this.#defaults.name, dailyMissionOperationalDate(now));
+      reconcileProfilePage(
+        player,
+        this.#defaults.name,
+        dailyMissionOperationalDate(now),
+      );
       const key = String(SIGN_CHANGES_LEFT_TASK_ID);
       const left = player.taskValues[key] ?? 0;
       if (left <= 0) {

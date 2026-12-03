@@ -400,7 +400,11 @@ describe("profile signature allowance", () => {
         };
       });
       const tomorrow = now + 24 * 60 * 60 * 1000;
-      const result = await r.players.setProfileSign(account, { 1: "new day" }, tomorrow);
+      const result = await r.players.setProfileSign(
+        account,
+        { 1: "new day" },
+        tomorrow,
+      );
       expect(result.sign).toBe("new day");
       expect(result.player.profilePage?.sign).toBe("new day");
       expect(result.player.taskValues[key(SIGN_CHANGES_LEFT_TASK_ID)]).toBe(
