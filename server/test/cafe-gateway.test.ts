@@ -817,7 +817,12 @@ describe("cafe actual TCP persistence", () => {
   it("answers Force_Fight (LuaCall 7) with an empty reply", async () => {
     const f = await fixture();
     try {
-      const packets = await f.call(7, { required: 8710, power: 5527, confirm: 1, levelid: "1001-0-3" });
+      const packets = await f.call(7, {
+        required: 8710,
+        power: 5527,
+        confirm: 1,
+        levelid: "1001-0-3",
+      });
       expect(luaValue(packets, 7)).toEqual({});
     } finally {
       await f.cleanup();
