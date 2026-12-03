@@ -551,29 +551,36 @@ local function Arrive(tag, k, fromMember)
 			nAlive = team.AliveGirlCount });
 	end);
 	-- Her skill on arrival, a moment after she is on the field (in the frame she is switched on, FireSkill did not
-	-- cast). The arrival cast is free: her skill cooldown is cleared first (the swap has its own timer).
+	-- cast). The arrival cast is free: she gets a charge if she has none (the swap has its own timer).
 	Game.Timer.Add(0.2, function() CoopSolo.CastOnArrival(tag, k, 0) end);
 end
 
 -- FightSkillAim.FireSkill (UI_Fight.OnUseSkillByIdx) returns false while the button is pressed or dragged;
--- TeamFighting.FireSkill refuses while GirlSkill.IsCDTime or AimArea.CanCast says no. Tried every 0.25 s, 6 times,
--- until the skill reports a cast or starts its cooldown.
+-- TeamFighting.FireSkill refuses while GirlSkill.IsCDTime or AimArea.CanCast says no. GirlSkill.get_IsCDTime
+-- (0x16c2c0c) is about charges: in cooldown while currUseCount < 1; curCD is the time left until the next charge,
+-- counted down only while above 0 (release 92 set curCD to 0 with no charge left: the skill never recharged again).
+-- The arrival cast is free: the girl gets one charge if she has none (curCD left alone, so a running recharge goes
+-- on). Tried every 0.25 s, 6 times, until FireSkill says yes or a charge is used.
 CoopSolo.CAST_TRIES = 6;
 function CoopSolo.CastOnArrival(tag, k, nTry)
 	if CoopSolo.tag ~= tag or tag.active ~= k then return end
 	local g = tag.girls[k];
 	local s = GirlSkill(g.m);
 	if not s or IsDead(g.m) then return end
-	if nTry == 0 then pcall(function() s.curCD = 0 end) end
+	if nTry == 0 then
+		pcall(function() if s.currUseCount < 1 then s.currUseCount = 1 end end);
+	end
+	local nBefore = nil;
+	pcall(function() nBefore = s.currUseCount end);
 	local b = SkillButton(s.skillId);
-	local fired, nCur = false, 0;
+	local fired, nAfter = false, nil;
 	if b then
 		local ok, r = pcall(function() return Game.UI_Fight.OnUseSkillByIdx(b) end);
 		fired = ok and r == true;
 		if not ok and nTry == 0 then Report('skill', r) end
 	end
-	pcall(function() nCur = s.curCD end);
-	if fired or (nCur or 0) > 0 then
+	pcall(function() nAfter = s.currUseCount end);
+	if fired or (nBefore and nAfter and nAfter < nBefore) then
 		pcall(function()
 			LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = 'arrival skill', nGirl = k,
 				nTry = nTry, bFired = fired });
@@ -583,7 +590,18 @@ function CoopSolo.CastOnArrival(tag, k, nTry)
 	if nTry + 1 < CoopSolo.CAST_TRIES then
 		Game.Timer.Add(0.25, function() CoopSolo.CastOnArrival(tag, k, nTry + 1) end);
 	else
-		Report('skill', 'not cast after ' .. CoopSolo.CAST_TRIES .. ' tries (button ' .. tostring(b) .. ')');
+		-- Why not: the parts GirlSkill.IsCDTime and TeamFighting.FireSkill read.
+		local t = {};
+		pcall(function() t.use = s.currUseCount end);
+		pcall(function() t.maxUse = s.maxUseCount end);
+		pcall(function() t.energy = s.maxEnergy end);
+		pcall(function() t.team = s.team ~= nil end);
+		pcall(function() t.cd = s.curCD end);
+		pcall(function() t.cdTime = s.IsCDTime end);
+		pcall(function() t.leader = tag.team.leader == g.m end);
+		Report('skill', string.format('not cast after %d tries (button %s; use %s/%s, energy %s, team %s, cd %s, '
+			.. 'IsCDTime %s, leader %s)', CoopSolo.CAST_TRIES, tostring(b), tostring(t.use), tostring(t.maxUse),
+			tostring(t.energy), tostring(t.team), tostring(t.cd), tostring(t.cdTime), tostring(t.leader)));
 	end
 end
 
