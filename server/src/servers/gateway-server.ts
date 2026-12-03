@@ -1282,6 +1282,14 @@ export function createGatewayServer({
           context.player = result.player;
           if (action.kind === "list") {
             mailDate = dailySignUpOperationalDate(now);
+            // The list may start a new day (signature changes, roster, energy
+            // activity); the 04:00 refresh then skips, so sync here.
+            if (result.taskValuesChanged)
+              send(
+                COMMAND.TASK_VALUE_RSP,
+                0,
+                makeTaskValueSync(result.player.taskValues),
+              );
             send(
               mailResponse,
               packet.serial,
