@@ -182,9 +182,24 @@ export function reconcileProfilePage(
     player.name !== defaultName
   )
     tasks[String(RENAME_COUNT_TASK_ID)] = 1;
+  refillSignChanges(player, operationalDate);
+}
+
+/**
+ * Refills the signature changes (task 1, 29) once per operational day. True when
+ * the task value changed. The daily rollover calls it too: the stock dialog
+ * (UI_ChangeSignature.lua:84-93) is disabled while the value is 0, so a session
+ * that used all changes would never ask for the refill itself.
+ */
+export function refillSignChanges(
+  player: { taskValues: Record<string, number>; profilePage?: ProfilePageState },
+  operationalDate: string,
+): boolean {
   const page = (player.profilePage ??= makeProfilePage());
-  if (page.signDate !== operationalDate) {
-    page.signDate = operationalDate;
-    tasks[String(SIGN_CHANGES_LEFT_TASK_ID)] = SIGN_CHANGES_PER_DAY;
-  }
+  if (page.signDate === operationalDate) return false;
+  page.signDate = operationalDate;
+  const key = String(SIGN_CHANGES_LEFT_TASK_ID);
+  const changed = player.taskValues[key] !== SIGN_CHANGES_PER_DAY;
+  player.taskValues[key] = SIGN_CHANGES_PER_DAY;
+  return changed;
 }
