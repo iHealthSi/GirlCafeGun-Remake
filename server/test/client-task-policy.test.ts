@@ -12,6 +12,11 @@ import {
 import { makeChapterStarTaskId } from "../src/game-data/chapter-star-award-data.js";
 import { isClientWritableTaskId } from "../src/game-data/client-task-policy.js";
 import {
+  CLUB_BOSS_TIMES_TASK_ID,
+  CLUB_DISSOLVE_TIME_TASK_ID,
+  CLUB_QUIT_TIME_TASK_ID,
+} from "../src/game-data/club-data.js";
+import {
   DAILY_SIGN_UP_MONTH_DIAMOND_TASK,
   DAILY_SIGN_UP_TODAY_TASK,
   makeDailySignUpTaskId,
@@ -142,5 +147,17 @@ describe("isClientWritableTaskId", () => {
     for (const id of [0, -1, 0x1_0000_0000, Number.NaN, 1.5]) {
       expect(isClientWritableTaskId(id)).toBe(false);
     }
+  });
+});
+
+describe("club times and counters in task group 1", () => {
+  // Server-written (club-data.ts, club-boss-data.ts); the 0.1.3 client only reads
+  // them (UI_Search.lua:83,111; ClubCommon.lua:12,23,759). Review 2026-12-03.
+  it.each([
+    ["club quit time 1/28", CLUB_QUIT_TIME_TASK_ID],
+    ["club dissolve time 1/40", CLUB_DISSOLVE_TIME_TASK_ID],
+    ["club boss extra attempts 1/552", CLUB_BOSS_TIMES_TASK_ID],
+  ])("refuses %s", (_what, id) => {
+    expect(isClientWritableTaskId(id)).toBe(false);
   });
 });
