@@ -50,6 +50,7 @@ const CLIENT_WRITES: readonly [string, number][] = [
   ["GirlCommon:SetGirlTaskEx linked girl LastHappyMode", girl(90, 2, 8)],
   ["UI_ActivitiesTip.lua:148 9/3", task(9, 3)],
   ["GuideManager.lua:126 guide step", task(10, 12)],
+  ["per-stage tip flag, group 12 (server-1203.log refusals)", task(12, 2_189)],
   ["NoticeCommon.lua:118 10/10002", task(10, 10_002)],
   ["UI_NormalActivity.lua:188 20/<activity id>", task(20, 401)],
   ["UI_NormalActivity.lua:255 26/1008", task(26, 1_008)],

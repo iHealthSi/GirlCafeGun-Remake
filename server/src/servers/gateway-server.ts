@@ -311,7 +311,12 @@ import {
   makeMailMutationResponse,
   parseMailAction,
 } from "../protocol/mail-messages.js";
-import { decodeFields, firstNumber, firstString } from "../protocol/protobuf.js";
+import {
+  decodeFields,
+  fieldVarint,
+  firstNumber,
+  firstString,
+} from "../protocol/protobuf.js";
 import {
   decodePvpBeginMatchRequest,
   decodePvpCreateTeamRequest,
@@ -2083,6 +2088,16 @@ export function createGatewayServer({
           ...(call ? { method: call.method, json: call.json } : {}),
         });
         send(COMMAND.C2S_CALL_RSP, packet.serial);
+        if (luaCommand === 7) {
+          // Force_Fight: the client ignores the reply content. Source: C# build
+          // server/src/SssjServer.Game/Handlers/EventMiscFeature.cs:50.
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", { sCmd: 7, tbParam: {} }),
+          );
+          return;
+        }
         const dataDrillCall = parseDataDrillCall(call);
         if (dataDrillCall) {
           const { command, tbParam, viaDoSettle } = dataDrillCall;
@@ -7534,6 +7549,24 @@ export function createGatewayServer({
             makePvpNotifyTeamData(roleId, encodePvpTeamRaw(session)),
           );
         }
+        return;
+      }
+
+      if (packet.command === COMMAND.LV_FIRST_SNAP_REQ) {
+        // LvFirstSnapReq (the stage team screen's "Best team" button). Reply with
+        // LvFirstSnapRsp: 1 lvid echoed, 2 snapinfo (repeated SnapSolution) none,
+        // 3 version 0. Field numbers [INFER]: from the 2026-12-03 review of the
+        // IL2CPP dump (gsproto.cs LvFirstSnapRsp declares lvid_, snapinfo_,
+        // version_ in that order; the stub shows no tags).
+        const lvidField = decodeFields(packet.payload).find(
+          (field) => field.fieldNumber === 1 && field.wireType === 0,
+        );
+        const lvid = typeof lvidField?.value === "bigint" ? lvidField.value : 0n;
+        send(
+          COMMAND.LV_FIRST_SNAP_RSP,
+          packet.serial,
+          Buffer.concat([fieldVarint(1, lvid), fieldVarint(3, 0)]),
+        );
         return;
       }
 
