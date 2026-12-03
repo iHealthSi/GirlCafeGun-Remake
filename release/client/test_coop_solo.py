@@ -19,9 +19,9 @@ Lua (lupa, stub globals: any unknown global is a callable stub):
   9604) and the fight is set up again with girl 1 alone; an error in SpawnPlayer, or an error also with girl 1
   alone, is reported ('spawn', 'load') and stops the load; every solo run reports 'init done' and 'stage shown'
   with its number of girls (after the map's base OnEnter, which hides the loading screen; OnReady never runs in
-  a solo run). A team run whose loading never ended turns the team off at the next Solo (message, report, no
-  hint; girl 1 alone after that); marks of the assist releases 84-86 are not read. Long error texts are cut on
-  a UTF-8 boundary.
+  a solo run). A team run whose loading never ended makes the next run girl 1 alone (message, report); the run
+  after it has the team again. A copy error empties slots 2 and 3 of the co-op team. Marks of the assist
+  releases 84-86 are not read. Long error texts are cut on a UTF-8 boundary.
 - stock Online.lua on the same run: message boxes ("[OnlineFix] ...") and UI_PVPSuccess on a clear.
 setting.u: one solo BaseStrength row per co-op strength id, HP / 4, attack x 1.5, every other field and row
 unchanged.
@@ -243,8 +243,8 @@ return ok, table.concat(reports, ';'), nInit, nSpawn, nUIFight, #log.started, PR
        log.init and log.init.girls or '', table.concat(steps, ';'), table.concat(seq, ',')
 '''
 
-# A team run whose loading never ended (the app closed on the loading screen, no stage shown): the next Solo turns
-# the team off (message, report); the next run is girl 1 alone, no mark, no hint.
+# A team run whose loading never ended (the app closed on the loading screen, no stage shown): the next Solo says so
+# (message, report) and that run is girl 1 alone, no mark; the run after it has the team again.
 HANG = r'''
 assert(PREFS[CoopSolo.LOADING_KEY] == 1, 'loading mark')
 local nBoxes = #log.boxes
@@ -264,12 +264,29 @@ m:OnEnter()
 assert(log.init.girls == '3,-,-', 'girl 1 alone: ' .. log.init.girls)
 assert(table.concat(log.seq, ',') == 'spawn,hud', 'order of releases 71-81')
 assert(#log.started == 1, 'fight started')
+assert(PREFS[CoopSolo.TEAM_OFF_KEY] == 0, 'girl 1 alone for one run only')
 m:OnPass()
 LuaCall.tbCMD[9602](9602, { nRet = 0, tbAward = {} })
 nBoxes = #log.boxes
 CoopSolo.Start({}, 3, 2)
-assert(#log.boxes == nBoxes, 'no hint, no message')
+assert(#log.boxes == nBoxes, 'no message again')
+-- The run after it has the whole team again.
+f = log.opened[#log.opened]
+me.currentEquipSolutionId = 2
+f.args[2]()
+LuaCall.tbCMD[9601](9601, { nRet = 0, nId = 3, nDiff = 2 })
+assert(CoopSolo.run.bTeam and CoopSolo.run.nGirls == 3 and PREFS[CoopSolo.LOADING_KEY] == 1, 'team again')
 return true
+'''
+
+# A copy that fails at slot 2 (after a team run left girls 7 and 12 in the co-op team): reported, slots 2 and 3
+# emptied, so the fight is girl 1 alone and no girl of the earlier run comes back.
+SETTEAM_FAIL = r'''
+assert(CoopSolo.SetFightTeam(4003, 2, true) == 3 and PVP[1].girl == 7 and PVP[2].girl == 12, 'team run')
+TEAM[1].Copy = function() error('copy boom') end
+local n = CoopSolo.SetFightTeam(4003, 2, true)
+local r = log.sent[#log.sent]
+return n == nil, PVP[0].girl, PVP[1].girl == nil and PVP[2].girl == nil, r.cmd == 9604 and r.tb.sWhere == 'fight team'
 '''
 
 # Marks of the assist releases 84-86 (other key names) are not read.
@@ -455,6 +472,13 @@ def replay_hang(pvp_client, online):
     return team_runtime(pvp_client, online).execute(HANG)
 
 
+def replay_setteam_fail(pvp_client):
+    lua = runtime()
+    lua.execute(text(pvp_client))
+    lua.execute(TEAM_HARNESS)
+    return tuple(lua.execute(SETTEAM_FAIL))
+
+
 def replay_stale_mark(pvp_client):
     lua = runtime()
     lua.execute(text(pvp_client))
@@ -529,11 +553,12 @@ def check_team(pvp_client, online):
     always = replay_failsafe(pvp_client, online, 'always')
     assert always == (False, 'team:init boom;load:init boom', 2, 0, 0, 0, 1, '3,-,-', '', ''), always
     assert replay_hang(pvp_client, online) is True
+    assert replay_setteam_fail(pvp_client) == (True, 3, True, True)
     assert replay_stale_mark(pvp_client) is True
     assert replay_report_cut(pvp_client) == (1999, True)
     return {'wholeTeamFights': True, 'teamOfTwo': True, 'girlOneAloneOldOrder': True, 'emptySlot1Refused': True,
             'failSafeInit': True, 'failSafeScreens': True, 'spawnErrorStops': True, 'loadErrorReported': True,
-            'unfinishedLoadTurnsTeamOff': True, 'oldMarksIgnored': True}
+            'unfinishedLoadGirlOneAloneOneRun': True, 'failedCopyEmptiesSlots': True, 'oldMarksIgnored': True}
 
 
 def scripts_from_bundle(bundle, names):

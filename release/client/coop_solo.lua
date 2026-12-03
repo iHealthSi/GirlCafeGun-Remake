@@ -4,9 +4,9 @@
 -- stage on this phone: one player, no matchmaking. The team screen shows the player's own teams, and
 -- the whole chosen team fights, as in a chapter stage: the girl-switch button of the fight HUD swaps
 -- girls in and out, each girl has her own HP and skills, and when the girl on the field falls the next
--- one comes in; a fallen girl stays out. The local server checks the run (LuaCall 9601), pays it (9602)
--- or closes it (9603). Enemies use the solo strength rows of setting.u (HP x1/4, attack x1.5, see
--- patch_coop_solo.py); the time limit is x1.5.
+-- one comes in; a fallen girl stays out (the stock team rules; not yet seen in play on this map, 2026-12-03).
+-- The local server checks the run (LuaCall 9601), pays it (9602) or closes it (9603). Enemies use the solo
+-- strength rows of setting.u (HP x1/4, attack x1.5, see patch_coop_solo.py); the time limit is x1.5.
 --
 -- The fight runs on the stage's co-op team (SolutionBegin + stage id), as the co-op mode did: the chosen
 -- team is copied into it before the map loads (CardGroup:Copy per slot), and SingleFighting:
@@ -20,7 +20,8 @@
 -- "lua.unhandled"), with the loading steps. An error in InitFightingData or the fight screens with the
 -- team is followed by a setup with girl 1 alone, as releases 71-81 ran it. An error in SpawnPlayer stops
 -- the loading (a second spawn could put girls in twice). A team run that never finished loading (the app
--- was closed on the loading screen) turns the team off for the next runs (girl 1 alone), with a message.
+-- was closed on the loading screen) makes the next run girl 1 alone, with a message; the run after it has the
+-- team again.
 -- ======================================================================
 CoopSolo = {};
 CoopSolo.CMD_ENTER = 9601;
@@ -120,12 +121,13 @@ end
 
 -- A run with two or three girls marks its loading (OnEnter) and clears the mark when the stage is shown
 -- (Online.lua, after the base OnEnter) or ends. A mark still set at the next Solo means the app was closed on
--- the loading screen: the team goes off (girl 1 alone). Change both key names when a release changes the team
--- setup, so a mark of an older release is not read.
+-- the loading screen: that next run is girl 1 alone (TEAM_OFF_KEY, used up by the run), the one after it has the
+-- team again. Change both key names when a release changes the team setup, so a mark of an older release is
+-- not read.
 CoopSolo.LOADING_KEY = 'CoopSoloTeamLoading';
 CoopSolo.TEAM_OFF_KEY = 'CoopSoloTeamOff';
-CoopSolo.TEAM_OFF_TEXT = 'Solo team is off: the last solo run with your whole team did not finish loading. '
-	.. 'Girl 1 of the team fights alone.';
+CoopSolo.TEAM_OFF_TEXT = 'The last solo run with your whole team did not finish loading, so girl 1 of the team '
+	.. 'fights alone in this run. The next run has the whole team again.';
 
 function CoopSolo.TeamAllowed()
 	return GetPref(CoopSolo.TEAM_OFF_KEY) ~= 1;
@@ -139,7 +141,7 @@ local function CheckLastLoad()
 	if GetPref(CoopSolo.LOADING_KEY) ~= 1 then return end
 	SetPref(CoopSolo.LOADING_KEY, 0);
 	SetPref(CoopSolo.TEAM_OFF_KEY, 1);
-	CoopSolo.Report('hang', 'the last solo team run did not finish loading: team off, girl 1 alone');
+	CoopSolo.Report('hang', 'the last solo team run did not finish loading: the next run is girl 1 alone');
 	Game.MessageBox.Simple(CoopSolo.TEAM_OFF_TEXT);
 end
 
@@ -212,6 +214,11 @@ function CoopSolo.SetFightTeam(nFightId, nTeamId, bTeam)
 	end);
 	if not ok then
 		CoopSolo.Report('fight team', err);
+		-- No girl of an earlier run stays in slots 2 and 3: the fight goes on with girl 1 alone.
+		pcall(function()
+			local dst = Game.EquipManager.GetEquipSolution(nFightId);
+			for i = 1, CoopSolo.TEAM_SIZE - 1 do dst:GetGroup(i):Clear() end
+		end);
 		return nil;
 	end
 	return nGirls;
@@ -269,6 +276,7 @@ function CoopSolo.OnEnter(tbParam)
 	CoopSolo.lastTeamId = p.teamId;
 	p.fightTeamId = CoopSolo.FightTeamId(p.nId);
 	p.bTeam = CoopSolo.TeamAllowed();
+	if not p.bTeam then SetPref(CoopSolo.TEAM_OFF_KEY, 0) end
 	p.nGirls = CoopSolo.SetFightTeam(p.fightTeamId, p.teamId, p.bTeam) or 0;
 	me.currentEquipSolutionId = p.fightTeamId;
 	if p.bTeam and p.nGirls > 1 then SetPref(CoopSolo.LOADING_KEY, 1) end
@@ -303,7 +311,7 @@ end
 -- alone keeps the order of releases 71-81 (SpawnPlayer, then the screens).
 -- Errors with the team: one in InitFightingData or the screens is reported and the fight is set up again with
 -- girl 1 alone; one in SpawnPlayer is reported and stops the loading (girls may be spawned already); the loading
--- mark then stays, so the next Solo turns the team off. bInitData: Online.FightInterface is not set up (always
+-- mark then stays, so the next run is girl 1 alone. bInitData: Online.FightInterface is not set up (always
 -- so in a solo run).
 function CoopSolo.InitFight(bInitData, fnOpenScreens)
 	local run = CoopSolo.run;
