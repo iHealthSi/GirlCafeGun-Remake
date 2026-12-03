@@ -23,7 +23,7 @@ Lua (lupa, stub globals: any unknown global is a callable stub):
   after it has the team again. A copy error empties slots 2 and 3 of the co-op team. Marks of the assist
   releases 84-86 are not read. Long error texts are cut on a UTF-8 boundary.
 - stock Online.lua on the same run: message boxes ("[OnlineFix] ...") and UI_PVPSuccess on a clear.
-setting.u: one solo BaseStrength row per co-op strength id, HP / 4, attack x 1.5, every other field and row
+setting.u: one solo BaseStrength row per co-op strength id, HP / 4, attack x 2, every other field and row
 unchanged.
 
 Command: python test_coop_solo.py <release APK>   (UnityPy venv; the APK gives lua.u, setting.u and IL2CPP types)
@@ -754,7 +754,7 @@ def run_settings(source):
 def check_settings(source, encoded):
     """source: setting.u before the recipe; encoded: a setting.u built from it (this recipe alone, or
     patch_settings.build with it). BaseStrength holds the stock rows unchanged plus one solo row per co-op
-    strength id: HP / 4, attack x 1.5, every other field of the stock row."""
+    strength id: HP / 4, attack x 2, every other field of the stock row."""
     import asset_tools as w
     _, raw, _, _ = w.unity.decode(source)
     _, new_raw, _, _ = w.unity.decode(encoded)
@@ -771,8 +771,8 @@ def check_settings(source, encoded):
         for hp, hp4 in zip(base['BaseHitPoint'][1::2], solo['BaseHitPoint'][1::2]):
             assert hp4 == max(1, (hp + 2) // 4), (sid, hp, hp4)
         assert solo['Attack'][0::2] == base['Attack'][0::2]
-        for atk, atk15 in zip(base['Attack'][1::2], solo['Attack'][1::2]):
-            assert atk15 == max(1, (atk * 3 + 1) // 2), (sid, atk, atk15)
+        for atk, atk2 in zip(base['Attack'][1::2], solo['Attack'][1::2]):
+            assert atk2 == max(1, atk * 2), (sid, atk, atk2)
         for f in ('Defence', 'CritRate', 'AddMoveSpeedRate', 'ContainingEnergy', 'Break', 'ID'):
             assert solo[f] == base[f], (sid, f)
     return {'soloRows': len(g.SOLO_STRENGTH), 'stockRowsUnchanged': n, 'hpFactor': '%d/%d' % g.HP_FACTOR,

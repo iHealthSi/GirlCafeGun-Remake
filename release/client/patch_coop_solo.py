@@ -21,7 +21,8 @@ This recipe plays a co-op stage on the phone, alone:
   co-op team, into which CoopSolo.SetFightTeam copies the chosen team before the map loads.
 - setting.u, skill/monsterstrength/BaseStrength (settings stage, needs the APK's IL2CPP type data): one new row
   per strength id of the co-op stages (SOLO_STRENGTH), id 20000 + id, BaseHitPoint x HP_FACTOR (1/4), Attack x
-  ATTACK_FACTOR (3/2, Alex 2026-12-03: "let the enemies do 1.5x damage"), every other field (Defence, CritRate,
+  ATTACK_FACTOR (2, Alex 2026-12-03: "let the enemies do 1.5x damage", then "lets do 2x attack"), every other
+  field (Defence, CritRate,
   move speed, energy, Break) unchanged. The stock strength types move HP and attack together (601 vs 804 at level
   64: 2344 vs 4646 HP, 228 vs 452 attack), so only a new row changes them apart. The game finds a row by DicStrengthId -> DicStrengthStr -> name -> Minfos [INFER from the field names of
   BaseStrengthTb and DoBaseStrengthTb.ToObject(Dictionary<string, MonsterStrength>, Dictionary<int, string>)].
@@ -48,7 +49,7 @@ ONLINE_STOCK_MARKERS = ("local tbClass = Map.Register('Online');", 'FIXDBG_ONLIN
 SOLO_STRENGTH = (702, 802, 803, 804, 904, 907, 1001)
 STRENGTH_BASE = 20000
 HP_FACTOR = (1, 4)  # numerator, denominator
-ATTACK_FACTOR = (3, 2)
+ATTACK_FACTOR = (2, 1)  # Alex 2026-12-03: x1.5 (release 87) still too easy, "lets do 2x attack"
 SOLO_PREFIX = 'tbOnline_CoopSolo_'
 
 CREATE_OLD = (
