@@ -221,6 +221,7 @@ import {
   parseSign,
   parseSlots,
   reconcileProfilePage,
+  refillSignChanges,
   renameDiamondCost,
   RENAME_COUNT_TASK_ID,
   SIGN_CHANGES_LEFT_TASK_ID,
@@ -3993,7 +3994,9 @@ export class PlayerRepository {
         player &&
         lastDailyDate &&
         lastDailyDate >= dailySignUpOperationalDate(now) &&
-        player.energyActivity?.operationalDate === dailySignUpOperationalDate(now)
+        player.energyActivity?.operationalDate === dailySignUpOperationalDate(now) &&
+        (!player.profilePage ||
+          player.profilePage.signDate === dailySignUpOperationalDate(now))
       ) {
         return {
           player,
@@ -4010,6 +4013,10 @@ export class PlayerRepository {
       if (!player) throw new Error(`Unknown player account: ${account}`);
       const mailbox = (player.mail ??= makeMailbox());
       const energyTasksChanged = reconcileEnergyActivity(player, now);
+      // The day's signature changes come with the rollover (user-page-data.ts).
+      const signTasksChanged =
+        player.profilePage !== undefined &&
+        refillSignChanges(player, dailySignUpOperationalDate(now));
       reconcileDailyPullMail(mailbox, dailyAwards, now);
       const items = new Set<number>();
       const money = new Set<number>();
@@ -4027,7 +4034,8 @@ export class PlayerRepository {
         updatedGirls: snapshot.girls.filter(({ girlId }) =>
           roster.updatedGirlIds.has(girlId),
         ),
-        taskValuesChanged: roster.tasksChanged || energyTasksChanged,
+        taskValuesChanged:
+          roster.tasksChanged || energyTasksChanged || signTasksChanged,
       };
     });
   }
