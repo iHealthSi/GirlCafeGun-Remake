@@ -360,13 +360,15 @@ end
 -- member the filter accepts the leader (SetAutoMoveDirty, leader, UI_Fight.SetSkillMoveInfo(data.tacticalSkill2));
 -- OnGirlDeath calls ChangeLeader(nil) when the leader falls; UI_Fight.GetSkills() lists one skill button per girl
 -- (FightSkillAim.skill = GirlSkill: skillId, maxCD); UI_Fight.BanSkillByID / OpenSkillByID / OnUseSkillByIdx.
-CoopSolo.TAG_TICK = 0.2;
+CoopSolo.TAG_TICK = 0.1;
 CoopSolo.SWAP_MIN_CD = 5;   -- seconds, when the arriving girl's skill has no cooldown [INFER]
 
 local function Now()
 	local ok, t = pcall(function() return U3D.Time.time end);
 	return ok and t or 0;
 end
+
+local function Report(sWhere, err) CoopSolo.Report('tag ' .. sWhere, err) end
 
 local function IsDead(m)
 	local ok, dead = pcall(function() return m.playerController.IsDead end);
@@ -401,12 +403,45 @@ local function SkillButton(nSkillId)
 	return ok and k or nil;
 end
 
--- Show or hide a member; a benched girl still counts as alive (the team falls when AliveGirlCount reaches 0, and
--- SetMemberEnabled moves it by one).
-local function SetShown(team, m, bShow)
+-- Show or bench a member (g = { m, idx }). A benched girl:
+-- - still counts as alive (the team falls when AliveGirlCount reaches 0; SetMemberEnabled moves it by one, and the
+--   count is put back even when the call throws);
+-- - has data.ForceAutoFight set, as the stock hidden assist girl (AddAssistData): TeamFighting.UpdateCenterPosition
+--   leaves such members out of the team centre (PlayerFightingData.get_DisableTeamAttr reads that flag), so a benched
+--   girl standing where she was benched does not hold the girl on the field in a circle (release 88);
+-- - keeps her HUD head with her HP (SetMemberEnabled hides it through UI_Fight.HideGirl(idx, false)); her floating
+--   HP bar goes, as the stock Game_SwitchGirl.Switch does (HUD_Hp.ImmediatelyHideHp).
+local function SetShown(team, g, bShow)
+	local m = g.m;
+	if bShow then pcall(function() m.data.ForceAutoFight = false end) end
 	local nAlive = team.AliveGirlCount;
-	team:SetMemberEnabled(m, bShow, false);
+	local ok, err = pcall(function() team:SetMemberEnabled(m, bShow, false) end);
 	team.AliveGirlCount = nAlive;
+	if not ok then error(err, 0) end
+	if not bShow then
+		pcall(function() m.data.ForceAutoFight = true end);
+		pcall(function() CS.Game.HUD_Hp.ins:ImmediatelyHideHp(g.idx) end);
+		pcall(function() Game.UI_Fight.Ins:HideGirl(g.idx, true) end);
+	end
+end
+
+-- Benched girls stand where the girl on the field stands (no team centre or camera pull when one comes in), and a
+-- benched girl that something showed again (the boss card: UI_Boss:OnClose -> Utils.HiddenTeamPlayer(false) shows
+-- every hidden member) is benched again.
+local function KeepBenched(tag)
+	local team = tag.team;
+	local pos = nil;
+	pcall(function() pos = team.leader.transform.position end);
+	for k, g in ipairs(tag.girls) do
+		if k ~= tag.active and not IsDead(g.m) then
+			local ok, shown = pcall(function() return g.m.gameObject.activeSelf end);
+			if ok and shown and g.m ~= team.leader then
+				local ok2, err = pcall(function() SetShown(team, g, false) end);
+				if not ok2 then Report('rebench', err) end
+			end
+			if pos then pcall(function() g.m.transform.position = pos end) end
+		end
+	end
 end
 
 -- The girl the player controls. ChangeLeader needs a C# Func<TeamMember, bool>; when the Lua function cannot pass
@@ -420,11 +455,10 @@ local function SetLeader(tag, m)
 	end
 	pcall(function() m.autoController:SetAutoMoveDirty() end);
 	team.leader = m;
-	pcall(function() Game.UI_Fight.SetSkillMoveInfo(m.data.tacticalSkill2) end);
+	-- Static (TeamFighting, GirlSkill), as ChangeLeader and OnGirlDeath call it (0x16e51b0).
+	pcall(function() Game.UI_Fight.SetSkillMoveInfo(team, m.data.tacticalSkill2) end);
 	tag.leaderBy = 'leader field';
 end
-
-local function Report(sWhere, err) CoopSolo.Report('tag ' .. sWhere, err) end
 
 -- The next living girl after girl k (team order, round), or nil.
 local function NextGirl(tag, k)
@@ -477,12 +511,12 @@ local function Arrive(tag, k, fromMember)
 	local g = tag.girls[k];
 	local old = tag.girls[tag.active];
 	if fromMember and team.leader ~= fromMember then team.leader = fromMember end
-	local ok, err = pcall(function() SetShown(team, g.m, true) end);
+	local ok, err = pcall(function() SetShown(team, g, true) end);
 	if not ok then Report('show', err) end
 	ok, err = pcall(function() SetLeader(tag, g.m) end);
 	if not ok then Report('leader', err) end
 	if old ~= g and not IsDead(old.m) then
-		ok, err = pcall(function() SetShown(team, old.m, false) end);
+		ok, err = pcall(function() SetShown(team, old, false) end);
 		if not ok then Report('bench', err) end
 	end
 	tag.active = k;
@@ -534,6 +568,7 @@ local function TagTick(tag)
 				end
 			end
 		end
+		KeepBenched(tag);
 		CoopSolo.TagButton(tag);
 	end);
 	if not ok and not tag.tickLogged then
@@ -567,7 +602,7 @@ function CoopSolo.TagStart(nTry)
 		local tag = { team = team, girls = girls, active = active, readyAt = 0, cd = 0 };
 		CoopSolo.tag = tag;
 		for k, g in ipairs(girls) do
-			if k ~= active then SetShown(team, g.m, false) end
+			if k ~= active then SetShown(team, g, false) end
 			local s = GirlSkill(g.m);
 			if s and k ~= active then pcall(function() Game.UI_Fight.BanSkillByID(s.skillId) end) end
 		end
