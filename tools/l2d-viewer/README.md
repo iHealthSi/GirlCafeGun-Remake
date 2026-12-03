@@ -18,7 +18,9 @@ The page is http://127.0.0.1:4330 (this computer only). `Ctrl+C` stops it.
   editor uses).
 - **Release APK** (`--apk`, or `GCG_APK`), optional:
   - It gives the card names. The card table in `setting.u` is a binary object whose layout is in the APK's code;
-    `release/client/asset_tools.py` reads it from there.
+    `release/client/asset_tools.py` reads it from there. The tool looks for that folder in `GCG_CLIENT_DIR`, then in
+    its own repository, then (a copy inside the Offline repository) in `repos/GirlCafeGun-Remake*/release/client`.
+    Not found: the models are listed as "Model N", and the start log says why.
   - It also gives the Live2D models that only the APK holds: custom girl Neptune (girl 27) and outfit 9101 of girl 7.
   - Without it, card models are listed by outfit and id.
 - Needs Python 3.10+ with the packages of `release/client/requirements.txt`, and a browser with WebGL. The first
@@ -29,7 +31,7 @@ Other commands (same `--data` and `--apk`):
 
 | Command | Result |
 |---|---|
-| `prepare [--force] [--clear]` | unpacks every model once (about 8 min for 344 models), so the page opens each one at once |
+| `prepare [--force] [--clear]` | unpacks every model once (about 8 min for 343 models), so the page opens each one at once |
 | `list [--girl 04] [--find TEXT]` | the catalog, one model per line: key, girl, model name, kind |
 | `extract girl04/l2d8001 [--out DIR] [--no-patches]` | standard Cubism files: model3, moc3, physics3, motion3 per clip, textures (with the model's patches: open the `.patched.model3.json` when there is one) |
 | `export girl04/l2d8001 [--out DIR] [--seconds 6] [--height 1600]` | loop video (.webm, VP9 with alpha) and a gate report |
@@ -72,6 +74,8 @@ allow them in this repository, so put them in `work/vendor/` yourself, once:
   - Dress-up skin (`girl/SpineSuit`).
   - Base body (`l2d00`, see below).
   - Model: no name found.
+  - Left out: a bundle too small to hold a model. The game data has one, `l2d/girl111/l2d999.u` (363 bytes, only a
+    text asset named `encrypt`).
 - **As in game**: the idle sequence of the game tables (`live2d/action.txt` row `loop_day`, pledge cards
   `ui_shiyue` -> `sequence.txt` -> `motions.txt`), one weighted pick per step, 0.3 s cross-fades.
   - Touch: the areas of `action.txt` in model units. The pointer turns into a finger over an area that would react,

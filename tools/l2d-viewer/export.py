@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import types
 from http.server import ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -71,6 +72,9 @@ def run(args, ensure_extracted):
     except FileNotFoundError as e:                       # unknown key: keep the last-line contract
         say("EXPORT FAIL %s" % e)
         return 2
+    except Exception as e:                               # e.g. unity_l2d.NoModelError: a bundle with no model
+        say("EXPORT FAIL %s: %s" % (type(e).__name__, e))
+        return 2
     import catalog
     import patching
     rep = patching.model_record(mdir)             # extract.json + the model's applied patches
@@ -112,12 +116,18 @@ def run(args, ensure_extracted):
            "out": frames_dir, "playwright": find_playwright(args.node)}
     jf = os.path.join(out, "job.json")
     json.dump(job, open(jf, "w"), indent=1)
-    p = subprocess.run([args.node, os.path.join(HERE, "render.mjs"), "--job", jf], text=True, encoding="utf-8",
-                       errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    srv.shutdown()
-    for ln in p.stdout.splitlines():
-        if ln.startswith(("MEASURE", "HIDE", "PERIOD", "RENDER")):
+    say("STAGE render")
+    rp = subprocess.Popen([args.node, os.path.join(HERE, "render.mjs"), "--job", jf], text=True, encoding="utf-8",
+                          errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    rlines = []
+    for ln in rp.stdout:   # streamed: the page shows FRAME n/N while the frames are written
+        ln = ln.rstrip("\n")
+        rlines.append(ln)
+        if ln.startswith(("MEASURE", "HIDE", "PERIOD", "RENDER", "FRAME")):
             say(ln)
+    rp.wait()
+    srv.shutdown()
+    p = types.SimpleNamespace(returncode=rp.returncode, stdout="\n".join(rlines))
     if p.returncode or "RENDER OK" not in p.stdout:
         say(p.stdout[-2000:])
         say("EXPORT FAIL render")
@@ -133,14 +143,25 @@ def run(args, ensure_extracted):
            "-i", os.path.join(frames_dir, "f_%05d.png"), "-frames:v", str(frames),
            "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "18", "-row-mt", "1",
            "-auto-alt-ref", "0", "-cpu-used", "3", "-metadata:s:v:0", "alpha_mode=1", webm]
-    r = subprocess.run(enc, capture_output=True, text=True)
-    if r.returncode or not os.path.isfile(webm):
-        say("ENCODE FAIL " + r.stderr[-800:])
+    say("STAGE encode")
+    ep = subprocess.Popen(enc[:1] + ["-progress", "pipe:1", "-nostats"] + enc[1:], text=True, encoding="utf-8",
+                          errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    err = []
+    t = threading.Thread(target=lambda: err.append(ep.stderr.read()), daemon=True)
+    t.start()
+    for ln in ep.stdout:
+        if ln.startswith("frame="):
+            say("ENCODING %s/%d" % (ln.strip().split("=", 1)[1], frames))
+    ep.wait()
+    t.join()
+    if ep.returncode or not os.path.isfile(webm):
+        say("ENCODE FAIL " + "".join(err)[-800:])
         say("EXPORT FAIL encode")
         return 1
     shutil.copyfile(os.path.join(frames_dir, "f_00000.png"), png)
     say("ENCODE OK %s (%.1f MB)" % (webm, os.path.getsize(webm) / 1e6))
 
+    say("STAGE gates")
     g = subprocess.run([args.node, os.path.join(HERE, "gates.mjs"), "--frames", frames_dir, "--webm", webm,
                         "--ffmpeg", args.ffmpeg, "--seam-max-diff", str(getattr(args, "seam_max_diff", 0) or 0)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")

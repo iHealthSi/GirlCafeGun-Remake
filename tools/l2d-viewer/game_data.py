@@ -13,6 +13,7 @@ The card table is a ScriptableObject, not a text table. Its field layout is in t
 release/client/asset_tools.py (typed_tables) needs the release APK to read it (--apk). Without the APK the card
 names are missing and card models are listed by outfit and id.
 """
+import glob
 import json
 import os
 import struct
@@ -20,6 +21,17 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+
+
+def client_dir():
+    """The release/client folder of the Remake repository (it holds asset_tools.py, the card table reader), or None.
+    $GCG_CLIENT_DIR, then release/client of the repository this tool sits in, then (a copy of the tool inside the
+    Offline repository) repos/GirlCafeGun-Remake*/release/client, the main clone first."""
+    found = [os.environ.get("GCG_CLIENT_DIR"), os.path.join(REPO, "release", "client")]
+    # sorted by repository folder name (a path sort puts "GirlCafeGun-Remake-wt-x\" before "GirlCafeGun-Remake\")
+    found += sorted(glob.glob(os.path.join(REPO, "repos", "GirlCafeGun-Remake*", "release", "client")),
+                    key=lambda c: os.path.basename(os.path.dirname(os.path.dirname(c))))
+    return next((os.path.abspath(c) for c in found if c and os.path.isfile(os.path.join(c, "asset_tools.py"))), None)
 
 SEED = 0x166920ED     # Game.BundleEncrypt of setting.u (the same routine as tools/story-editor)
 PREFIX = "assets/_game/settinggen/"
@@ -102,7 +114,9 @@ def lang_table(lang_bytes):
 
 def card_rows(setting_bytes, apk):
     """Rows of the CharacterCard table, decoded with Remake's asset_tools (needs the release APK)."""
-    client = os.path.join(REPO, "release", "client")
+    client = client_dir()
+    if not client:
+        raise FileNotFoundError("release/client/asset_tools.py not found (set GCG_CLIENT_DIR to the Remake release/client folder)")
     if client not in sys.path:
         sys.path.insert(0, client)
     import asset_tools
@@ -136,7 +150,9 @@ def materialize(data, out, apk=None, log=None):
     when the input files did not change. Returns `out`. Notes (no card table, missing files) go to `log`."""
     log = log or (lambda s: None)
     setting, lang = os.path.join(data, "setting.u"), os.path.join(data, "lang.u")
-    want = {"format": FORMAT, "setting": stamp(setting), "lang": stamp(lang), "apk": stamp(apk)}
+    # "client": a table written while the card reader was missing is written again once the reader is found
+    want = {"format": FORMAT, "setting": stamp(setting), "lang": stamp(lang), "apk": stamp(apk),
+            "client": client_dir()}
     marker = os.path.join(out, "stamp.json")
     try:
         with open(marker, encoding="utf-8") as f:

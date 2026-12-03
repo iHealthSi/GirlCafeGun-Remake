@@ -591,27 +591,56 @@ async function saveThumb(key) {
 
 $("#btnExport").onclick = async () => {
   if (!state.key) return;
-  const box = $("#job");
-  box.style.display = "block";
-  box.textContent = "Starting export of " + state.key + " ...\n";
-  $("#btnExport").disabled = true;
+  const box = $("#job"), btn = $("#btnExport");
+  const setBar = (pct, stage, sub, wait) => {
+    $("#jstage").textContent = stage; $("#jpct").textContent = wait ? "" : Math.round(pct) + "%";
+    $("#jbar i").style.width = pct + "%"; $("#jbar").classList.toggle("wait", !!wait);
+    $("#jbar").setAttribute("aria-valuenow", String(Math.round(pct))); $("#jsub").textContent = sub || "";
+  };
+  box.hidden = false; box.className = ""; $("#jdone").hidden = true; $("#jlog").textContent = "";
+  setBar(2, "Starting export", state.key, true);
+  btn.disabled = true; btn.firstChild.textContent = "Exporting...";
+  const finish = () => { btn.disabled = false; btn.firstChild.textContent = "Export loop video"; };
   const body = { key: state.key, seconds: Number($("#expSec").value), height: Number($("#expH").value) };
   if (state.mode === "clip" && state.cur) body.motion = state.cur;
   if ($("#optScenery").checked) body.keepScenery = true;
   if (state.userHidden.size) body.hide = [...state.userHidden].map((i) => state.model.drawableIds[i]);   // Layers panel
   const job = await (await fetch("/api/export", { method: "POST", body: JSON.stringify(body) })).json();
-  if (job.error) { box.textContent += job.error; $("#btnExport").disabled = false; return; }
-  const poll = async () => {
-    const j = await (await fetch("/api/job/" + job.id)).json();
-    const lines = j.log.split("\n").filter((l) => /^(PATCHES|EXTRACT|PERIOD|MEASURE|HIDE|RENDER|ENCODE|GATE|EXPORT|FRAME)/.test(l));
-    box.innerHTML = lines.map((l) => esc(l).replace(/ PASS /, ' <span class="pass">PASS</span> ').replace(/ FAIL/, ' <span class="fail">FAIL</span>')).join("\n");
-    if (j.state === "running") { setTimeout(poll, 1500); box.scrollTop = box.scrollHeight; return; }
-    $("#btnExport").disabled = false;
-    if (j.report) {
-      const base = j.out, n = j.report.webm.split(/[\\/]/).pop(), p = j.report.png.split(/[\\/]/).pop();
-      box.innerHTML += `\n<a href="${base}${n}" download>${esc(n)}</a>  <a href="${base}${p}" download>${esc(p)}</a>\n${esc(j.report.webm)}`;
+  if (job.error) { box.className = "bad"; setBar(100, "Export not started", job.error); finish(); return; }
+  // stages: setup 0-3 %, measure and warm-up 3-20 % (length unknown: moving bar), frames 20-80 %, encode 80-95 %, checks 95-100 %
+  const progress = (log) => {
+    const L = log.split("\n"); let pct = 2, stage = "Preparing model", sub = "", wait = true, m;
+    for (const l of L) {
+      if (l.startsWith("EXTRACT")) { pct = 3; stage = "Measuring and warming up hair physics"; sub = l.replace(/^EXTRACT /, ""); wait = true; }
+      else if (l.startsWith("STAGE render")) { pct = 3; stage = "Measuring and warming up hair physics"; wait = true; }
+      else if ((m = /^FRAME (\d+)\/(\d+)/.exec(l))) { const f = +m[1] / +m[2]; pct = 20 + 60 * f; stage = "Rendering frames"; sub = m[1] + " of " + m[2] + " frames"; wait = false; }
+      else if (l.startsWith("RENDER OK")) { pct = 80; stage = "Encoding video"; sub = ""; wait = true; }
+      else if ((m = /^ENCODING (\d+)\/(\d+)/.exec(l))) { pct = 80 + 15 * Math.min(1, +m[1] / +m[2]); stage = "Encoding video"; sub = m[1] + " of " + m[2] + " frames"; wait = false; }
+      else if (l.startsWith("STAGE gates")) { pct = 95; stage = "Checking the loop"; sub = ""; wait = true; }
     }
-    box.scrollTop = box.scrollHeight;
+    return { pct, stage, sub, wait };
+  };
+  const poll = async () => {
+    let j;
+    try { j = await (await fetch("/api/job/" + job.id)).json(); } catch (e) { setTimeout(poll, 2000); return; }
+    const lines = j.log.split("\n").filter((l) => /^(PATCHES|EXTRACT|PERIOD|MEASURE|HIDE|RENDER|ENCODE|GATE|EXPORT)/.test(l));
+    $("#jlog").innerHTML = lines.map((l) => esc(l).replace(/ PASS /, ' <span class="pass">PASS</span> ').replace(/ FAIL/, ' <span class="fail">FAIL</span>')).join("\n");
+    if (j.state === "running") { const p = progress(j.log); setBar(p.pct, p.stage, p.sub, p.wait); setTimeout(poll, 700); return; }
+    finish();
+    if (j.state === "done" && j.report) {
+      const n = j.report.webm.split(/[\\/]/).pop();
+      box.className = "ok"; setBar(100, "Export finished", j.report.frames + " frames, " + j.report.fps + " fps, " + j.report.width + "x" + j.report.height);
+      $("#jfile").textContent = j.report.webm;
+      $("#jDownload").href = j.out + n; $("#jDownload").setAttribute("download", n);
+      $("#jReveal").onclick = async () => {
+        const r = await fetch("/api/reveal", { method: "POST", body: JSON.stringify({ id: job.id }) });
+        if (!r.ok) $("#jsub").textContent = "Could not open Explorer: " + ((await r.json()).error || r.status);
+      };
+      $("#jdone").hidden = false;
+    } else {
+      const why = (lines.filter((l) => l.startsWith("EXPORT FAIL")).pop() || "EXPORT FAIL").replace(/^EXPORT FAIL\s*/, "");
+      box.className = "bad"; setBar(100, "Export failed", why); $("#jlogwrap").open = true;
+    }
   };
   poll();
 };
@@ -640,12 +669,13 @@ async function refreshSettings() {
   $("#setStatus").textContent = `${s.unpacked} of ${s.models} models unpacked, ${mb(s.bytes)} on disk`;
   $("#setStatus").title = s.cache;
   $("#setUnpackMeta").textContent = missing ? `${missing} left, about ${minutes(missing * SECONDS_PER_MODEL)}` : "all done";
-  $("#setProg").hidden = !(running || p.state === "done" || p.state === "stopped");
+  $("#setProg").hidden = !(running || ["done", "stopped", "failed"].includes(p.state));
   if (p.total) {
     $("#setBar").style.width = (100 * p.done / p.total).toFixed(1) + "%";
+    const ended = { stopped: "stopped at", failed: "failed at" }[p.state] || "finished";
     $("#setNow").textContent = running
       ? `${p.done} / ${p.total}  ${p.current}  ${minutes(p.seconds)}`
-      : `${p.state === "stopped" ? "stopped at" : "finished"} ${p.done} / ${p.total} in ${minutes(p.seconds)}`;
+      : `${ended} ${p.done} / ${p.total} in ${minutes(p.seconds)}`;
   }
   $("#setErrs").hidden = !p.errors.length;
   $("#setErrs").textContent = p.errors.join("\n");

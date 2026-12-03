@@ -226,6 +226,9 @@ class Prepare:
             st["errors"].append("%s: %s" % (type(e).__name__, e))
             st["state"] = "failed"
         finally:
+            if st["state"] == "running":   # a BaseException ended the thread: never leave the page waiting on it
+                st["errors"].append("the unpack stopped at %s" % (st["current"] or "start"))
+                st["state"] = "failed"
             st["current"] = ""
             st["seconds"] = round(time.time() - t0, 1)
 
@@ -249,7 +252,11 @@ def ensure_extracted(args, key, force=False):
         if force or not extract_current(out, bundle):
             tmp = out + ".tmp"
             shutil.rmtree(tmp, ignore_errors=True)
-            unity_l2d.extract(bundle, tmp)
+            try:
+                unity_l2d.extract(bundle, tmp)
+            except BaseException:
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise
             shutil.rmtree(out, ignore_errors=True)
             os.makedirs(os.path.dirname(out), exist_ok=True)
             os.replace(tmp, out)
@@ -513,6 +520,20 @@ class Handler(BaseHTTPRequestHandler):
             with _extract_lock:
                 clear_cache(a)
             return self.send_json(200, cache_status(a))
+        if self.path == "/api/reveal":             # export done: show its video in Explorer
+            try:
+                jid = json.loads(raw or b"{}").get("id")
+            except ValueError:
+                return self.send_json(400, {"error": "bad json"})
+            job = self.jobs.get(jid) if isinstance(jid, str) else None
+            webm = ((job or {}).get("report") or {}).get("webm")
+            root = os.path.realpath(os.path.join(a.cache, "exports"))
+            if not webm or not os.path.isfile(webm) or not os.path.realpath(webm).startswith(root + os.sep):
+                return self.send_json(404, {"error": "no finished export with that id"})
+            if os.name != "nt":
+                return self.send_json(501, {"error": "reveal needs Windows Explorer", "path": webm})
+            subprocess.Popen(["explorer.exe", "/select," + os.path.normpath(webm)])
+            return self.send_json(200, {"ok": True, "path": webm})
         if self.path == "/api/export":
             try:
                 flags = export_args(body)
@@ -591,11 +612,18 @@ def cmd_extract(args):
         bundle = catalog.find_bundle(bundle_roots(args), args.key)
         if not bundle:
             sys.exit("FAIL: no bundle " + args.key)
-        rep = unity_l2d.extract(bundle, args.out)
+        try:
+            rep = unity_l2d.extract(bundle, args.out)
+        except unity_l2d.NoModelError as e:
+            sys.exit("FAIL: %s" % e)
         print("EXTRACT OK %s -> %s (%d motions, %d physics settings, %d warnings)"
               % (args.key, args.out, len(rep["motions"]), rep["physicsSettings"], len(rep["warnings"])))
         return 0
-    d = ensure_extracted(args, args.key, force=True)
+    import unity_l2d
+    try:
+        d = ensure_extracted(args, args.key, force=True)
+    except (FileNotFoundError, unity_l2d.NoModelError) as e:
+        sys.exit("FAIL: %s" % e)
     if args.out:
         if os.path.exists(args.out) and os.listdir(args.out):
             sys.exit("FAIL: --out %s is not empty" % args.out)

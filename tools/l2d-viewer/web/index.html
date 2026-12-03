@@ -129,9 +129,21 @@ dialog#settings h3 { margin: 20px 0 8px; font-size: 12px; font-weight: 500; colo
 .btn.primary { background: var(--accent-bg); border-color: var(--accent-line); }
 .btn.primary:hover { border-color: var(--accent); }
 .btn:disabled { opacity: .5; cursor: default; transform: none; }
-#job { display: none; margin-top: 8px; padding: 8px; max-height: 260px; overflow-y: auto; scrollbar-width: thin; font: 11px/1.45 var(--mono); white-space: pre-wrap; background: #0e0f13; border: 1px solid var(--line); border-radius: 8px; }
-#job .pass { color: var(--ok); } #job .fail { color: var(--bad); }
-#job a { color: var(--accent2); }
+#job { margin-top: 8px; padding: 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
+#job[hidden], #job [hidden] { display: none; }
+#job .jhead { display: flex; justify-content: space-between; font-weight: 600; }
+#jpct { font-variant-numeric: tabular-nums; }
+#job .hint { margin: 0; font: 12px/1.45 var(--mono); color: var(--dim); }
+#job .bar { height: 8px; }
+#job .bar.wait i { width: 30% !important; animation: slide 1.2s var(--ease) infinite alternate; }
+@keyframes slide { from { margin-left: 0; } to { margin-left: 70%; } }
+#job.ok .bar i { background: var(--ok); } #job.bad .bar i { background: var(--bad); } #job.bad #jstage { color: var(--bad); }
+#jfile { font: 12px/1.45 var(--mono); word-break: break-all; }
+#job a.btn { text-decoration: none; color: inherit; display: flex; align-items: center; }
+#job summary { cursor: pointer; color: var(--dim); font-size: 12px; }
+#jlog { margin: 6px 0 0; padding: 8px; max-height: 220px; overflow: auto; font: 11px/1.45 var(--mono); white-space: pre-wrap; background: #0e0f13; border: 1px solid var(--line); border-radius: 6px; }
+#jlog .pass { color: var(--ok); } #jlog .fail { color: var(--bad); }
+@media (prefers-reduced-motion: reduce) { #job .bar.wait i { animation: none; } }
 
 /* settings dialog and the first-run offer */
 .hbtn { height: 32px; padding: 0 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; transition: border-color .15s var(--ease); }
@@ -246,7 +258,19 @@ dialog#settings .stat { margin-bottom: 12px; font-variant-numeric: tabular-nums;
         <div class="row"><span>Height (px)</span><input type="number" id="expH" value="1600" min="256" max="4096" step="16"></div>
         <button class="btn primary" id="btnExport">Export loop video<span class="meta">.webm with alpha</span></button>
       </div>
-      <div id="job"></div>
+      <div id="job" hidden>
+        <div class="jhead"><span id="jstage">Starting</span><span id="jpct">0%</span></div>
+        <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="jbar"><i></i></div>
+        <div id="jsub" class="hint"></div>
+        <div id="jdone" hidden>
+          <div id="jfile"></div>
+          <div class="btns">
+            <button class="btn primary" id="jReveal">Show in folder<span class="meta">opens Explorer</span></button>
+            <a class="btn" id="jDownload" download>Download video<span class="meta">.webm</span></a>
+          </div>
+        </div>
+        <details id="jlogwrap"><summary>Details</summary><pre id="jlog"></pre></details>
+      </div>
     </div>
   </aside>
 </div>

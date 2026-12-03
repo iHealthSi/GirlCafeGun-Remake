@@ -50,6 +50,11 @@ EXTRACTOR_VERSION = 8  # bump when the output changes: cached models are extract
 TARGET_ORDER = {"Model": 0, "Parameter": 1, "PartOpacity": 2}
 
 
+class NoModelError(ValueError):
+    """The bundle holds no usable Live2D model (no CubismMoc, or one that is not moc3). An ordinary exception, so a
+    caller's `except Exception` records it and goes on (SystemExit here stopped the bulk unpack thread for good)."""
+
+
 def sort_curves(curves):
     """In place, stable: Model, Parameter, PartOpacity (the order the framework reads)."""
     curves.sort(key=lambda c: TARGET_ORDER.get(c["Target"], 3))
@@ -195,13 +200,13 @@ class Bundle:
         for o, r in self.monobehaviours("CubismMoc"):
             data = r.bytes_()
             if not data.startswith(b"MOC3"):
-                raise SystemExit("CubismMoc byte[] does not start with MOC3 in " + self.path)
+                raise NoModelError("CubismMoc byte[] does not start with MOC3 in " + self.path)
             encrypted = r.p < len(r.b) and r.boolean()
             self.moc_encrypted = encrypted
             if encrypted:
                 data = unscramble_moc(data)
             return data
-        raise SystemExit("no CubismMoc in " + self.path)
+        raise NoModelError("no CubismMoc in " + self.path)
 
     # ---------------------------------------------------------------- textures
     def textures(self):
@@ -628,7 +633,10 @@ def extract(bundle_path, out_dir):
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    rep = extract(sys.argv[1], sys.argv[2])
+    try:
+        rep = extract(sys.argv[1], sys.argv[2])
+    except NoModelError as e:
+        sys.exit("FAIL: %s" % e)
     print("moc3 %d bytes, %d textures, %d physics settings, %d motions, %d warnings"
           % (rep["moc3Bytes"], len(rep["textures"]), rep["physicsSettings"], len(rep["motions"]), len(rep["warnings"])))
     for w in rep["warnings"]:

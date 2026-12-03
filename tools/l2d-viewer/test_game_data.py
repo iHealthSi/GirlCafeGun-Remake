@@ -66,10 +66,91 @@ class FromDataFolder(unittest.TestCase):
         self.assertEqual(os.path.getmtime(stamp), before)
 
 
-CLIENT = os.path.join(game_data.REPO, "release", "client", "asset_tools.py")
+class ClientDir(unittest.TestCase):
+    """Where the card reader (release/client/asset_tools.py) is looked for."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.saved = (game_data.REPO, os.environ.pop("GCG_CLIENT_DIR", None))
+        self.addCleanup(self.restore)
+
+    def restore(self):
+        game_data.REPO = self.saved[0]
+        os.environ.pop("GCG_CLIENT_DIR", None)
+        if self.saved[1] is not None:
+            os.environ["GCG_CLIENT_DIR"] = self.saved[1]
+
+    def make(self, *parts):
+        d = os.path.join(self.tmp.name, *parts)
+        os.makedirs(d)
+        open(os.path.join(d, "asset_tools.py"), "w").close()
+        return os.path.abspath(d)
+
+    def test_none_when_nothing_holds_the_reader(self):
+        game_data.REPO = self.tmp.name
+        self.assertIsNone(game_data.client_dir())
+
+    def test_own_repository_first(self):
+        game_data.REPO = self.tmp.name
+        own = self.make("release", "client")
+        self.make("repos", "GirlCafeGun-Remake", "release", "client")
+        self.assertEqual(game_data.client_dir(), own)
+
+    def test_a_copy_in_the_offline_repository_finds_the_remake_clone(self):
+        game_data.REPO = self.tmp.name
+        self.make("repos", "GirlCafeGun-Remake-wt-phone", "release", "client")
+        main = self.make("repos", "GirlCafeGun-Remake", "release", "client")
+        self.assertEqual(game_data.client_dir(), main)       # the main clone sorts before its worktrees
+
+    def test_environment_wins(self):
+        game_data.REPO = self.tmp.name
+        self.make("release", "client")
+        elsewhere = self.make("elsewhere")
+        os.environ["GCG_CLIENT_DIR"] = elsewhere
+        self.assertEqual(game_data.client_dir(), elsewhere)
+
+    def test_card_rows_say_what_is_missing(self):
+        game_data.REPO = self.tmp.name
+        with self.assertRaises(FileNotFoundError) as ctx:
+            game_data.card_rows(b"", "x.apk")
+        self.assertIn("GCG_CLIENT_DIR", str(ctx.exception))
+
+    def test_a_table_made_without_the_reader_is_made_again_with_it(self):
+        game_data.REPO = self.tmp.name
+        self.assertIsNone(game_data.client_dir())
+        data = os.path.join(self.tmp.name, "data")
+        os.makedirs(data)
+        out = os.path.join(self.tmp.name, "tables")
+        game_data.materialize(data, out)
+        stamp = os.path.join(out, "stamp.json")
+        before = open(stamp, encoding="utf-8").read()
+        self.make("release", "client")
+        game_data.materialize(data, out)
+        self.assertNotEqual(open(stamp, encoding="utf-8").read(), before)
 
 
-@unittest.skipUnless(HAS_DATA and APK and os.path.isfile(APK) and os.path.isfile(CLIENT),
+class OutfitName(unittest.TestCase):
+    def test_the_girl_is_left_off(self):
+        self.assertEqual(catalog.outfit_name("Casual - Cornelia", "Cornelia"), "Casual")
+        self.assertEqual(catalog.outfit_name("Moon-viewing·Cornelia", "Cornelia"), "Moon-viewing")
+        self.assertEqual(catalog.outfit_name("Fairytale - Shi Wuxia", "Shi Wuxia"), "Fairytale")
+
+    def test_the_short_name_of_a_full_name(self):
+        self.assertEqual(catalog.outfit_name("Casual - Juno", "Juno Emmons"), "Casual")
+        self.assertEqual(catalog.outfit_name("Otherland Travelogue·Yuki", "Kikuri Yuki"), "Otherland Travelogue")
+        self.assertEqual(catalog.outfit_name("Casual - Gigi", "Giselle Marsh", "Gigi"), "Casual")     # the nick name
+
+    def test_another_girl_or_none_keeps_the_title(self):
+        self.assertEqual(catalog.outfit_name("Official Dress - Rococo", "Cornelia"), "Official Dress - Rococo")
+        self.assertEqual(catalog.outfit_name("Casual - Cornelia", ""), "Casual - Cornelia")
+        self.assertEqual(catalog.outfit_name("Cornelia", "Cornelia"), "Cornelia")      # no outfit part left
+
+
+CLIENT = game_data.client_dir()
+
+
+@unittest.skipUnless(HAS_DATA and APK and os.path.isfile(APK) and CLIENT,
                      "GCG_DATA, GCG_APK or release/client missing")
 class CardTable(unittest.TestCase):
     def test_card_names_with_the_apk(self):
@@ -81,6 +162,12 @@ class CardTable(unittest.TestCase):
             nm = catalog.names(out)
             cards = [v for v in nm.values() if v.get("kind") == "Card"]
             self.assertGreater(len(cards), 150)
+            # the in-game Fashion tab of Cornelia (girl 2): Training Suit = l2d02, Maid = l2d04 (textures checked)
+            self.assertEqual(nm["girl02/l2d02"]["outfit"], "Training Suit")
+            self.assertEqual(nm["girl02/l2d04"]["outfit"], "Maid")
+            listed = {m["key"]: m["name"] for m in catalog.build(DATA, os.path.join(tmp, "cache"), out)["models"]}
+            self.assertEqual([listed["girl02/l2d%02d" % i] for i in (1, 2, 3, 4)],
+                             ["Casual", "Training Suit", "Cheerleader", "Maid"])
 
 
 if __name__ == "__main__":

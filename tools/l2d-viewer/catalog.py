@@ -166,6 +166,12 @@ def roots_of(bundles):
     return [bundles] if isinstance(bundles, str) else [b for b in bundles if b]
 
 
+# A Live2D bundle holds a moc3 and textures. Measured 2026-11-29 on the EN 1.0.9 data and the Remake 0.1.3 APK: the
+# smallest model bundle is girl119/l2d02.u, 519,842 bytes; l2d/girl111/l2d999.u is 363 bytes and holds only an
+# AssetBundle and a TextAsset "encrypt", no model. scan() leaves out bundles smaller than this.
+MIN_MODEL_BUNDLE = 16 * 1024
+
+
 def scan(bundles):
     """(girl, suit, path) of every l2d/girlNN/l2d*.u under the bundle roots (one path or a list; the first root
     that has a model wins), girls by number, models by id."""
@@ -180,6 +186,8 @@ def scan(bundles):
                 continue
             for f in os.listdir(gd):
                 if f.startswith("l2d") and f.endswith(".u") and (g, f[:-2]) not in seen:
+                    if os.path.getsize(os.path.join(gd, f)) < MIN_MODEL_BUNDLE:
+                        continue   # holds no model; a later root may still have the real one
                     seen.add((g, f[:-2]))
                     out.append((g, f[:-2], os.path.join(gd, f)))
     out.sort(key=lambda r: (girl_id(r[0]), model_id(r[1]), r[1]))
@@ -196,19 +204,39 @@ def find_bundle(bundles, key):
     return None
 
 
+def outfit_name(card_title, *girl_names):
+    """A card is titled "<outfit> - <girl>" ("Casual - Cornelia", "Moon-viewing·Cornelia"; the girl is her short name,
+    "Juno" for "Juno Emmons"). The list groups models by girl, so show the outfit alone, as the game's Fashion tab
+    does. `girl_names`: her full name, nick name and the words of the full name. Another girl's name (a card filed
+    under a girl it is not for) or none of these: the title as it is."""
+    names = {n for full in girl_names if full for n in [full] + full.split()}
+    for n in sorted(names, key=len, reverse=True):
+        m = re.match(r"^(.+?)\s*[-·]\s*" + re.escape(n) + r"$", card_title)
+        if m:
+            return m.group(1)
+    return card_title
+
+
 def build(bundles, cache, tables):
     nm = names(tables)
     models = []
     for girl, suit, path in scan(bundles):
         key = girl + "/" + suit
         info = nm.get(key, {})
+        girl_name = nm.get(girl, {}).get("name", girl)
+        name = info.get("name")
+        if name and info.get("kind") in ("Card", "Live2D card", "Dress-up skin"):
+            short = outfit_name(name, girl_name, nm.get(girl, {}).get("nick", ""))
+            # a title with another girl's name ("Official Dress - Rococo" on a card of Cornelia; "Cat Ears- Carol",
+            # an older English name of Kaanal): the card's own outfit name
+            name = short if short != name else (info.get("outfit") or name)
+        name = name.replace("​", "") if name else name       # the game text has "Sea ​​moon" (zero-width spaces)
         models.append({
             "key": key, "girl": girl, "suit": suit, "modelId": model_id(suit),
-            "girlName": nm.get(girl, {}).get("name", girl),
+            "girlName": girl_name,
             # l2d00 without a table row: the girl's base body, which no screen shows (base_models.py); l2d01
             # without one: the girl's own outfit (custom Neptune, girl27, has no card row in these tables)
-            "name": info.get("name") or {0: "Base body", 1: "Default outfit"}.get(model_id(suit),
-                                                                                  "Model %d" % model_id(suit)),
+            "name": name or {0: "Base body", 1: "Default outfit"}.get(model_id(suit), "Model %d" % model_id(suit)),
             "outfit": info.get("outfit", ""),
             "kind": info.get("kind") or {0: "Base body (not in game)", 1: "Outfit"}.get(model_id(suit), "Model"),
             "card": info.get("card", ""),
