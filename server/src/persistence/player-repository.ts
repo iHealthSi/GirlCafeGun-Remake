@@ -227,6 +227,18 @@ import {
 import { INITIAL_COFFEE_TASK_VALUES, type CafeCoffee } from "../game-data/cafe-data.js";
 import { reconcileStarterCafe } from "../game-data/cafe-starter.js";
 import {
+  claimDataDrillRewards,
+  DataDrillCatalog,
+  enterDataDrill,
+  exitSaveDataDrill,
+  reconcileDataDrill,
+  refreshDataDrill,
+  settleDataDrill,
+  type DataDrillAward,
+  type DataDrillOutcome,
+  type DataDrillState,
+} from "../game-data/data-drill-data.js";
+import {
   currentEnergyWindow,
   energyActivityTaskId,
   isEnergyActivityTaskId,
@@ -851,6 +863,8 @@ export interface Player {
   randomEvent?: { pendingId: number | null; lastAt: number };
   dailySignUp: DailySignUpState;
   energyActivity?: EnergyActivityState;
+  /** Data Drill (Challenge tower) season, day and the run in progress. */
+  dataDrill?: DataDrillState;
   eightDaySignUp: EightDaySignUpState;
   bounty?: BountyState;
   coopSolo?: CoopSoloState;
@@ -7989,6 +8003,7 @@ export class PlayerRepository {
         if (this.#welcomeGifts) reconcileStarterCafe(player, now);
         reconcileEnergyActivity(player, now);
         reconcileFreeGiftPack(player, now);
+        reconcileDataDrill(player);
         reconcileVigourRecovery(player, MONEY_VIGOUR, now);
         reconcileYenPackLimits(player, now);
         if (this.#welcomeGifts) {
@@ -9778,6 +9793,65 @@ export class PlayerRepository {
         energy: reason ? 0 : window!.energy,
         ...(reason ? { reason } : {}),
       };
+    });
+    return result!;
+  }
+
+  /**
+   * One Data Drill call (LuaCall 53, 54, 55, 206, 207). The refresh of the day
+   * and the week runs first in every one of them; a failed call keeps its
+   * refresh. `reply` is what the client gets back (null for 207: the gateway
+   * sends `{}`).
+   */
+  async handleDataDrill(
+    account: string,
+    request:
+      | { kind: "get" }
+      | { kind: "enter"; args: unknown[] | null }
+      | { kind: "settle"; args: unknown[] | null }
+      | { kind: "exit"; keep: boolean }
+      | { kind: "claim" },
+    now = Date.now(),
+  ): Promise<
+    PromiseOperationResult & {
+      outcome: DataDrillOutcome | null;
+      claimed: DataDrillAward[] | null;
+    }
+  > {
+    const catalog = DataDrillCatalog.loadDefault();
+    let result:
+      | (PromiseOperationResult & {
+          outcome: DataDrillOutcome | null;
+          claimed: DataDrillAward[] | null;
+        })
+      | undefined;
+    await this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new Error("Unknown Data Drill player");
+      const items = new Set<number>();
+      const money = new Set<number>();
+      const grant = (awards: DataDrillAward[]): void =>
+        grantAwards(player, awards, items, money);
+      let outcome: DataDrillOutcome | null = null;
+      let claimed: DataDrillAward[] | null = null;
+      switch (request.kind) {
+        case "get":
+          refreshDataDrill(player, now, catalog);
+          break;
+        case "enter":
+          outcome = enterDataDrill(player, request.args, now, catalog);
+          break;
+        case "settle":
+          outcome = settleDataDrill(player, request.args, now, catalog, grant);
+          break;
+        case "exit":
+          exitSaveDataDrill(player, request.keep, now, catalog);
+          break;
+        case "claim":
+          claimed = claimDataDrillRewards(player, now, catalog, grant);
+          break;
+      }
+      result = { ...promiseResult(player, undefined, items, money), outcome, claimed };
     });
     return result!;
   }

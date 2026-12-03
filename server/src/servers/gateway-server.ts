@@ -109,6 +109,16 @@ import {
   namedTowerReadOnly,
   parseNamedTowerCall,
 } from "../game-data/named-tower-data.js";
+  DATA_DRILL_ACTIVITY_TYPE,
+  dataDrillInt,
+  LUA_COMMAND_CHALLENGE_AWARD_SOME,
+  LUA_COMMAND_CHALLENGE_EXIT_SAVE,
+  LUA_COMMAND_ENTER_TOWER,
+  LUA_COMMAND_FAIL_TOWER,
+  LUA_COMMAND_GET_TOWER,
+  LUA_COMMAND_PASS_TOWER,
+  positionalArguments,
+} from "../game-data/data-drill-data.js";
 import {
   CARD_ERROR_GENERIC,
   CardEnhancementError,
@@ -796,6 +806,53 @@ function parseClubCall(
   )
     return null;
   return { command: LUA_COMMAND_CLUB_BOSS_END, parameters: wrapped, settle: true };
+}
+
+interface DataDrillCall {
+  command: number;
+  /** The Challenge tower's position array (or the bare boolean of 207). */
+  tbParam: unknown;
+  viaDoSettle: boolean;
+}
+
+/**
+ * LuaCall 53, 54, 55, 56, 206, 207 of the Challenge tower. 55 comes inside
+ * DoSettle (252). 53 carries `[towerId, activityType]`, 54-56 `[activityType, ...]`;
+ * other activity types are not served and fall through.
+ */
+export function parseDataDrillCall(call: LuaCall | null): DataDrillCall | null {
+  if (
+    call?.method !== "LuaCall" ||
+    typeof call.parameters !== "object" ||
+    call.parameters === null
+  ) {
+    return null;
+  }
+  let wrapper = call.parameters as Record<string, unknown>;
+  const viaDoSettle =
+    Number(wrapper.sCmd) === DO_SETTLE_COMMAND &&
+    typeof wrapper.tbParam === "object" &&
+    wrapper.tbParam !== null;
+  if (viaDoSettle) wrapper = wrapper.tbParam as Record<string, unknown>;
+  const command = Number(wrapper.sCmd);
+  const tbParam = wrapper.tbParam;
+  if (command === LUA_COMMAND_CHALLENGE_AWARD_SOME) {
+    return viaDoSettle ? null : { command, tbParam, viaDoSettle };
+  }
+  if (command === LUA_COMMAND_CHALLENGE_EXIT_SAVE) {
+    return viaDoSettle ? null : { command, tbParam, viaDoSettle };
+  }
+  if (
+    command !== LUA_COMMAND_GET_TOWER &&
+    command !== LUA_COMMAND_ENTER_TOWER &&
+    command !== LUA_COMMAND_PASS_TOWER &&
+    command !== LUA_COMMAND_FAIL_TOWER
+  ) {
+    return null;
+  }
+  const args = positionalArguments(tbParam);
+  const type = dataDrillInt(command === LUA_COMMAND_GET_TOWER ? args?.[1] : args?.[0]);
+  return type === DATA_DRILL_ACTIVITY_TYPE ? { command, tbParam, viaDoSettle } : null;
 }
 
 function parseNumericLuaCommand(call: LuaCall | null): number | null {
@@ -2001,6 +2058,55 @@ export function createGatewayServer({
           ...(call ? { method: call.method, json: call.json } : {}),
         });
         send(COMMAND.C2S_CALL_RSP, packet.serial);
+        const dataDrillCall = parseDataDrillCall(call);
+        if (dataDrillCall) {
+          const { command, tbParam, viaDoSettle } = dataDrillCall;
+          const reply = (parameters: unknown): void => {
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeSettlementReply(viaDoSettle, command, parameters),
+            );
+          };
+          if (command === LUA_COMMAND_FAIL_TOWER) {
+            reply({});
+            return;
+          }
+          const args = positionalArguments(tbParam);
+          const request =
+            command === LUA_COMMAND_GET_TOWER
+              ? ({ kind: "get" } as const)
+              : command === LUA_COMMAND_ENTER_TOWER
+                ? ({ kind: "enter", args } as const)
+                : command === LUA_COMMAND_PASS_TOWER
+                  ? ({ kind: "settle", args } as const)
+                  : command === LUA_COMMAND_CHALLENGE_EXIT_SAVE
+                    ? ({ kind: "exit", keep: tbParam === true } as const)
+                    : ({ kind: "claim" } as const);
+          const result = await players.handleDataDrill(context.account, request);
+          // Items, money and task values first: the result screen reads them.
+          sendPromiseUpdates(result, true);
+          if (request.kind === "get") {
+            reply({ ActivityType: DATA_DRILL_ACTIVITY_TYPE });
+          } else if (request.kind === "exit") {
+            reply({});
+          } else if (request.kind === "claim") {
+            reply(
+              result.claimed ? { res: true, Reward: result.claimed } : { res: false },
+            );
+          } else if (result.outcome?.ok) {
+            reply(result.outcome.reply);
+          } else {
+            reply({ nError: result.outcome?.ok === false ? result.outcome.error : 2 });
+          }
+          logger.info("data_drill.call", {
+            account: context.account,
+            command,
+            kind: request.kind,
+            ...(result.outcome?.ok === false ? { error: result.outcome.error } : {}),
+          });
+          return;
+        }
         if (luaCommand === LUA_COMMAND_GIRL_MISSION_FINISH) {
           // GirlMissionManager sends 173 once the mission task reaches its
           // target; the server counted it already. The client registers no
