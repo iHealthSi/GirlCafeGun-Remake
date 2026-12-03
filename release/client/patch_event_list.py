@@ -85,12 +85,15 @@ def lua_script(name, source):
         at = init[0].start()
         text = text[:at] + FAIL_TAIL.format(table).rstrip('\n') + text[at:]
     elif name == 'UI_FightMode.lua':
+        assert 'EventList.FightModeTile' not in text, 'UI_FightMode.lua is already patched'
         text = replace_one(text, TILE_OLD, TILE_NEW)
         text = text.rstrip('\n') + '\n\n' + MODULE.read_text(encoding='utf8')
     elif name == 'UI_RikiStory.lua':
+        assert 'RikiGates' not in text, 'UI_RikiStory.lua is already patched'
         text = replace_one(text, STORY_OLD, STORY_NEW)
         text = replace_one(text, CHAPTER_OLD, CHAPTER_NEW)
         text = text.rstrip('\n') + '\n\n' + RIKI_MODULE.read_text(encoding='utf8')
     else:
+        assert 'EventList.ShowPage' not in text, 'UI_CoopChoose.lua is already patched'
         text = replace_one(text, OPEN_OLD, OPEN_NEW)
     return text.encode('utf8')

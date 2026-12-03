@@ -690,6 +690,19 @@ def run_bundle(built, stock_bundle, rows, setting=None):
     return result
 
 
+def check_second_run(scripts):
+    """A second run on a patched script is refused (it would append the hooks and the module again)."""
+    for name in sorted(g.UI_NAMES):
+        once = g.lua_script(name, scripts[name])
+        try:
+            g.lua_script(name, once)
+        except AssertionError as error:
+            assert 'already patched' in str(error), (name, error)
+        else:
+            raise AssertionError(name + ': a second run was accepted')
+    return {'secondRunRefused': sorted(g.UI_NAMES)}
+
+
 def main(argv):
     source = Path(argv[1])
     setting = None
@@ -703,6 +716,7 @@ def main(argv):
         rows = tower_rows(Path(argv[2]).read_text(encoding='utf8'))
     scripts = scripts_from_bundle(bundle, g.LUA_NAMES | {'LuaCall.lua'} | set(SHOP_SCRIPTS))
     print(run_script(scripts['UI_FightMode.lua'], scripts['UI_CoopChoose.lua'], rows))
+    print(check_second_run(scripts))
     patched = {name: g.lua_script(name, scripts[name]) for name in g.FAIL_TOWER}
     print(run_fail(scripts, patched, scripts['LuaCall.lua']))
     import test_riki_gates
