@@ -40,8 +40,11 @@ const CLIENT_GROUPS: ReadonlyMap<number, (taskId: number) => boolean> = new Map(
   [9, (taskId: number) => taskId === 3],
   // GuideManager steps, EvaluateGuide, NoticeCommon 10002.
   [10, anyTask],
-  // Per-stage flags the client sets during stages (stage tips); a refused write
-  // made the server resend 0 and the tips repeat (server-1203.log, ~150 refusals).
+  // Group 12, the one group with no Lua source: the phone's server.log of
+  // 2026-12-03 holds 168 refused writes (ids 86 to 11095, value 1), and the
+  // 0.1.3 Lua has no SetTaskValue for it, so the client's C# side writes them
+  // [INFER]. Per-stage flags such as stage tips [INFER]. The server never reads
+  // or writes group 12.
   [12, anyTask],
   // UI_NormalActivity.lua:188 red dot on ActivityList ids (1 to 401). Ids from
   // 11001 (NormalActivityConfig.TID_SIGNUP) are the daily sign-up state.
