@@ -17,11 +17,18 @@
 -- (UI_Fight.<Awake>b__7_0, AssistData.Begin/End/IsAssisting, SingleFighting.AddAssistData,
 -- InitFightingData, EquipManager.GetSingleSolution, CardGroup.Copy; notes in the C# repo
 -- .local/coop-solo/assist/).
+--
+-- Fail-safe (release 82 stuck on the loading screen twice with assists, and logcat had lost the error):
+-- any error while the fight is set up with assists is sent to the local server's log (LuaCall 9604,
+-- logged as "lua.unhandled") and the fight is set up again without assists, as releases 71-81 ran it.
+-- A run with assists that never finished loading (the app was closed on the loading screen) turns the
+-- assists off for the next runs, with a message.
 -- ======================================================================
 CoopSolo = {};
 CoopSolo.CMD_ENTER = 9601;
 CoopSolo.CMD_PASS = 9602;
 CoopSolo.CMD_FAIL = 9603;
+CoopSolo.CMD_REPORT = 9604;
 CoopSolo.TIME_FACTOR = 1.5;
 CoopSolo.STRENGTH_BASE = 20000;
 -- The strength ids that have a solo row in setting.u (same list as patch_coop_solo.SOLO_STRENGTH).
@@ -77,12 +84,67 @@ local function Copy(t)
 	return c;
 end
 
+local function GetPref(sKey)
+	local ok, n = pcall(function() return U3D.PlayerPrefs.GetInt(sKey, 0) end);
+	return ok and n or 0;
+end
+
+-- Saved at once: the app may be closed on the loading screen, before Unity writes its prefs.
+local function SetPref(sKey, n)
+	pcall(function() U3D.PlayerPrefs.SetInt(sKey, n) end);
+	pcall(function() U3D.PlayerPrefs.Save() end);
+end
+
+-- An error of a solo run goes to the phone's server log: the server logs a LuaCall it does not know with
+-- its parameters ("lua.unhandled", command 9604) and sends no answer. Logcat keeps only minutes.
+function CoopSolo.Report(sWhere, err)
+	local sErr = tostring(err);
+	pcall(function() Game.Logger.Error('[CoopSolo] ' .. sWhere .. ': ' .. sErr) end);
+	pcall(function()
+		LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = sWhere, sError = string.sub(sErr, 1, 2000) });
+	end);
+end
+
+-- The loading steps of a solo run in the same log (sWhere 'progress'): the assists in the fight after Init,
+-- then the stage shown (Online.lua OnReady). A loading that stops with no error shows the last step.
+function CoopSolo.Progress(sStep)
+	local run = CoopSolo.run;
+	local nAssists = run and run.assists and #run.assists or 0;
+	pcall(function()
+		LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = sStep, nAssists = nAssists });
+	end);
+end
+
+-- A run with assists marks its loading (OnEnter) and clears the mark when the stage is shown (Online.lua
+-- OnReady) or ends. A mark still set at the next Solo means the app was closed on the loading screen:
+-- the assists go off. The number in ASSIST_OFF_KEY goes up when a release changes the assists, so they
+-- come back on with it.
+CoopSolo.LOADING_KEY = 'CoopSoloAssistLoading';
+CoopSolo.ASSIST_OFF_KEY = 'CoopSoloAssistOff1';
+CoopSolo.ASSIST_OFF_TEXT = 'Solo assists are off: the last solo run with assists did not finish loading. '
+	.. 'Girl 1 of the team still fights.';
+
+function CoopSolo.AssistsAllowed()
+	return GetPref(CoopSolo.ASSIST_OFF_KEY) ~= 1;
+end
+
+function CoopSolo.MarkLoaded()
+	if GetPref(CoopSolo.LOADING_KEY) == 1 then SetPref(CoopSolo.LOADING_KEY, 0) end
+end
+
+local function CheckLastLoad()
+	if GetPref(CoopSolo.LOADING_KEY) ~= 1 then return end
+	SetPref(CoopSolo.LOADING_KEY, 0);
+	SetPref(CoopSolo.ASSIST_OFF_KEY, 1);
+	CoopSolo.Report('hang', 'the last solo run with assists did not finish loading: assists off');
+	Game.MessageBox.Simple(CoopSolo.ASSIST_OFF_TEXT);
+end
+
 -- Once per install: what girls 2 and 3 do in a solo run.
 local function ShowHint()
-	local ok, shown = pcall(function() return U3D.PlayerPrefs.GetInt(CoopSolo.HINT_KEY, 0) end);
-	if ok and shown == 1 then return end
+	if GetPref(CoopSolo.HINT_KEY) == 1 then return end
 	Game.MessageBox.Simple(CoopSolo.HINT);
-	pcall(function() U3D.PlayerPrefs.SetInt(CoopSolo.HINT_KEY, 1) end);
+	SetPref(CoopSolo.HINT_KEY, 1);
 end
 
 -- Tap on Solo: the player's teams (UI_Formation, level type Pvp), then Fight -> Enter.
@@ -111,7 +173,8 @@ function CoopSolo.Start(view, nId, nDiff)
 	formConf.nType = 0;
 	UI.CloseAndOpen('UI_Formation', nil, function() CoopSolo.Enter() end,
 		ActivitiesLogic.ActivityType.Pvp, formConf, conf.Name);
-	ShowHint();
+	CheckLastLoad();
+	if CoopSolo.AssistsAllowed() then ShowHint() end
 end
 
 -- The team the player chose on the team screen (one of the six own teams).
@@ -136,7 +199,7 @@ function CoopSolo.SetFightTeam(nFightId, nTeamId)
 		dst:GetGroup(1):Clear();
 		dst:GetGroup(2):Clear();
 	end);
-	if not ok then Game.Logger.Error('[CoopSolo] fight team: ' .. tostring(err)) end
+	if not ok then CoopSolo.Report('fight team', err) end
 	return ok;
 end
 
@@ -193,6 +256,7 @@ function CoopSolo.OnEnter(tbParam)
 	p.fightTeamId = CoopSolo.FightTeamId(p.nId);
 	CoopSolo.SetFightTeam(p.fightTeamId, p.teamId);
 	me.currentEquipSolutionId = p.fightTeamId;
+	if CoopSolo.AssistsAllowed() then SetPref(CoopSolo.LOADING_KEY, 1) end
 	ActivitiesLogic.CurActivityType = ActivitiesLogic.ActivityType.Pvp;
 	-- bActivity = true (UI_MissionFailed reads levelinfo.nMapID otherwise) and the exp snapshot that
 	-- UI_MissionSuccess:UpdateExp compares with (LevelManager:UpdatePlayerInfo).
@@ -225,7 +289,7 @@ function CoopSolo.AssistGroups(nTeamId)
 			end
 		end
 	end);
-	if not ok then Game.Logger.Error('[CoopSolo] assist groups: ' .. tostring(err)) end
+	if not ok then CoopSolo.Report('assist groups', err) end
 	return out;
 end
 
@@ -246,7 +310,7 @@ function CoopSolo.BeforeInitFighting()
 			Game.AssistData.OnDestroy();
 		end
 	end);
-	if not ok then Game.Logger.Error('[CoopSolo] first assist: ' .. tostring(err)) end
+	if not ok then CoopSolo.Report('first assist', err) end
 end
 
 local function DebugList()
@@ -279,11 +343,54 @@ function CoopSolo.AfterInitFighting()
 		if ok and a.data then
 			queue[#queue + 1] = a;
 		else
-			Game.Logger.Error('[CoopSolo] second assist: ' .. tostring(err));
+			CoopSolo.Report('second assist', err or 'no fighting data');
 		end
 	end
 	CoopSolo.assistQueue = queue;
 	if #queue > 0 then CoopSolo.WatchAssists(queue) end
+end
+
+-- No assist in this run (none set, the watch stopped, the hidden one out of the debug list).
+function CoopSolo.DropAssists()
+	CoopSolo.assistQueue = nil;
+	if CoopSolo.run then CoopSolo.run.assists = nil end
+	pcall(function() Game.AssistData.OnDestroy() end);
+	ClearDebugList();
+end
+
+-- Online.lua Init (inside the loading): the fight data and the spawn of the girls. With assists, an error
+-- in InitFightingData, the second assist or SpawnPlayer is reported and the fight is set up again without
+-- them, as releases 71-81 ran it (InitFightingData makes a new local room and fight data list, Fight.InitLocal).
+-- bInitData: Online.FightInterface is not set up (always so in a solo run).
+function CoopSolo.InitFight(bInitData)
+	if bInitData and CoopSolo.run and CoopSolo.AssistsAllowed() then
+		local ok, err = pcall(function()
+			CoopSolo.BeforeInitFighting();
+			Game.SingleFighting.Ins:InitFightingData();
+			CoopSolo.AfterInitFighting();
+			Game.GameMode.instance:SpawnPlayer();
+		end);
+		if ok then return end
+		CoopSolo.Report('assists', err);
+	end
+	CoopSolo.DropAssists();
+	if bInitData then Game.SingleFighting.Ins:InitFightingData(); end
+	Game.GameMode.instance:SpawnPlayer();
+end
+
+-- Online.lua Init: the fight screens (UI_Fight.Awake reads the first assist for the Support button). An
+-- error with assists is reported, the assists dropped and the screens opened again.
+function CoopSolo.OpenFightUI(fnOpen)
+	local run = CoopSolo.run;
+	local bAssists = run ~= nil and run.assists ~= nil and #run.assists > 0;
+	local ok, err = pcall(fnOpen);
+	if ok then return end
+	CoopSolo.Report('fight screens', err);
+	if not bAssists then error(err, 0) end
+	CoopSolo.DropAssists();
+	pcall(function() UI.Close('UI_Fight') end);
+	pcall(function() UI.Close('UI_HUD') end);
+	fnOpen();
 end
 
 -- The HUD Support button (UI_Fight) for the next assist girl: the stock button calls
@@ -302,7 +409,7 @@ function CoopSolo.ShowSupport(a)
 	pcall(function() ui.BgName.text = a.name end);
 	pcall(function() ui:SetSupportMask(0) end);
 	local ok, err = pcall(function() ui.BgTime:SetActive(false) end);
-	if not ok then Game.Logger.Error('[CoopSolo] support button: ' .. tostring(err)) end
+	if not ok then CoopSolo.Report('support button', err) end
 end
 
 function CoopSolo.NextAssist(queue)
@@ -325,7 +432,7 @@ function CoopSolo.WatchAssists(queue)
 		if CoopSolo.assistQueue ~= queue or #queue == 0 then return end
 		local ok, busy = pcall(function() return Game.AssistData.IsAssisting() end);
 		if not ok then
-			if not bLogged then Game.Logger.Error('[CoopSolo] IsAssisting: ' .. tostring(busy)) end
+			if not bLogged then CoopSolo.Report('IsAssisting', busy) end
 			bLogged = true;
 			busy = nBusy > 0;
 		end
@@ -360,6 +467,7 @@ function CoopSolo.OnStagePass(map)
 	local run = CoopSolo.run;
 	CoopSolo.map = map;
 	CoopSolo.assistQueue = nil;
+	CoopSolo.MarkLoaded();
 	local tbKill = {};
 	LevelManager:PackKillMonster(tbKill);
 	CoopSolo.Register();
@@ -395,6 +503,7 @@ end
 
 function CoopSolo.OnStageFail(map)
 	local run = CoopSolo.run;
+	CoopSolo.MarkLoaded();
 	if run then
 		CoopSolo.Register();
 		LuaCall:CallServer(CoopSolo.CMD_FAIL, { nId = run.nId, nDiff = run.nDiff });
@@ -404,6 +513,7 @@ function CoopSolo.OnStageFail(map)
 end
 
 function CoopSolo.OnLeave()
+	if CoopSolo.run then CoopSolo.MarkLoaded() end
 	CoopSolo.run = nil;
 	CoopSolo.map = nil;
 	CoopSolo.waitPass = false;
