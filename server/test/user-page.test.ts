@@ -414,4 +414,41 @@ describe("profile signature allowance", () => {
       await r.done();
     }
   });
+
+  // The stock dialog (UI_ChangeSignature.lua:84-93) is disabled while task (1, 29)
+  // is 0 and never sends LuaCall 72, so the refill has to come with the daily
+  // rollover that the gateway runs at 04:00 (refreshDailyMail -> updateMailbox).
+  it("refills a used-up allowance at the daily rollover and reports the task change", async () => {
+    const r = await repository();
+    try {
+      const now = Date.now();
+      await r.players.updateMailbox(account, { kind: "list" }, [], now);
+      await r.store.update((state) => {
+        const player = state.players[account]!;
+        player.taskValues[key(SIGN_CHANGES_LEFT_TASK_ID)] = 0;
+        player.profilePage = {
+          ...(player.profilePage ?? { sign: "", cards: [0, 0, 0], weapons: [0, 0, 0] }),
+          signDate: dailyMissionOperationalDate(now),
+        };
+      });
+      const today = await r.players.updateMailbox(account, { kind: "list" }, [], now);
+      expect(today.player.taskValues[key(SIGN_CHANGES_LEFT_TASK_ID)]).toBe(0);
+      const tomorrow = now + 24 * 60 * 60 * 1000;
+      const result = await r.players.updateMailbox(
+        account,
+        { kind: "list" },
+        [],
+        tomorrow,
+      );
+      expect(result.taskValuesChanged).toBe(true);
+      expect(result.player.taskValues[key(SIGN_CHANGES_LEFT_TASK_ID)]).toBe(
+        SIGN_CHANGES_PER_DAY,
+      );
+      expect(result.player.profilePage?.signDate).toBe(
+        dailyMissionOperationalDate(tomorrow),
+      );
+    } finally {
+      await r.done();
+    }
+  });
 });
