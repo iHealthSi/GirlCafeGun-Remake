@@ -26,6 +26,11 @@ the tool, never by hand.
                     of gcg1.py match (English of the same Chinese line in the later game, tagged original English).
                     Edits of gcg1.* keys stay in work/edits.json; gcg1.py patch reads them, Export lang.u skips them
   --gcg1-art DIR    its pictures (dist/gcg1/art of gcg1.py art): talk backgrounds, CGs and Live2D character poses
+  --vgmstream FILE  vgmstream-cli: decodes the game's music and sounds (Wwise .wem, GCG-1 FSB5). Default:
+                    work/vendor/vgmstream (start.py offers the download), then PATH. --ffmpeg FILE|off: WAV -> Ogg
+  --l2d-viewer DIR  the Live2D viewer (default ../l2d-viewer): its unpack of the models (--l2d-cache, default
+                    <viewer>/work) is used first, and Unpack > Characters runs its unpack of every model
+  --prepare KINDS   unpack what the stories use (all, or pictures,characters,audio), then exit
   --port N          default 4310          --open     open the page in the default browser
   --rebuild         read the data again   --export   write work/export/lang.u and story-edits.json, then exit
 
@@ -39,23 +44,28 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game_audio  # noqa: E402
 import l2d_bundle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
 CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "calls": None, "label": "data",
-       "gcg1": None, "gcg1_en": None, "gcg1_official": None, "gcg1_art": None}   # set by configure()
+       "gcg1": None, "gcg1_en": None, "gcg1_official": None, "gcg1_art": None,
+       "vgmstream": None, "ffmpeg": None, "l2d_viewer": None, "l2d_cache": None}   # set by configure()
 GCG1 = "gcg1."      # text keys of the 2017 client; its scene ids start with "gcg1/"
 SEED = 0x166920ED
-CACHE_VERSION = 14
+CACHE_VERSION = 15
 SOURCE_MEMBERS = ("assets/_lang_bundle.bin", "assets/lang.u")   # Chinese table of the Remake APK first
 
 CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]")
@@ -359,7 +369,8 @@ def image_attrs(tokens):
 
 
 def parse_scene(text, funcs, texts):
-    """-> list of sections {name, steps}. Step types: line, cg, text, title, choice, goto, img, note."""
+    """-> list of sections {name, steps}. Step types: line, cg, text, title, choice, goto, img, note, bgm, sfx.
+    bgm {"id": audio key, "" = silence}: the music from here on. sfx {"id": audio key, "" = stop the sounds}."""
     sections = []
     cur = None
     speaker = "-1"
@@ -443,9 +454,11 @@ def parse_scene(text, funcs, texts):
                 add({"t": "img", "op": "hide", "n": b})
             elif a == "play" and b == "movie" and len(w) > 2:
                 add({"t": "note", "x": "video " + w[2]})
-            elif a == "play" and b == "music" and len(w) > 2:
-                add({"t": "note", "x": "music " + w[2]})
-            elif a == "play" and b in ("live2dvoice", "voice", "sound"):
+            elif a == "play" and b in ("music", "sound") and len(w) > 2:
+                add({"t": "bgm" if b == "music" else "sfx", "id": "" if w[2] == "stop" else w[2]})
+            elif (a == "set" and b in ("music", "sound") and w[2:3] == ["stop"]) or (a == "setmusic" and b == "stop"):
+                add({"t": "sfx" if b == "sound" else "bgm", "id": ""})
+            elif a == "play" and b in ("live2dvoice", "voice"):
                 pass
             else:
                 for k in texts.key_tokens(cmd):
@@ -1183,6 +1196,17 @@ def build(setname, log=print):
 
 
 # ------------------------------------------------------------------ GCG-1: the 2017 client 少女咖啡枪 1.12.1
+def gcg1_audio_step(st):
+    """A talk row's music cue of gcg1.py ("music Prefab/Music/<name>.prefab", "music -1") -> a bgm step with the audio
+    key g1:<prefab path in lower case>; Prefab/Other/... (rain) loops like music in the game's talk."""
+    if st.get("t") != "note" or not st.get("x", "").startswith("music "):
+        return st
+    v = st["x"][6:].strip().replace("\\", "/")
+    if v == "-1":
+        return {"t": "bgm", "id": ""}
+    return {"t": "bgm", "id": "g1:" + re.sub(r"\.prefab$", "", v.lower()), "label": v}
+
+
 def gcg1_stamps():
     return [source_stamp(p) for p in (CFG["gcg1"], CFG["gcg1_en"], CFG["gcg1_official"]) if p and os.path.exists(p)]
 
@@ -1219,6 +1243,8 @@ def attach_gcg1(data):
                                "same": bool(u.get("noTranslate")) or not is_cjk_text(zh)}
     for sid, s in g["scenes"].items():
         data["scenes"][sid] = dict(s, kind="cutscene")      # dialogue with choices and jumps: the script and play views
+        for sec in s.get("sections", []):
+            sec["steps"] = [gcg1_audio_step(st) for st in sec["steps"]]
     data["nav"]["gcg1"] = g["nav"]
     data["gcg1Apk"] = g.get("apk", {}).get("name", "")
     return data
@@ -1473,7 +1499,14 @@ def scene_payload(store, sid):
                 st["toNameZh"] = speaker_name(store, st["to"], chinese=True)
             steps.append(st)
         sections.append({"name": sec["name"], "steps": steps})
-    return {"id": sid, "kind": s.get("kind", "cutscene"), "sections": sections, "texts": {k: store.info(k) for k in s["keys"]}}
+    audio = {}
+    if AUDIO.ready:
+        for sec in sections:
+            for st in sec["steps"]:
+                if st["t"] in ("bgm", "sfx") and st.get("id") and not st["id"].startswith("g1:"):
+                    audio[st["id"]] = AUDIO.name(st["id"]) or ""
+    return {"id": sid, "kind": s.get("kind", "cutscene"), "sections": sections, "audio": audio,
+            "texts": {k: store.info(k) for k in s["keys"]}}
 
 
 def search(store, q, limit=200):
@@ -1655,6 +1688,14 @@ def gcg1_pose(npc, exp):
     return out
 
 
+def img_base(path):
+    """Cache file of a game picture, without the extension (.jpg or .png)."""
+    key = path.lower()
+    if not re.search(r"\.(png|jpg)$", key):
+        key += ".png"
+    return os.path.join(WORK, "cache", "img", hashlib.sha1(key.encode()).hexdigest()[:16])
+
+
 def game_image(path):
     """Game path such as BG/bg_x.png or Boss/body_npc121 -> (cache file, content type), or None."""
     if not re.match(r"^[A-Za-z0-9_/.\-]+$", path) or ".." in path or "/" not in path:
@@ -1664,7 +1705,7 @@ def game_image(path):
     key = path.lower()
     if not re.search(r"\.(png|jpg)$", key):
         key += ".png"
-    base = os.path.join(WORK, "cache", "img", hashlib.sha1(key.encode()).hexdigest()[:16])
+    base = img_base(path)
     for ext, ctype in ((".jpg", "image/jpeg"), (".png", "image/png")):
         if os.path.exists(base + ext):
             return base + ext, ctype
@@ -1690,6 +1731,318 @@ def game_image(path):
             f.write(buf.getvalue())
         os.replace(base + ext + ".tmp", base + ext)
         return base + ext, ctype
+
+
+# ------------------------------------------------------------------ music and sound
+AUDIO_LOCK = threading.Lock()
+AUDIO_KEY = re.compile(r"^(?:\d{1,9}|g1:prefab/[a-z0-9_/]+)$")
+AUDIO_DIR = os.path.join(WORK, "cache", "audio")
+
+
+class AudioToolMissing(Exception):
+    pass
+
+
+def audio_tools():
+    """-> (vgmstream-cli command or None, ffmpeg command or None): --vgmstream, else work/vendor/vgmstream (start.py
+    downloads it), else PATH; --ffmpeg, else PATH ("off": none, the cache then holds WAV files)."""
+    vgm = CFG.get("vgmstream")
+    if not vgm:
+        for n in ("vgmstream-cli.exe", "vgmstream-cli"):
+            f = os.path.join(WORK, "vendor", "vgmstream", n)
+            if os.path.isfile(f):
+                vgm = f
+                break
+        else:
+            vgm = shutil.which("vgmstream-cli")
+    ff = CFG.get("ffmpeg")
+    ff = None if ff == "off" else (ff or shutil.which("ffmpeg"))
+    return vgm, ff
+
+
+def audio_status():
+    vgm, ff = audio_tools()
+    return {"ok": bool(vgm), "ffmpeg": bool(ff),
+            "why": "" if vgm else "vgmstream is not installed: run start.py once (it offers the download), or give "
+                                  "--vgmstream <vgmstream-cli>"}
+
+
+def audio_base(key, music):
+    """Cache file of an audio key, without the extension (.ogg, or .wav without ffmpeg)."""
+    if key.startswith("g1:"):
+        return os.path.join(AUDIO_DIR, "g1-" + key[3:].replace("/", "~"))
+    return os.path.join(AUDIO_DIR, ("m" if music else "s") + key)
+
+
+def audio_cached(key, music):
+    base = audio_base(key, music)
+    for ext, ctype in ((".ogg", "audio/ogg"), (".wav", "audio/wav")):
+        if os.path.exists(base + ext):
+            return base + ext, ctype
+    return None
+
+
+class AudioLibrary:
+    """Music and sound keys of the scripts -> files the browser plays, decoded once into work/cache/audio.
+    Remake: audio.asset (key -> Wwise event) -> soundbanksinfo.txt (event -> bank) -> the bank's objects
+    (game_audio.event_sources) -> the .wem in the bank or streamed in AutoAudio/Android.
+    GCG-1: g1:prefab/... -> <gcg1 art>/audio/prefab/....fsb (gcg1.py art)."""
+
+    def __init__(self):
+        self.ready = False
+        self.table, self.event_bank, self.bank_name, self.banks, self.bad = {}, {}, {}, {}, {}
+        self.index = None
+        self.load_lock = threading.Lock()
+
+    def load(self):
+        with self.load_lock:
+            if self.ready:
+                return
+            data = game_file("setting.u")
+            if data:
+                env = load_env(data)
+                try:
+                    items = dict(list(env.container.items()))
+                except RuntimeError:                     # UnityPy fills the container while it is read
+                    items = dict(list(env.container.items()))
+                o = items.get("assets/_game/settinggen/audio/audio.asset")
+                if o is not None:
+                    o = o.deref() if hasattr(o, "deref") else o
+                    self.table = game_audio.audio_table(o.get_raw_data())
+                sbi = text_assets(env, "assets/_game/settinggen/audio/").get("soundbanksinfo.txt")
+                if sbi:
+                    j = json.loads(sbi)
+                    self.event_bank, self.bank_name = j.get("eventBank", {}), j.get("bankIDName", {})
+            self.index = game_audio.AudioIndex(CFG["data"]) if CFG["data"] else None
+            self.ready = True
+
+    def name(self, key):
+        return self.table.get(key) if self.ready else None
+
+    def bank(self, name):
+        if name not in self.banks:
+            raw = self.index.bank(name) if self.index else None
+            if raw is None:
+                self.banks[name] = None
+            else:
+                secs = game_audio.bank_sections(raw)
+                self.banks[name] = (game_audio.hirc_objects(secs.get("HIRC", b"")), game_audio.bank_media(secs))
+        return self.banks[name]
+
+    def source(self, key, music):
+        """-> bytes of the .wem to play. Music: the largest file the event plays (the long loop, not an intro or a
+        sting); sound: the first."""
+        self.load()
+        ev = self.table.get(key)
+        if not ev or ev == "None":
+            raise LookupError("audio key %s is not in audio.asset" % key)
+        eid = game_audio.fnv1(ev)
+        bid = self.event_bank.get(str(eid))
+        bname = self.bank_name.get(str(bid)) if bid is not None else None
+        if not bname:
+            raise LookupError("no sound bank holds the event %s" % ev)
+        b = self.bank(bname)
+        if not b:
+            raise LookupError("%s.bnk is not in the game data" % bname)
+        objs, media = b
+        found = []
+        for src in game_audio.event_sources(objs, eid, set(media)):
+            raw = media.get(src["id"]) if src["embedded"] else self.index.wem(src["id"])
+            if raw:
+                found.append(raw)
+                if not music:
+                    break
+        if not found:
+            raise LookupError("%s plays no audio file the game data has" % ev)
+        return max(found, key=len) if music else found[0]
+
+    def file(self, key, music):
+        """-> (file, content type) of an audio key; decodes it on the first request."""
+        if not AUDIO_KEY.match(key or ""):
+            raise LookupError("bad audio key")
+        hit = audio_cached(key, music)
+        if hit:
+            return hit
+        if (key, music) in self.bad:
+            raise LookupError(self.bad[(key, music)])
+        vgm, ff = audio_tools()
+        if not vgm:
+            raise AudioToolMissing(audio_status()["why"])
+        with AUDIO_LOCK:
+            hit = audio_cached(key, music)
+            if hit:
+                return hit
+            try:
+                if key.startswith("g1:"):
+                    f = gcg1_file("audio/" + key[3:] + ".fsb")
+                    if not f:
+                        raise LookupError("no GCG-1 sound %s.fsb in the GCG-1 art folder (gcg1.py art)" % key[3:])
+                    with open(f, "rb") as fh:
+                        src, ext = fh.read(), ".fsb"
+                else:
+                    src, ext = self.source(key, music), ".wem"
+                out = game_audio.decode(src, audio_base(key, music), vgm, ff, ext=ext)
+            except (LookupError, RuntimeError, OSError) as ex:
+                self.bad[(key, music)] = str(ex)
+                raise LookupError(str(ex))
+        return out, "audio/ogg" if out.endswith(".ogg") else "audio/wav"
+
+
+AUDIO = AudioLibrary()
+
+
+# ------------------------------------------------------------------ unpack (the page's Unpack dialog, --prepare)
+def scene_assets(store):
+    """What the stories show and play: {"pictures": [path], "characters": [(girl, outfit)], "audio": [(key, music)]}."""
+    pics, chars, sounds = set(), set(), set()
+    for sc in store.data["scenes"].values():
+        for sec in sc.get("sections", []):
+            for st in sec.get("steps", []):
+                t = st.get("t")
+                if t == "img" and st.get("op") == "load":
+                    if st.get("l2d"):
+                        try:
+                            chars.add((int(st["l2d"][0]), int(st["l2d"][1])))
+                        except (TypeError, ValueError):
+                            pass
+                    elif st.get("p") and not st["p"].lower().startswith("gcg1/"):
+                        pics.add(st["p"])
+                elif t in ("bgm", "sfx") and st.get("id"):
+                    sounds.add((st["id"], t == "bgm"))
+    return {"pictures": sorted(pics), "characters": sorted(chars), "audio": sorted(sounds)}
+
+
+UNPACK_KINDS = ("pictures", "characters", "audio")
+
+
+def viewer_script():
+    v = CFG.get("l2d_viewer")
+    f = os.path.join(v, "l2d_viewer.py") if v else None
+    return f if f and os.path.isfile(f) else None
+
+
+class Unpack:
+    """One unpack at a time, in a thread; the page polls GET /api/unpack. Each kind unpacks what the stories use and
+    skips what is in the cache already. Characters with the Live2D viewer (--l2d-viewer): the viewer's own bulk
+    unpack (l2d_viewer.py prepare: every model, into the cache both tools read)."""
+    lock = threading.Lock()
+    state = {"state": "idle", "kind": "", "done": 0, "total": 0, "current": "", "errors": [], "seconds": 0}
+    stop = False
+
+    @classmethod
+    def start(cls, store, kind):
+        with cls.lock:
+            if cls.state["state"] == "running":
+                return False
+            cls.stop = False
+            cls.state = {"state": "running", "kind": kind, "done": 0, "total": 0, "current": "", "errors": [],
+                         "seconds": 0}
+        threading.Thread(target=cls.run, args=(store, kind), daemon=True).start()
+        return True
+
+    @classmethod
+    def run(cls, store, kind, log=None):
+        t0, st = time.time(), cls.state
+        try:
+            if kind == "characters" and viewer_script() and CFG["data"]:
+                cls.run_viewer(st, log)
+            else:
+                items = scene_assets(store)[kind]
+                st["total"] = len(items)
+                for it in items:
+                    if cls.stop:
+                        st["state"] = "stopped"
+                        return
+                    st["current"] = it if isinstance(it, str) else " ".join(str(x) for x in it)
+                    try:
+                        if kind == "pictures":
+                            if not any(os.path.exists(img_base(it) + e) for e in (".jpg", ".png")) and not game_image(it):
+                                raise LookupError("no such picture")
+                        elif kind == "characters":
+                            if not l2d_cached(*it) and not l2d_model(it[0], it[1]):
+                                raise LookupError("no such Live2D model")
+                        elif kind == "audio":
+                            AUDIO.file(it[0], it[1])
+                    except AudioToolMissing as ex:
+                        st["errors"].append(str(ex))
+                        st["state"] = "failed"
+                        return
+                    except Exception as ex:              # one broken file must not stop the rest
+                        st["errors"].append("%s: %s" % (st["current"], ex))
+                    st["done"] += 1
+                    st["seconds"] = round(time.time() - t0, 1)
+                    if log and (st["done"] % 25 == 0 or st["done"] == st["total"]):
+                        log("  %s: %d of %d" % (kind, st["done"], st["total"]))
+            if st["state"] == "running":
+                st["state"] = "done"
+        except Exception as ex:
+            st["errors"].append("%s: %s" % (type(ex).__name__, ex))
+            st["state"] = "failed"
+        finally:
+            if st["state"] == "running":
+                st["state"] = "failed"
+            st["current"], st["seconds"] = "", round(time.time() - t0, 1)
+
+    @classmethod
+    def run_viewer(cls, st, log):
+        """l2d_viewer.py prepare --data <data> --cache <l2d cache>; its lines "[n/N] key ..." are the progress."""
+        cmd = [sys.executable, viewer_script(), "prepare", "--data", CFG["data"]]
+        if CFG.get("l2d_cache"):
+            cmd += ["--cache", CFG["l2d_cache"]]
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                             errors="replace", cwd=os.path.dirname(viewer_script()))
+        last = ""
+        for line in p.stdout:
+            line = line.strip()
+            last = line or last
+            m = re.match(r"^\[(\d+)/(\d+)\] (\S+)(.*)$", line)
+            if m:
+                st["done"], st["total"], st["current"] = int(m.group(1)), int(m.group(2)), m.group(3)
+                if "FAILED" in m.group(4):
+                    st["errors"].append(line[:300])
+            if log and line:
+                log("  " + line)
+            if cls.stop:
+                p.terminate()
+                p.wait()
+                st["state"] = "stopped"
+                return
+        if p.wait() and not st["errors"]:
+            st["errors"].append(last[:300] or "l2d_viewer.py prepare exited with %d" % p.returncode)
+        m = re.search(r"(\d+) of (\d+) models", last) if last.startswith("PREPARE") else None
+        if m:                                            # "PREPARE OK 343 of 343 models unpacked, ..."
+            st["done"], st["total"] = int(m.group(1)), int(m.group(2))
+
+    @classmethod
+    def counts(cls, store):
+        """-> {kind: {"total", "done", "note"}} for the dialog."""
+        a = scene_assets(store)
+        outfits = {}
+        chars = [(g, o) for g, o in a["characters"] if o in outfits.setdefault(g, l2d_outfits(g))]
+        lack = len(a["characters"]) - len(chars)
+        out = {
+            "pictures": {"total": len(a["pictures"]),
+                         "done": sum(1 for p in a["pictures"] if any(os.path.exists(img_base(p) + e) for e in (".jpg", ".png")))},
+            "characters": {"total": len(chars), "done": sum(1 for g, o in chars if l2d_cached(g, o))},
+            "audio": {"total": len(a["audio"]), "done": sum(1 for k, m in a["audio"] if audio_cached(k, m))},
+        }
+        out["characters"]["note"] = ("Unpack runs the Live2D viewer's unpack of every model (%s), which both tools read"
+                                     % CFG["l2d_cache"]) if viewer_script() else "this editor's cache (work/cache/l2d)"
+        if lack:
+            out["characters"]["note"] += "; %d outfits the scenes name are not in the game data: a near outfit stands in" % lack
+        if not audio_status()["ok"]:
+            out["audio"]["note"] = audio_status()["why"]
+        return out
+
+    @staticmethod
+    def clear(kind):
+        """Deletes this editor's cache of one kind (never the Live2D viewer's unpack)."""
+        sub = {"pictures": "img", "characters": "l2d", "audio": "audio"}[kind]
+        shutil.rmtree(os.path.join(WORK, "cache", sub), ignore_errors=True)
+        if kind == "audio":
+            AUDIO.bad.clear()
+        if kind == "characters":
+            L2D_MAP.clear()
 
 
 # ------------------------------------------------------------------ Live2D characters
@@ -1761,10 +2114,71 @@ def l2d_tables():
     return L2D_TABLES["t"]
 
 
+L2D_MAP = {}     # key -> (folder of the Live2D viewer's unpack, {file name the page asks for: file in that folder})
+
+
+def l2d_viewer_dir(girl, use):
+    """The Live2D viewer's unpack of this model (<l2d cache>/models/girlNN/l2dMM, unity_l2d.extract), or None while
+    there is none or the viewer is writing it."""
+    root = CFG.get("l2d_cache")
+    if not root:
+        return None
+    d = os.path.join(root, "models", "girl%02d" % girl, "l2d%02d" % use)
+    if not os.path.isfile(os.path.join(d, "extract.json")) or os.path.exists(d + ".lock"):
+        return None
+    return d
+
+
+def l2d_from_viewer(girl, use, d):
+    """-> the info l2d_extract gives, for the files of the viewer's unpack (the same moc3, textures, start.json,
+    physics and motion3 clips under the viewer's file names; /api/l2d/file maps the names)."""
+    key = "%d_%d" % (girl, use)
+    try:
+        with open(os.path.join(d, "extract.json"), encoding="utf-8") as f:
+            rep = json.load(f)
+        with open(os.path.join(d, rep["model3"]), encoding="utf-8") as f:
+            refs = json.load(f)["FileReferences"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    motions = rep.get("motions") or {}
+    idle = l2d_bundle.idle_steps(girl, use, set(motions), l2d_tables())
+    idle = [s for s in ([o for o in step if o["clip"] in motions] for step in idle) if s]
+    fmap = {"model.moc3": refs.get("Moc", ""), "start.json": "start.json"}
+    tex = refs.get("Textures") or []
+    for n, t in enumerate(tex):
+        fmap["tex%d.png" % n] = t
+    if refs.get("Physics"):
+        fmap["physics.json"] = refs["Physics"]
+    files = {}
+    for n, name in enumerate(sorted({o["clip"] for step in idle for o in step})):
+        files[name] = "mo%d.json" % n
+        fmap[files[name]] = motions[name]["file"]
+    if not tex or not all(f and os.path.isfile(os.path.join(d, f)) for f in fmap.values()):
+        return None
+    L2D_MAP[key] = (d, fmap)
+    return {"v": "viewer", "key": key, "girl": girl, "outfit": use, "textures": len(tex),
+            "mocBytes": rep.get("moc3Bytes", 0), "encrypted": bool(rep.get("mocEncrypted")),
+            "physics": "physics.json" in fmap, "idle": idle, "clips": files, "warnings": rep.get("warnings", []),
+            "from": "l2d-viewer"}
+
+
+def l2d_cached(girl, use):
+    """True when the model is unpacked: by the Live2D viewer or in this editor's cache."""
+    if l2d_viewer_dir(girl, use):
+        return True
+    return os.path.exists(os.path.join(WORK, "cache", "l2d", "%d_%d" % (girl, use), "meta.json"))
+
+
 def l2d_extract(girl, use, have):
     """Unpacks a model into the cache: model.moc3 (unscrambled), tex<N>.png, start.json (prefab parameter values and
     part opacities), physics.json, and the clips of the game's idle as mo<N>.json (motion3). meta.json says what
-    plays: idle = steps of weighted clips (as in l2d-viewer catalog.behaviour)."""
+    plays: idle = steps of weighted clips (as in l2d-viewer catalog.behaviour). The Live2D viewer's unpack of the
+    model, when there is one (--l2d-cache), is used instead."""
+    vd = l2d_viewer_dir(girl, use)
+    if vd:
+        info = l2d_from_viewer(girl, use, vd)
+        if info:
+            return info
     key = "%d_%d" % (girl, use)
     d = os.path.join(WORK, "cache", "l2d", key)
     meta = os.path.join(d, "meta.json")
@@ -1889,7 +2303,19 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/nav":
                 p = nav_payload(fresh_store(self))
                 p["warning"] = Handler.warning
+                p["audio"] = audio_status()
                 return self.send(200, p)
+            if u.path == "/api/audio":
+                try:
+                    f, ctype = AUDIO.file(q.get("id", [""])[0], q.get("kind", ["bgm"])[0] != "sfx")
+                except AudioToolMissing as ex:
+                    return self.send(503, {"error": str(ex)})
+                except LookupError as ex:
+                    return self.send(404, {"error": str(ex)})
+                with open(f, "rb") as fh:
+                    return self.send(200, fh.read(), ctype, cache=True)
+            if u.path == "/api/unpack":
+                return self.send(200, {"kinds": Unpack.counts(self.store), "job": Unpack.state})
             if u.path == "/api/scene":
                 p = scene_payload(self.store, q.get("id", [""])[0])
                 return self.send(200, p) if p else self.send(404, {"error": "no such scene"})
@@ -1923,7 +2349,14 @@ class Handler(BaseHTTPRequestHandler):
                 key, name = q.get("key", [""])[0], q.get("f", [""])[0]
                 if not re.match(r"^\d+_\d+$", key) or not re.match(r"^(model\.moc3|start\.json|physics\.json|tex\d+\.png|mo\d+\.json)$", name):
                     return self.send(400, {"error": "bad file"})
-                f = os.path.join(WORK, "cache", "l2d", key, name)
+                hit = L2D_MAP.get(key)
+                if hit and name in hit[1]:
+                    root = os.path.normpath(hit[0])
+                    f = os.path.normpath(os.path.join(root, hit[1][name]))
+                    if not f.startswith(root + os.sep):
+                        return self.send(400, {"error": "bad file"})
+                else:
+                    f = os.path.join(WORK, "cache", "l2d", key, name)
                 if not os.path.exists(f):
                     return self.send(404, {"error": "not extracted"})
                 with open(f, "rb") as fh:
@@ -1962,6 +2395,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, self.store.revert(body.get("key", "")))
             if u.path == "/api/export":
                 return self.send(200, export(self.store, log=lambda *a: None))
+            if u.path == "/api/unpack":
+                kind, act = body.get("kind"), body.get("action")
+                if act == "stop":
+                    Unpack.stop = True
+                    return self.send(200, {"job": Unpack.state})
+                if kind not in UNPACK_KINDS:
+                    return self.send(400, {"error": "kind must be one of " + ", ".join(UNPACK_KINDS)})
+                if act == "clear":
+                    if Unpack.state["state"] == "running":
+                        return self.send(409, {"error": "an unpack is running"})
+                    Unpack.clear(kind)
+                elif act == "start":
+                    if not Unpack.start(self.store, kind):
+                        return self.send(409, {"error": "an unpack is running"})
+                else:
+                    return self.send(400, {"error": "action must be start, stop or clear"})
+                return self.send(200, {"kinds": Unpack.counts(self.store), "job": Unpack.state})
             self.send(404, {"error": "not found"})
         except SystemExit as ex:
             self.send(500, {"error": str(ex)})
@@ -1987,6 +2437,15 @@ def configure(a):
     if CFG["source"]:
         source_table(CFG["source"])     # stops here when the archive holds no Chinese table
     CFG["calls"] = os.path.abspath(a.stage_calls) if a.stage_calls else None
+    for f in (a.vgmstream, a.ffmpeg if a.ffmpeg != "off" else None, a.l2d_viewer, a.l2d_cache):
+        if f and not os.path.exists(f) and not shutil.which(f):
+            sys.exit("not found: " + f)
+    CFG["vgmstream"] = a.vgmstream
+    CFG["ffmpeg"] = a.ffmpeg
+    viewer = a.l2d_viewer or os.path.join(HERE, "..", "l2d-viewer")
+    CFG["l2d_viewer"] = os.path.abspath(viewer) if os.path.isfile(os.path.join(viewer, "l2d_viewer.py")) else None
+    cache = a.l2d_cache or os.environ.get("L2D_VIEWER_CACHE") or (os.path.join(CFG["l2d_viewer"], "work") if CFG["l2d_viewer"] else None)
+    CFG["l2d_cache"] = os.path.abspath(cache) if cache else None
     CFG["label"] = "|".join(str(x) for x in (CFG["data"], CFG["archive"], CFG["lang"], CFG["official"], CFG["source"])
                             + ((CFG["calls"],) if CFG["calls"] else ()))
 
@@ -2005,6 +2464,14 @@ def main():
     ap.add_argument("--gcg1-en", help="translation-en.json of gcg1.py translate (its English)")
     ap.add_argument("--gcg1-official", help="official-en.json of gcg1.py match (official English of the same line)")
     ap.add_argument("--gcg1-art", help="pictures of gcg1.py art (dist/gcg1/art): backgrounds, CGs, Live2D poses")
+    ap.add_argument("--vgmstream", help="vgmstream-cli that decodes the game's music and sounds (default: "
+                                        "work/vendor/vgmstream, then PATH)")
+    ap.add_argument("--ffmpeg", help="ffmpeg that turns the decoded WAV into Ogg Vorbis (default: PATH; off: keep WAV)")
+    ap.add_argument("--l2d-viewer", help="the Live2D viewer folder (default: ../l2d-viewer next to this tool): its "
+                                         "unpack of the Live2D models is used, and Unpack runs its unpack")
+    ap.add_argument("--l2d-cache", help="the Live2D viewer's cache (default: L2D_VIEWER_CACHE, else <viewer>/work)")
+    ap.add_argument("--prepare", metavar="KINDS", help="unpack what the stories use, then exit: all, or a comma list "
+                                                       "of pictures, characters, audio")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 4310))
     ap.add_argument("--rebuild", action="store_true")
     ap.add_argument("--export", action="store_true")
@@ -2021,6 +2488,25 @@ def main():
     if a.export:
         export(store)
         return
+    if a.prepare:
+        kinds = UNPACK_KINDS if a.prepare == "all" else tuple(k.strip() for k in a.prepare.split(","))
+        bad = [k for k in kinds if k not in UNPACK_KINDS]
+        if bad:
+            sys.exit("--prepare: unknown kind %s (all, %s)" % (", ".join(bad), ", ".join(UNPACK_KINDS)))
+        errors = 0
+        for k in kinds:
+            print("unpack %s ..." % k, flush=True)
+            Unpack.state = {"state": "running", "kind": k, "done": 0, "total": 0, "current": "", "errors": [], "seconds": 0}
+            Unpack.run(store, k, log=lambda *x: print(*x, flush=True))
+            st = Unpack.state
+            for e in st["errors"][:20]:
+                print("  error: " + e)
+            errors += len(st["errors"])
+            print("  %s: %s, %d of %d in %.0f s, %d errors" % (k, st["state"], st["done"], st["total"], st["seconds"],
+                                                              len(st["errors"])), flush=True)
+        print("PREPARE OK" if not errors else "PREPARE DONE WITH %d ERRORS" % errors)
+        sys.exit(1 if errors else 0)
+    threading.Thread(target=AUDIO.load, daemon=True).start()      # the audio table, for the cue names
     Handler.store = store
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     print("story editor: http://127.0.0.1:%d  (Ctrl+C to stop)" % a.port, flush=True)
