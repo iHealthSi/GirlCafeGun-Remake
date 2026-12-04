@@ -98,6 +98,30 @@ it("retains immutable version-one choices and maps every legendary cohort to its
   expect(createHash("sha256").update(JSON.stringify(versionOne)).digest("hex")).toBe(
     "9f57171344fa335a3206f3aeca3939ebd2c106acbefd443f5bd66ba555225625",
   );
+  // Version two: the weekly weapon boxes without the retired weapons (GM Test Rifle and the
+  // PvP weapons); their choices are checked against the lineups below.
+  expect(
+    catalog.definitions
+      .filter(({ version }) => version !== 1)
+      .map(({ version, kind, cohort, itemGdpl, boxId }) => [
+        version,
+        kind,
+        cohort,
+        itemGdpl.join(":"),
+        boxId,
+      ]),
+  ).toEqual(
+    [2, 3, 6, 7, 8, 9, 18, 19, 21, 22, 23].map((cohort) => [
+      2,
+      "weapon",
+      cohort,
+      `8:5:${62001 + cohort}:4`,
+      821000 + cohort,
+    ]),
+  );
+  expect(catalog.request([8, 5, 61024, 4, 1], 1).choice).toEqual([2, 2, 1000, 1, 1]);
+  expect(catalog.request([8, 5, 62024, 4, 1], 1).choice).toEqual([2, 5, 16, 1, 1]);
+  expect(() => catalog.request([8, 5, 62024, 4, 1], 2)).toThrow();
   for (let cohort = 0; cohort < 26; cohort++) {
     const window = rotation.at(epoch + cohort * week);
     for (const kind of ["character", "weapon"] as const) {

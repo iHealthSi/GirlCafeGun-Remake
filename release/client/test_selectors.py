@@ -145,7 +145,7 @@ tbClass._ShowRandom=function() end
     assert events.taskWrites == 0
     return {'actualRetainedBoxCallbackExecuted':True,'structuredErrorNeverOpensRewardScreen':True,
             'stockWeaponAndCharacterRewardFlowsRetained':True,
-            'nativeSelectorUiPreservesAll52BoxChoiceOrdinals':True,
+            'nativeSelectorUiPreservesEveryBoxChoiceOrdinal':True,
             'progressUsesSyncedTaskGroup15ForBothCategories':True,
             'configurable50And100MilestonesAndZeroDisableVerified':True,
             'openingUiDoesNotGrantOrWriteProgress':True}
