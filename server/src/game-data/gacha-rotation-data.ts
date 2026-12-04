@@ -78,8 +78,18 @@ interface RotationWindow {
   weapon: GachaPool | null;
 }
 
-function roster(contents: string): Record<"character" | "weapon", GachaCard[]> {
-  const result = { character: [] as GachaCard[], weapon: [] as GachaCard[] };
+// A retired row keeps its id and its place in its rarity tier, so every other week keeps its
+// lineup and selection box, but it is never drawn: its week keeps only the other cards of that
+// tier (or the next live filler). Retired: the GM Test Rifle 2-2-1000 (a debug weapon) and the
+// 16 loaner weapons of the PvP modes (Setting/Config.txt weapon1-5, EatingChicken/ItemDropPool.txt).
+const RETIRED = "retired";
+
+interface Roster extends Record<"character" | "weapon", GachaCard[]> {
+  retired: Set<string>;
+}
+
+function roster(contents: string): Roster {
+  const result: Roster = { character: [], weapon: [], retired: new Set() };
   const seen = new Set<string>();
   const customRarities = new Map(
     customCardTemplates().map(({ gdpl, rarity }) => [gdpl.join(":"), rarity]),
@@ -108,7 +118,8 @@ function roster(contents: string): Record<"character" | "weapon", GachaCard[]> {
       throw new Error("Invalid rotation roster row: " + line);
     }
     seen.add(key);
-    if (columns[5]) continue;
+    if (columns[5] === RETIRED) result.retired.add(key);
+    else if (columns[5]) continue;
     const id = result[kind].length + 1;
     result[kind].push({
       id,
@@ -127,22 +138,28 @@ function buildPools(
   base: GachaPool,
   cards: readonly GachaCard[],
   kind: SelectionKind,
+  retired: ReadonlySet<string>,
 ): RotationPool[] {
+  const live = (card: GachaCard) => !retired.has(card.gdpl.join(":"));
   const tiers = [1, 2, 3, 4].map((star) =>
     cards.filter(({ rarity }) => Math.min(rarity, 4) === star),
   );
-  if (tiers.some((tier) => tier.length === 0))
+  if (tiers.some((tier) => !tier.some(live)))
     throw new Error("Rotation roster must contain all four rarity tiers");
 
   return Array.from({ length: GACHA_ROTATION_COHORTS }, (_, slot) => {
     const normalCards = new Map<number, readonly GachaCard[]>();
     for (const [index, tier] of tiers.entries()) {
-      const assigned = tier.filter((_, i) => i % GACHA_ROTATION_COHORTS === slot);
-      // Smaller tiers repeat eligible fillers so tier odds never get redistributed.
-      normalCards.set(
-        index + 1,
-        assigned.length ? assigned : [tier[slot % tier.length]!],
+      const assigned = tier.filter(
+        (card, i) => i % GACHA_ROTATION_COHORTS === slot && live(card),
       );
+      // Smaller tiers repeat eligible fillers so tier odds never get redistributed; a retired
+      // filler gives way to the next live card of its tier.
+      const filler = Array.from(
+        { length: tier.length },
+        (_, step) => tier[(slot + step) % tier.length]!,
+      ).find(live)!;
+      normalCards.set(index + 1, assigned.length ? assigned : [filler]);
     }
     const hedgeCards = new Map([
       [3, normalCards.get(3)!],
@@ -201,10 +218,17 @@ export class GachaRotationCatalog {
     }
     const eligible = roster(contents);
     this.#rarities = new Map(
-      eligible.character.map(({ gdpl, rarity }) => [gdpl.join(":"), rarity]),
+      eligible.character
+        .filter(({ gdpl }) => !eligible.retired.has(gdpl.join(":")))
+        .map(({ gdpl, rarity }) => [gdpl.join(":"), rarity]),
     );
-    this.#character = buildPools(characterBase, eligible.character, "character");
-    this.#weapon = buildPools(weaponBase, eligible.weapon, "weapon");
+    this.#character = buildPools(
+      characterBase,
+      eligible.character,
+      "character",
+      eligible.retired,
+    );
+    this.#weapon = buildPools(weaponBase, eligible.weapon, "weapon", eligible.retired);
   }
 
   static loadDefault(
