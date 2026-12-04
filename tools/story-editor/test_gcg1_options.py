@@ -143,6 +143,28 @@ class Options(unittest.TestCase):
         os.utime(self.apk, (1, 1))                           # another APK: try again
         self.assertTrue(se.gcg1_pending())
 
+    def run_text_step(self, code):
+        with open(os.path.join(self.tools, "gcg1.py"), "w") as f:
+            f.write("import sys\nsys.exit(%d)\n" % code)
+        se.configure_gcg1(args(gcg1_apk=self.apk, gcg1_tools=self.tools))
+        se.CFG.update(lang=None, data=None, official=[], source=None)
+        st = {"state": "running", "done": 0, "total": 0, "current": "", "errors": [], "seconds": 0}
+        se.Unpack.run_gcg1(st, None)
+        return st
+
+    def test_stopped_tool_is_no_failure(self):
+        """Ctrl+C or a closed console window ends the tool too: the next start runs the step again."""
+        st = self.run_text_step(0xC000013A if os.name == "nt" else 130)
+        self.assertEqual(st["state"], "stopped")
+        self.assertNotIn("failed-text", se.gcg1_state())
+        self.assertTrue(se.gcg1_pending())
+
+    def test_failing_tool_is_marked(self):
+        st = self.run_text_step(3)
+        self.assertEqual(len(st["errors"]), 1)
+        self.assertIn("failed-text", se.gcg1_state())
+        self.assertFalse(se.gcg1_pending())
+
     def test_gcg1_sound_not_unpacked_yet_is_no_failure(self):
         """A GCG-1 sound asked for before the art step: no lasting failure, it plays once the step is done."""
         se.CFG.update(gcg1_art=None, vgmstream=os.path.join(self.tmp.name, "vgmstream-cli"))

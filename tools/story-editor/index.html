@@ -1194,10 +1194,9 @@ const UK_LABEL = {pictures: ["Pictures", "backgrounds, CGs and other pictures of
                   characters: ["Characters", "Live2D models of the scenes"],
                   audio: ["Music and sounds", "every music and sound cue, decoded for the browser"],
                   gcg1: ["GCG-1", "from your copy of the 2017 APK: text, our English, pictures, music and characters"]};
-let ukTimer = null, ukWasRunning = "", g1Watching = false, g1Landed = false;
+let ukTimer = null, ukWasRunning = "", g1Watching = false, g1LandedId = -1;
 function ukRender(r) {
   const job = r.job, run = job.state === "running";
-  if (run && job.kind === "gcg1") g1Landed = false;
   if (ukWasRunning === "gcg1" && !run) gcg1Landed(job);
   ukWasRunning = run ? job.kind : "";
   $("#ukRows").innerHTML = Object.keys(UK_LABEL).filter(k => r.kinds[k]).map(k => {
@@ -1222,8 +1221,8 @@ async function ukPoll() { try { ukRender(await api("/api/unpack")); } catch (e) 
 // GCG-1: the server unpacks the user's APK in the background (at start or from the dialog); the tab comes when it lands.
 // The dialog (while open) and gcg1Watch (also with the dialog closed) both see the end: the first one lands it.
 async function gcg1Landed(job) {
-  if (g1Landed) return;
-  g1Landed = true;
+  if (job.id === g1LandedId) return;                    // each unpack job (id from the server) lands once
+  g1LandedId = job.id;
   for (const k of [...AU.failed.keys()]) if (k.includes("g1:")) AU.failed.delete(k);   // its sounds are there now
   try { await loadNav(); } catch (e) { return; }
   const n = (S.nav.gcg1 || []).length;
@@ -1235,7 +1234,6 @@ async function gcg1Watch(again) {
   let job;
   try { job = (await api("/api/unpack")).job; } catch (e) { g1Watching = false; return; }
   if (job.state === "running" && job.kind === "gcg1") {
-    g1Landed = false;
     if (job.done >= 3 && !(S.nav.gcg1 || []).length) { try { await loadNav(); } catch (e) {} }   // text and English are in
     return setTimeout(() => gcg1Watch(true), 4000);
   }

@@ -115,13 +115,14 @@ def export_backgrounds(z, out, res):
 
 
 def dotnet_sdk_ok(need=10):
-    """True when `dotnet --list-sdks` lists an SDK of version `need` or newer (l2d_dump targets net10.0)."""
+    """True when `dotnet --list-sdks` lists an SDK of version `need` or newer (l2d_dump targets net10.0 and rolls
+    forward to a newer runtime)."""
     exe = shutil.which("dotnet")
     if not exe:
         return False
     try:
-        r = subprocess.run([exe, "--list-sdks"], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
+        r = subprocess.run([exe, "--list-sdks"], capture_output=True, text=True, errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError, ValueError):
         return False
     return any(int(m.group(1)) >= need for m in re.finditer(r"^(\d+)\.", r.stdout or "", re.M))
 

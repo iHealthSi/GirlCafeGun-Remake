@@ -1970,15 +1970,18 @@ def dotnet_sdk_ok():
         ok, exe = False, shutil.which("dotnet")
         if exe:
             try:
-                r = subprocess.run([exe, "--list-sdks"], capture_output=True, text=True, timeout=60)
+                r = subprocess.run([exe, "--list-sdks"], capture_output=True, text=True, errors="replace",
+                                   timeout=60)
                 ok = any(int(m.group(1)) >= 10 for m in re.finditer(r"^(\d+)\.", r.stdout or "", re.M))
-            except (OSError, subprocess.SubprocessError):
+            except (OSError, subprocess.SubprocessError, ValueError):
                 ok = False
         DOTNET["ok"] = ok
     return DOTNET["ok"]
 
 
 GCG1_KEYS = {"text": "text", "official English": "official", "our English": "en"}
+# Exit codes of a tool that Ctrl+C or a closed console window ended (Windows STATUS_CONTROL_C_EXIT, SIGINT, SIGTERM)
+INTERRUPTED = {0xC000013A, -1073741510, -2, 130, -15, 143}
 
 
 def gcg1_step_mark(name, cmd, stamp):
@@ -2056,6 +2059,7 @@ class Unpack:
     state = {"state": "idle", "kind": "", "done": 0, "total": 0, "current": "", "errors": [], "seconds": 0}
     stop = False
     t0 = 0.0
+    runs = 0
 
     @classmethod
     def start(cls, store, kind):
@@ -2063,8 +2067,9 @@ class Unpack:
             if cls.state["state"] == "running":
                 return False
             cls.stop = False
+            cls.runs += 1
             cls.state = {"state": "running", "kind": kind, "done": 0, "total": 0, "current": "", "errors": [],
-                         "seconds": 0}
+                         "seconds": 0, "id": cls.runs}
         threading.Thread(target=cls.run, args=(store, kind), daemon=True).start()
         return True
 
@@ -2174,7 +2179,11 @@ class Unpack:
                         st["state"] = "stopped"
                         return
                 key, value = gcg1_step_mark(name, cmd, stamp)
-                if p.wait():
+                if p.wait() in INTERRUPTED:              # stopped from outside: the next start runs it again
+                    st["errors"].append("GCG-1 %s was stopped (exit %d)" % (name, p.returncode))
+                    st["state"] = "stopped"
+                    return
+                if p.returncode:
                     st["errors"].append("GCG-1 %s failed (exit %d): %s" % (name, p.returncode, " | ".join(tail)))
                     gcg1_mark("failed-" + key, value)
                     if name == "text":
