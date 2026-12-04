@@ -18,6 +18,7 @@ import patch_escort_plan
 import patch_coop_solo
 import patch_dress_labels
 import patch_data_drill
+import patch_team_duplicate_guard
 import patch_selectors
 import patch_title
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,6 +77,8 @@ def patch_script(name, data):
     if name in patch_offline_links.LUA_NAMES:result=patch_offline_links.lua_script(name,result)
     if name in patch_gacha_skip.LUA_NAMES:result=patch_gacha_skip.lua_script(name,result)
     if name in patch_gameplay_fixes.LUA_NAMES:result=patch_gameplay_fixes.lua_script(name,result)
+    # After the gameplay fixes: it adds to FormationCommon, UI_ChooseGirl and UI_Formation on other lines.
+    if name in patch_team_duplicate_guard.LUA_NAMES:result=patch_team_duplicate_guard.lua_script(name,result)
     if name in patch_letter_remind_tap.LUA_NAMES:result=patch_letter_remind_tap.lua_script(name,result)
     if name in patch_cosmetic_shop.LUA_NAMES:result=patch_cosmetic_shop.lua_script(name,result)
     if name in patch_bounty_multi.LUA_NAMES:result=patch_bounty_multi.lua_script(name,result)
@@ -110,6 +113,7 @@ NAMES |= patch_escort_plan.LUA_NAMES
 NAMES |= patch_coop_solo.LUA_NAMES
 NAMES |= patch_dress_labels.LUA_NAMES
 NAMES |= patch_data_drill.LUA_NAMES
+NAMES |= patch_team_duplicate_guard.LUA_NAMES
 
 def build(source):
     cipher,unity,builder=load_reviewed_parsers()
