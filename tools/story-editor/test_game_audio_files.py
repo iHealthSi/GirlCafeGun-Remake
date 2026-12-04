@@ -82,6 +82,24 @@ class Index(unittest.TestCase):
         self.assertIsNone(self.ix.wem(1))
         self.assertEqual(len(self.calls), 2)
 
+    def test_loose_read_on_demand(self):
+        """The loose folder holds ~380 MB: the index keeps names, and reads a file only when it is asked for."""
+        self.assertEqual(self.ix.wem(123), b"w123")
+        write(os.path.join(self.d, "AutoAudio", "Android", "123.wem"), b"new")
+        self.assertEqual(self.ix.wem(123), b"new")
+
+    def test_broken_bundle_skipped(self):
+        def load(path):
+            self.calls.append(self.norm(path))
+            if self.norm(path) == self.norm(self.a):
+                raise ValueError("broken")
+            return {"UI_Music.bnk": b"ui-b"}
+        ix = ga.AudioIndex(self.d, load_bundle=load)
+        self.assertEqual(ix.bank("ui_music"), b"ui-b")
+        self.assertEqual(len(ix.errors), 1)
+        self.assertIsNone(ix.bank("nope"))
+        self.assertEqual(self.calls, [self.norm(self.a), self.norm(self.b)])
+
     def test_missing_folders(self):
         e = tempfile.mkdtemp()
         try:
@@ -147,6 +165,29 @@ class Decode(unittest.TestCase):
         with self.assertRaises(RuntimeError) as cm:
             ga.decode(b"abc", base, self.tools["vgm"], ffmpeg=self.tools["fail"])
         self.assertIn("boom", str(cm.exception))
+        self.assertEqual(self.left(base), [])
+
+    def test_stale_output_not_taken(self):
+        base = os.path.join(self.d, "old")
+        write(base + ".ogg", b"OLD")
+        write(base + ".wav", b"OLD")
+        with self.assertRaises(RuntimeError):
+            ga.decode(b"abc", base, self.tools["vgm"], ffmpeg=self.tools["silent"])
+        self.assertEqual(self.left(base), [])
+        with self.assertRaises(RuntimeError):
+            ga.decode(b"abc", base, self.tools["silent"])
+        self.assertEqual(self.left(base), [])
+
+    def test_missing_program(self):
+        base = os.path.join(self.d, "m")
+        with self.assertRaises(RuntimeError):
+            ga.decode(b"abc", base, os.path.join(self.d, "no-such-program.exe"))
+        self.assertEqual(self.left(base), [])
+
+    def test_bad_input_cleaned(self):
+        base = os.path.join(self.d, "str")
+        with self.assertRaises(TypeError):
+            ga.decode("abc", base, self.tools["vgm"])
         self.assertEqual(self.left(base), [])
 
     def test_string_command(self):

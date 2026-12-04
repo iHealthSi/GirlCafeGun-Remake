@@ -115,7 +115,7 @@ class EventSources(unittest.TestCase):
         objs = ga.hirc_objects(hirc(
             obj(4, 101, bytes([1]) + u32(202)),
             obj(3, 202, struct.pack("<H", 0x0403) + u32(500)),
-            obj(5, 500, b"\x00\x00\x00" + u32(510) + u32(511) + b"\x00"),
+            obj(5, 500, b"\x00\x00\x00" + u32(0) + u32(0) + u32(510) + u32(511) + b"\x00"),   # no FX, bus 0, parent 0, children
             obj(2, 510, sound_body(8001)),
             obj(2, 511, sound_body(8002, tail=u32(500))),
         ))
@@ -135,6 +135,46 @@ class EventSources(unittest.TestCase):
             obj(11, 15, track_body([2222])),
         ))
         self.assertEqual([s["id"] for s in ga.event_sources(objs, 1)], [1111, 2222])
+
+    def test_parent_not_followed(self):
+        """Two fight events play two playlists of one music switch; each playlist names the switch as its parent
+        (offset 8). Each event must play only its own track, not its siblings' (bank data of General_Fight.bnk)."""
+        head = lambda parent: b"\x00\x00\x00\x00" + u32(0) + u32(parent) + b"\x00"
+        objs = ga.hirc_objects(hirc(
+            obj(4, 1, bytes([1]) + u32(2)),
+            obj(3, 2, struct.pack("<H", 0x0403) + u32(20)),
+            obj(4, 3, bytes([1]) + u32(4)),
+            obj(3, 4, struct.pack("<H", 0x0403) + u32(21)),
+            obj(12, 10, head(0) + u32(20) + u32(21)),
+            obj(13, 20, head(10) + u32(30)),
+            obj(13, 21, head(10) + u32(31)),
+            obj(10, 30, head(20) + u32(40)),
+            obj(10, 31, head(21) + u32(41)),
+            obj(11, 40, track_body([4000])),
+            obj(11, 41, track_body([4100])),
+        ))
+        self.assertEqual([s["id"] for s in ga.event_sources(objs, 1)], [4000])
+        self.assertEqual([s["id"] for s in ga.event_sources(objs, 3)], [4100])
+
+    def test_parent_offset(self):
+        self.assertEqual(ga.parent_id(13, b"\x00\x00\x00\x00" + u32(0) + u32(77) + b"\x00"), 77)
+        self.assertEqual(ga.parent_id(5, b"\x00\x00\x00" + u32(0) + u32(66)), 66)
+        fx = b"\x00\x01\x02\x00" + b"F" * 14 + b"\x00" + u32(0) + u32(55)  # two FX
+        self.assertEqual(ga.parent_id(10, fx), 55)
+        self.assertIsNone(ga.parent_id(10, b"\x00"))
+
+    def test_short_bodies(self):
+        self.assertEqual(ga.hirc_objects(b""), {})
+        objs = ga.hirc_objects(hirc(
+            obj(4, 1, bytes([1]) + u32(2)),
+            obj(3, 2, struct.pack("<H", 0x0403) + u32(10)),
+            obj(13, 10, u32(0) * 3 + u32(11) + u32(12) + u32(13)),
+            obj(2, 11, b"\x01\x02"),
+            obj(11, 12, b"\x00"),
+            obj(11, 13, track_body([7001])[:5 + 14] + b"\x00" * 3),   # count 1, one whole record: kept
+        ))
+        objs[13] = (11, b"\x00" + u32(3) + track_body([7002])[5:])       # count 3, one record there
+        self.assertEqual([s["id"] for s in ga.event_sources(objs, 1)], [7002])
 
     def test_unknown_or_not_event(self):
         objs = music_bank()

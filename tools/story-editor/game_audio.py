@@ -52,6 +52,8 @@ def hirc_objects(hirc):
     u8 type, u32 LE size, u32 LE id, then (size - 4) body bytes. `body` is the bytes after the id. Stop early when
     an object would run past the end of the data (keep the objects read before it)."""
     out = {}
+    if len(hirc) < 4:
+        return out
     count = struct.unpack("<I", hirc[:4])[0]
     pos = 4
     n = len(hirc)
@@ -88,6 +90,18 @@ def bank_media(sections):
     return out
 
 
+def parent_id(typ, body):
+    """DirectParentID of a container (bank version 134), or None. Body (after the id): u8 music flags (music types
+    10, 12, 13 only), u8 override parent FX, u8 FX count n, when n > 0: u8 bypass bits + n * 7 bytes, u8 override
+    attachment, u32 override bus, then u32 DirectParentID. Seen on the game's banks: offset 8 in music containers."""
+    p = 1 if typ in (10, 12, 13) else 0
+    if len(body) < p + 2:
+        return None
+    n = body[p + 1]
+    q = p + 2 + ((1 + 7 * n) if n else 0) + 1 + 4
+    return struct.unpack_from("<I", body, q)[0] if q + 4 <= len(body) else None
+
+
 def event_sources(objs, event_id, media_ids=()):
     """The sources an event plays, in walk order, each source once:
     [{"id": source id, "type": 2 or 11, "obj": id of the Sound or MusicTrack object, "embedded": id in media_ids}].
@@ -102,8 +116,9 @@ def event_sources(objs, event_id, media_ids=()):
       - Visiting a type 11 (MusicTrack): u32 LE count at body offset 1, then count records of 14 bytes; the source id
         of record k is the u32 LE at body offset 5 + 14 * k + 5. Add each, in record order.
       - Visiting a type in CONTAINER_TYPES: for every byte offset i from 0 to len(body) - 4 (both included), v = the
-        u32 LE at offset i; when v != the container's own id, v is in objs, objs[v] type is in FOLLOW_TYPES and v is
-        not visited, visit v at once (depth-first, before looking at offset i + 1).
+        u32 LE at offset i; when v != the container's own id, v != its parent (parent_id), v is in objs, objs[v] type
+        is in FOLLOW_TYPES and v is not visited, visit v at once (depth-first, before looking at offset i + 1). The
+        walk goes down only: following the parent would reach every sibling (all fight tracks of a music switch).
       - Sound and MusicTrack bodies are not scanned for other objects.
     An event id that is not in objs, or whose object is not type 4 -> []."""
     out = []
@@ -129,16 +144,20 @@ def event_sources(objs, event_id, media_ids=()):
         visited.add(v)
         body = o[1]
         if typ == 2:
-            add(struct.unpack("<I", body[5:9])[0], 2, v)
+            if len(body) >= 9:
+                add(struct.unpack("<I", body[5:9])[0], 2, v)
         elif typ == 11:
-            count = struct.unpack("<I", body[1:5])[0]
+            count = struct.unpack("<I", body[1:5])[0] if len(body) >= 5 else 0
             for k in range(count):
+                if 5 + 14 * k + 9 > len(body):
+                    break                                # a cut record list: the records that are there
                 sid = struct.unpack("<I", body[5 + 14 * k + 5:5 + 14 * k + 9])[0]
                 add(sid, 11, v)
         else:
+            parent = parent_id(typ, body)
             for i in range(0, len(body) - 3):
                 w = struct.unpack("<I", body[i:i + 4])[0]
-                if w == v:
+                if w == v or w == parent:
                     continue
                 if w in objs and objs[w][0] in FOLLOW_TYPES and w not in visited:
                     visit(w)
@@ -233,27 +252,26 @@ class AudioIndex:
     def __init__(self, data_dir, load_bundle=None):
         self._data_dir = data_dir
         self._load_bundle = load_bundle if load_bundle is not None else bundle_assets
-        self._loose = None
-        self._bundles = None
+        self._loose = None            # lower-case name -> path (names only: the folder holds hundreds of MB)
+        self._bundles = {}            # lower-case asset name -> bytes
+        self._read = set()            # bundles read (or failed) already
+        self.errors = []              # "<bundle>: <error>" of bundles that could not be read
 
     def _list_loose(self):
         if self._loose is None:
             self._loose = {}
             aa = os.path.join(self._data_dir, "AutoAudio", "Android")
             try:
-                for f in os.listdir(aa):
-                    p = os.path.join(aa, f)
-                    if os.path.isfile(p) and f.lower().endswith((".bnk", ".wem")):
-                        with open(p, "rb") as fh:
-                            self._loose[f.lower()] = fh.read()
+                names = os.listdir(aa)
             except OSError:
-                pass
+                names = []
+            for f in names:
+                p = os.path.join(aa, f)
+                if f.lower().endswith((".bnk", ".wem")) and os.path.isfile(p):
+                    self._loose[f.lower()] = p
         return self._loose
 
     def _load_bundles(self):
-        if self._bundles is not None:
-            return
-        self._bundles = {}
         root = os.path.join(self._data_dir, "wwisedata")
         paths = []
         for dirpath, dirnames, filenames in os.walk(root):
@@ -261,26 +279,36 @@ class AudioIndex:
                 if f.lower().endswith(".u"):
                     paths.append(os.path.join(dirpath, f))
         for p in sorted(paths):
-            for name, data in self._load_bundle(p).items():
+            if p in self._read:
+                continue
+            self._read.add(p)
+            try:
+                assets = self._load_bundle(p)
+            except Exception as e:                       # one broken bundle must not hide the others
+                self.errors.append("%s: %s" % (p, e))
+                continue
+            for name, data in assets.items():
                 key = name.lower()
                 if key not in self._bundles:
                     self._bundles[key] = data
 
-    def bank(self, name):
-        want = "{}.bnk".format(name.lower())
-        loose = self._list_loose()
-        if want in loose:
-            return loose[want]
-        self._load_bundles()
+    def _get(self, want):
+        p = self._list_loose().get(want)
+        if p:
+            try:
+                with open(p, "rb") as fh:
+                    return fh.read()
+            except OSError:
+                pass
+        if want not in self._bundles:
+            self._load_bundles()
         return self._bundles.get(want)
 
+    def bank(self, name):
+        return self._get("{}.bnk".format(name.lower()))
+
     def wem(self, source_id):
-        want = "{}.wem".format(source_id)
-        loose = self._list_loose()
-        if want in loose:
-            return loose[want]
-        self._load_bundles()
-        return self._bundles.get(want)
+        return self._get("{}.wem".format(source_id))
 
 
 def decode(src, out_base, vgmstream, ffmpeg=None, ext=".wem"):
@@ -297,24 +325,31 @@ def decode(src, out_base, vgmstream, ffmpeg=None, ext=".wem"):
     folder = os.path.dirname(out_base)
     if folder:
         os.makedirs(folder, exist_ok=True)
-    with open(input_path, "wb") as f:
-        f.write(src)
 
     def stderr_text(r):
         return r.stderr.decode("utf-8", "replace")[-500:]
 
+    def run(cmd):
+        try:
+            return subprocess.run(cmd, capture_output=True)
+        except OSError as e:                             # the program is missing or cannot start
+            raise RuntimeError("%s: %s" % (cmd[0], e))
+
     try:
+        for e in (".wav", ".ogg"):                       # an old output must not pass as this run's output
+            if os.path.exists(out_base + e):
+                os.remove(out_base + e)
+        with open(input_path, "wb") as f:
+            f.write(src)
         wav = out_base + ".wav"
         cmd = [vgmstream] if isinstance(vgmstream, str) else list(vgmstream)
-        r = subprocess.run(cmd + ["-o", wav, input_path], capture_output=True)
+        r = run(cmd + ["-o", wav, input_path])
         if r.returncode != 0 or not os.path.exists(wav):
             raise RuntimeError(stderr_text(r))
         if ffmpeg is not None:
             ogg = out_base + ".ogg"
             fcmd = [ffmpeg] if isinstance(ffmpeg, str) else list(ffmpeg)
-            r = subprocess.run(fcmd + ["-y", "-loglevel", "error", "-i", wav,
-                                      "-c:a", "libvorbis", "-q:a", "5", ogg],
-                               capture_output=True)
+            r = run(fcmd + ["-y", "-loglevel", "error", "-i", wav, "-c:a", "libvorbis", "-q:a", "5", ogg])
             if r.returncode != 0 or not os.path.exists(ogg):
                 raise RuntimeError(stderr_text(r))
             os.remove(wav)
