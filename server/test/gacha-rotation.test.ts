@@ -79,7 +79,9 @@ it("covers the exact eligible roster within 364 days even at the longest interva
   }
   expect(observed).toEqual(new Set(expected));
   expect([...observed].filter((key) => key.startsWith("1:"))).toHaveLength(222);
-  expect([...observed].filter((key) => key.startsWith("2:"))).toHaveLength(134);
+  // 134 weapons less the 17 retired ones (GM Test Rifle 2-2-1000 and the 16 PvP weapons).
+  expect([...observed].filter((key) => key.startsWith("2:"))).toHaveLength(117);
+  expect(observed.has("2:2:1000:1")).toBe(false);
   expect(observed.has("2:2:28:1")).toBe(true);
   expect(observed.has("2:2:10000:1")).toBe(false);
   expect(observed.has("2:2:10001:1")).toBe(true);
@@ -151,6 +153,67 @@ it("accepts catalog-declared custom rarity without permitting arbitrary characte
       () => new GachaRotationCatalog(corrupted, cards.get(1)!, weapons.get(1)!),
     ).toThrow("Invalid rotation roster row");
   }
+});
+
+it("keeps the slots of retired weapons, so only their own weeks change, and never draws them", async () => {
+  const contents = await readFile("resources/gacha/rotation-roster.txt", "utf8");
+  const key = (row: { gdpl: readonly number[] }) => row.gdpl.join(":");
+  const retired = new Set(
+    contents
+      .split("\n")
+      .filter((row) => row.endsWith("\tretired"))
+      .map((row) => row.split("\t").slice(0, 4).join(":")),
+  );
+  // GM Test Rifle and the 16 loaner weapons of the PvP modes.
+  expect([...retired].sort()).toEqual(
+    [
+      "2:2:1000:1",
+      "2:2:502:2",
+      ...[1, 2, 3, 4, 5].flatMap((detail) => [
+        `2:${detail}:500:1`,
+        `2:${detail}:501:1`,
+      ]),
+      ...[1, 3, 4, 5].map((detail) => `2:${detail}:502:1`),
+      "2:2:503:1",
+    ].sort(),
+  );
+  const now = new GachaRotationCatalog(contents, cards.get(1)!, weapons.get(1)!);
+  const before = new GachaRotationCatalog(
+    contents.replaceAll("\tretired\n", "\t\n"),
+    cards.get(1)!,
+    weapons.get(1)!,
+  );
+  const legendaryWeeks: number[] = [];
+  for (let week = 0; week < GACHA_ROTATION_COHORTS; week++) {
+    const at = epoch + week * 7 * day;
+    const after = now.at(at);
+    const old = before.at(at);
+    expect(after.manifest.character).toEqual(old.manifest.character);
+    expect(after.manifest.weapon!.rows.some((row) => retired.has(key(row)))).toBe(
+      false,
+    );
+    for (const tier of [1, 2, 3, 4]) {
+      const was = old.weapon!.normalCards.get(tier)!;
+      const is = after.weapon!.normalCards.get(tier)!;
+      const kept = was.filter((row) => !retired.has(key(row)));
+      if (kept.length === was.length) expect(is).toEqual(was);
+      else if (kept.length) expect(is).toEqual(kept);
+      else expect(is).toHaveLength(1); // a retired filler gives way to the next live card
+    }
+    const changed = old
+      .weapon!.normalCards.get(4)!
+      .some((row) => retired.has(key(row)));
+    if (changed) legendaryWeeks.push(week + 1);
+    // A week whose Legendary lineup changed earns its version-two box; the old box stays as it was.
+    expect(after.manifest.weapon!.selector!.gdpl).toEqual([
+      8,
+      5,
+      (changed ? 62001 : 61001) + week,
+      4,
+      1,
+    ]);
+  }
+  expect(legendaryWeeks).toEqual([3, 4, 7, 8, 9, 10, 19, 20, 22, 23, 24]);
 });
 
 it("advances exactly at the server boundary and preserves the native pity and ten-pull hedge", () => {

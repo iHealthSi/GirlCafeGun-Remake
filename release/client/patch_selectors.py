@@ -15,27 +15,39 @@ GDPL_FIELDS = ('Genre', 'Detail', 'Particular', 'Level')
 
 def load_catalog():
     data = json.loads(CATALOG.read_text(encoding='utf8'))
-    assert data['schemaVersion'] == 1 and len(data['definitions']) == 52
-    seen_items, seen_boxes = set(), set()
+    assert data['schemaVersion'] == 1
+    assert sum(row['version'] == 1 for row in data['definitions']) == 52
+    seen_items, seen_boxes, seen_weeks = set(), set(), set()
     for row in data['definitions']:
-        assert row['version'] == 1 and row['kind'] in ('character', 'weapon')
+        assert row['version'] >= 1 and row['kind'] in ('character', 'weapon')
         assert 0 <= row['cohort'] < 26 and row['choices']
         item, box = tuple(row['itemGdpl']), row['boxId']
-        assert item not in seen_items and box not in seen_boxes
-        seen_items.add(item); seen_boxes.add(box)
+        week = (row['version'], row['kind'], row['cohort'])
+        assert item not in seen_items and box not in seen_boxes and week not in seen_weeks
+        seen_items.add(item); seen_boxes.add(box); seen_weeks.add(week)
         detail, base = (10, 810000) if row['kind'] == 'character' else (5, 820000)
-        assert item == (8, detail, 61001 + row['cohort'], 4)
-        assert box == base + row['cohort']
+        # Version v of a week's box: item 61001 + 1000 * (v - 1) + week, box base + 1000 * (v - 1) + week
+        # (the stock client already has box 820122).
+        assert item == (8, detail, 61001 + 1000 * (row['version'] - 1) + row['cohort'], 4)
+        assert box == base + 1000 * (row['version'] - 1) + row['cohort']
         assert len({tuple(choice) for choice in row['choices']}) == len(row['choices'])
         assert all(len(choice) == 5 and choice[4] == 1 for choice in row['choices'])
     return data['definitions']
 
 
 def description_key(row):
-    return 'rotation_selector_%s_v1_%02d' % (row['kind'], row['cohort'] + 1)
+    return 'rotation_selector_%s_v%d_%02d' % (row['kind'], row['version'], row['cohort'] + 1)
 
 
-def settings_objects(env, raw):
+def box_lines(row):
+    # Selection ordinals must stay byte-for-byte in server catalog order.
+    return ['\t'.join([str(row['boxId']), '[' + '-'.join(str(v) for v in choice) + ']', '0', 'Select', '1', ''])
+            for choice in row['choices']]
+
+
+def settings_objects(env, raw, only_missing=False):
+    """Add the selection boxes to ItemList and ItemBoxInfo. only_missing: a setting.u that already holds some
+    of them (a released client): those must be exactly as the catalog says, and only the others are added."""
     definitions = load_catalog()
     table = w.typed_tables(raw, {'ItemList'})['ItemList']
     value = copy.deepcopy(table['value'])
@@ -47,10 +59,19 @@ def settings_objects(env, raw):
     original = tree['m_Script']
     lines = original.splitlines()
     assert lines[2].split('\t') == ['boxId', 'GDPLN', 'broadcast', 'obtainType', 'Weight', '']
-    old_boxes = {int(line.split('\t')[0]) for line in lines[3:] if line.strip()}
-    added_lines = []
+    old_boxes = {}
+    for line in lines[3:]:
+        if line.strip():
+            old_boxes.setdefault(int(line.split('\t')[0]), []).append(line)
+    added_lines, present = [], []
     for row in definitions:
         identity = tuple(row['itemGdpl'])
+        if only_missing and identity in existing:
+            # Already shipped: the same box id and the same choices in the same order.
+            assert existing[identity]['ExtParam1'] == str(row['boxId']), identity
+            assert old_boxes.get(row['boxId']) == box_lines(row), row['boxId']
+            present.append(row)
+            continue
         assert identity not in existing and row['boxId'] not in old_boxes
         new = copy.deepcopy(existing[tuple(row['donorGdpl'])])
         assert new['ClassName'] == 'ItemBoxAuto' and new['ShowType'] == 5
@@ -58,10 +79,11 @@ def settings_objects(env, raw):
         new.update(DescriptionIndex=description_key(row), ExtParam1=str(row['boxId']),
                    AutoUse=False, LimitTime=0, ExpiredDelete=False, DisableDropWay=True)
         value['list'].append(new)
-        for choice in row['choices']:
-            # Selection ordinals must stay byte-for-byte in server catalog order.
-            gdpln = '[' + '-'.join(str(v) for v in choice) + ']'
-            added_lines.append('\t'.join([str(row['boxId']), gdpln, '0', 'Select', '1', '']))
+        added_lines += box_lines(row)
+    added = len(definitions) - len(present)
+    if not added:
+        return {}, {'catalogSha256': hashlib.sha256(CATALOG.read_bytes()).hexdigest(),
+                    'alreadyPresentBoxes': len(present), 'newNativeItems': 0, 'onlyChangedObjectIds': []}
     newline = '\r\n' if '\r\n' in original else '\n'
     tree['m_Script'] = original + ('' if original.endswith(('\r', '\n')) else newline)
     tree['m_Script'] += newline.join(added_lines) + newline
@@ -73,8 +95,8 @@ def settings_objects(env, raw):
     assert value['list'][:len(old_rows)] == old_rows
     return replacements, {
         'catalogSha256': hashlib.sha256(CATALOG.read_bytes()).hexdigest(),
-        'nativeItemCountBefore': len(old_rows), 'newNativeItems': 52,
-        'newImmutableBoxes': 52, 'newChoiceRows': len(added_lines),
+        'nativeItemCountBefore': len(old_rows), 'alreadyPresentBoxes': len(present),
+        'newNativeItems': added, 'newImmutableBoxes': added, 'newChoiceRows': len(added_lines),
         'allOriginalItemRowsPreserved': True, 'originalBoxTextPreservedAsPrefix': True,
         'itemAndBoxIdentityCollisions': 0, 'serverChoiceOrderPreserved': True,
         'originalIconsReused': True, 'boxesNeverExpire': True,
@@ -95,13 +117,20 @@ def language_entries():
     return result
 
 
-def build_language(source):
+def build_language(source, only_missing=False):
     meta, raw, encrypted, plain = w.decode(source)
     assert not encrypted
     table = w.typed_tables(raw, {'zh_CN'})['zh_CN']
     before = table['value']
     assert len(before['keys']) == len(before['values'])
     additions = language_entries()
+    if only_missing:
+        shown = dict(zip(before['keys'], before['values']))
+        present = [key for key in additions if key in shown]
+        assert all(shown[key] == additions[key] for key in present), 'a shipped selector text differs'
+        additions = {key: text for key, text in additions.items() if key not in shown}
+        if not additions:
+            return source, {'newEnglishNamesAndDescriptions': 0, 'alreadyPresent': len(present)}
     assert not set(before['keys']) & set(additions)
     value = copy.deepcopy(before)
     value['keys'] += list(additions)
@@ -143,6 +172,30 @@ def build_language(source):
                     'nativeDictionaryRoundtripExact': True,
                     'otherLanguageObjectsByteExact': True,
                     'orphanedOldDictionaryNotRetained': True}
+
+
+def build(source):
+    """A released setting.u (encrypted bundle bytes) that already holds some boxes -> (encrypted bytes, proof):
+    adds the boxes it lacks. Only ItemList and ItemBoxInfo change."""
+    meta, raw, encrypted, plain = w.unity.decode(source)
+    assert encrypted
+    env = w.unity.UnityPy.load(plain)
+    replacements, proof = settings_objects(env, raw, only_missing=True)
+    if not replacements:
+        return source, proof
+    changed = w.unity.pipeline.repack_objects(raw, replacements)
+    assert len(meta['nodes']) == 1
+    _, _, flags, cab = meta['nodes'][0]
+    packed = w.unity.pack({**meta, 'nodes': [(0, len(changed), flags, cab)]}, changed)
+    encoded = w.unity.lang.transform(packed)
+    _, checked, flag, checked_plain = w.unity.decode(encoded)
+    assert flag and checked_plain == packed
+    before_inv = w.native.serialized_inventory(raw)
+    after_inv = w.native.serialized_inventory(checked)
+    before = {o['path_id']: raw[o['start']:o['end']] for o in before_inv['objects']}
+    after = {o['path_id']: checked[o['start']:o['end']] for o in after_inv['objects']}
+    assert before.keys() == after.keys() and {p for p in before if before[p] != after[p]} == set(replacements)
+    return encoded, proof
 
 
 def replace_one(text, old, new):

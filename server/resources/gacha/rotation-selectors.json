@@ -2261,6 +2261,328 @@
           1
         ]
       ]
+    },
+    {
+      "version": 2,
+      "kind": "weapon",
+      "cohort": 2,
+      "itemGdpl": [
+        8,
+        5,
+        62003,
+        4
+      ],
+      "boxId": 821002,
+      "name": "Arsenal Rotation Selection 03",
+      "donorGdpl": [
+        8,
+        5,
+        18,
+        4
+      ],
+      "choices": [
+        [
+          2,
+          1,
+          5,
+          1,
+          1
+        ],
+        [
+          2,
+          3,
+          17,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "weapon",
+      "cohort": 3,
+      "itemGdpl": [
+        8,
+        5,
+        62004,
+        4
+      ],
+      "boxId": 821003,
+      "name": "Arsenal Rotation Selection 04",
+      "donorGdpl": [
+        8,
+        5,
+        18,
+        4
+      ],
+      "choices": [
+        [
+          2,
+          1,
+          17,
+          1,
+          1
+        ],
+        [
+          2,
+          3,
+          19,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "weapon",
+      "cohort": 6,
+      "itemGdpl": [
+        8,
+        5,
+        62007,
+        4
+      ],
+      "boxId": 821006,
+      "name": "Arsenal Rotation Selection 07",
+      "donorGdpl": [
+        8,
+        5,
+        18,
+        4
+      ],
+      "choices": [
+        [
+          2,
+          1,
+          21,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "weapon",
+      "cohort": 7,
+      "itemGdpl": [
+        8,
+        5,
+        62008,
+        4
+      ],
+      "boxId": 821007,
+      "name": "Arsenal Rotation Selection 08",
+      "donorGdpl": [
+        8,
+        5,
+        18,
+        4
+      ],
+      "choices": [
+        [
+          2,
+          1,
+          22,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "weapon",
+      "cohort": 8,
+      "itemGdpl": [
+        8,
+        5,
+        62009,
+        4
+      ],
+      "boxId": 821008,
+      "name": "Arsenal Rotation Selection 09",
+      "donorGdpl": [
+        8,
+        5,
+        18,
+        4
+      ],
+      "choices": [
+        [
+          2,
+          4,
+          4,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "weapon",
+      "cohort": 9,
+      "itemGdpl": [
+        8,
+        5,
+        62010,
+        4
+      ],
+      "boxId": 821009,
+      "name": "Arsenal Rotation Selection 10",
+      "donorGdpl": [
+        8,
+        5,
+        18,
+        4
+      ],
+      "choices": [
+        [
+          2,
+          4,
+          9,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "weapon",
+      "cohort": 18,
+      "itemGdpl": [
+        8,
+        5,
+        62019,
+        4
+      ],
+      "boxId": 821018,
+      "name": "Arsenal Rotation Selection 19",
+      "donorGdpl": [
+        8,
+        5,
+        18,
+        4
+      ],
+      "choices": [
+        [
+          2,
+          2,
+          26,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "weapon",
+      "cohort": 19,
+      "itemGdpl": [
+        8,
+        5,
+        62020,
+        4
+      ],
+      "boxId": 821019,
+      "name": "Arsenal Rotation Selection 20",
+      "donorGdpl": [
+        8,
+        5,
+        18,
+        4
+      ],
+      "choices": [
+        [
+          2,
+          2,
+          27,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "weapon",
+      "cohort": 21,
+      "itemGdpl": [
+        8,
+        5,
+        62022,
+        4
+      ],
+      "boxId": 821021,
+      "name": "Arsenal Rotation Selection 22",
+      "donorGdpl": [
+        8,
+        5,
+        18,
+        4
+      ],
+      "choices": [
+        [
+          2,
+          5,
+          10,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "weapon",
+      "cohort": 22,
+      "itemGdpl": [
+        8,
+        5,
+        62023,
+        4
+      ],
+      "boxId": 821022,
+      "name": "Arsenal Rotation Selection 23",
+      "donorGdpl": [
+        8,
+        5,
+        18,
+        4
+      ],
+      "choices": [
+        [
+          2,
+          5,
+          13,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "weapon",
+      "cohort": 23,
+      "itemGdpl": [
+        8,
+        5,
+        62024,
+        4
+      ],
+      "boxId": 821023,
+      "name": "Arsenal Rotation Selection 24",
+      "donorGdpl": [
+        8,
+        5,
+        18,
+        4
+      ],
+      "choices": [
+        [
+          2,
+          5,
+          16,
+          1,
+          1
+        ]
+      ]
     }
   ],
   "legacyDefinitions": [
