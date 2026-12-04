@@ -6,15 +6,22 @@ Run it (or double-click start.cmd). It does everything the first time:
   2. installs the packages from requirements.txt if they are missing,
   3. asks for the game data folder once and remembers it (work/config.json),
   4. offers to download the Live2D runtime once (needed only to draw characters),
-  5. starts the editor and opens the page.
+  5. offers to download vgmstream once (needed only to play the game's music and sounds),
+  6. starts the editor and opens the page.
 Next runs skip every step that is already done. Extra options go to story_editor.py
 (for example: --official <lang.u> --rebuild --port 4311). Nothing outside work/ is written.
 """
+import hashlib
+import io
 import json
 import os
+import platform
+import shutil
+import stat
 import subprocess
 import sys
 import urllib.request
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -24,6 +31,13 @@ CONFIG = WORK / "config.json"
 CORE = WORK / "vendor" / "live2dcubismcore.min.js"
 CORE_URL = "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js"
 MARKER_FILES = ("setting.u", "lang.u")
+VGM_DIR = WORK / "vendor" / "vgmstream"
+VGM_RELEASE = "r2168"           # pinned: a later release is new code (sha256 of each zip from the release page)
+VGM_ZIPS = {
+    "win64": ("vgmstream-win64.zip", "692d45070852a35c1fa42726aa3c9de528e44eec925d37d99b1074256b99a229"),
+    "linux": ("vgmstream-linux.zip", "2dfdfddda68e0e36e62f20dc050a4e45f4bc3318c7efeadf8a063df646d57c84"),
+    "mac": ("vgmstream-mac.zip", "91fb9da354211acf41c3ea5626c003df1562900be90cb84ad3db278165b43dcb"),
+}
 
 
 def say(text):
@@ -120,6 +134,69 @@ def offer_live2d(cfg):
         say("Download failed (%s). Put the file there by hand: %s" % (exc, CORE))
 
 
+def vgm_platform():
+    if os.name == "nt":
+        return "win64" if platform.machine().endswith("64") else None
+    return {"linux": "linux", "darwin": "mac"}.get(sys.platform)
+
+
+def vgm_installed():
+    return any((VGM_DIR / n).is_file() for n in ("vgmstream-cli.exe", "vgmstream-cli")) or shutil.which("vgmstream-cli")
+
+
+def unzip_into(raw, folder):
+    """Extracts a zip into folder; refuses a member that would land outside it."""
+    folder = folder.resolve()
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        for info in z.infolist():
+            target = (folder / info.filename).resolve()
+            if target != folder and folder not in target.parents:
+                raise ValueError("unsafe path in the zip: %s" % info.filename)
+        folder.mkdir(parents=True, exist_ok=True)
+        z.extractall(folder)
+    for n in ("vgmstream-cli",):
+        f = folder / n
+        if f.is_file():
+            f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def offer_vgmstream(cfg):
+    if vgm_installed() or cfg.get("vgmstream") == "no":
+        return
+    plat = vgm_platform()
+    if not plat:
+        say("Music and sounds need vgmstream-cli; there is no ready build for this system. Install it, then start")
+        say("the editor with --vgmstream <vgmstream-cli>.")
+        return
+    name, digest = VGM_ZIPS[plat]
+    url = "https://github.com/vgmstream/vgmstream/releases/download/%s/%s" % (VGM_RELEASE, name)
+    say("The game's music and sounds play after vgmstream decodes them (open source, ISC licence, about 5 MB):")
+    say(url)
+    try:
+        answer = input("Download it now into work/vendor/vgmstream? [y/N]: ").strip().lower()
+    except EOFError:
+        answer = ""
+    if answer != "y":
+        cfg["vgmstream"] = "no"
+        save_config(cfg)
+        say("Skipped. The editor works without sound. Delete work/config.json to be asked again.")
+        return
+    try:
+        with urllib.request.urlopen(url, timeout=120) as resp:
+            raw = resp.read()
+        got = hashlib.sha256(raw).hexdigest()
+        if got != digest:
+            say("Download refused: its sha256 is %s, the release says %s. Nothing was written." % (got, digest))
+            return
+        unzip_into(raw, VGM_DIR)
+        say("vgmstream saved.")
+    except Exception as exc:  # network and zip errors vary
+        say("Download failed (%s). Unpack %s into %s by hand." % (exc, url, VGM_DIR))
+        return
+    if not shutil.which("ffmpeg"):
+        say("No ffmpeg on PATH: the editor keeps the sounds as WAV files (larger cache). With ffmpeg it keeps Ogg.")
+
+
 def main():
     if sys.version_info < (3, 10):
         sys.exit("Python 3.10 or newer is needed. This is %s." % sys.version.split()[0])
@@ -138,6 +215,8 @@ def main():
         args.append("--open")
     args = [a for a in args if a != "--no-open"]
     offer_live2d(cfg)
+    if "--vgmstream" not in args:
+        offer_vgmstream(cfg)
 
     say("Starting. Page: http://127.0.0.1:4310 (Ctrl+C stops it).")
     env = dict(os.environ, PYTHONUTF8="1")
