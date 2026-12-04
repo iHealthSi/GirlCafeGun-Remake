@@ -47,7 +47,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import moc3_repair  # noqa: E402
+import l2d_bundle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
@@ -1719,8 +1719,8 @@ def l2d_bad(add=None):
                 bad = json.load(fh)
         except ValueError:
             bad = {}
-    if bad.get("repair") != moc3_repair.VERSION:
-        bad = {"repair": moc3_repair.VERSION, "keys": []}
+    if bad.get("repair") != l2d_bundle.VERSION:
+        bad = {"repair": l2d_bundle.VERSION, "keys": []}
     if add and add not in bad["keys"]:
         bad["keys"].append(add)
         os.makedirs(os.path.dirname(f), exist_ok=True)
@@ -1748,11 +1748,27 @@ def l2d_model(girl, clothes, avoid=()):
     return None
 
 
+L2D_TABLES = {}
+
+
+def l2d_tables():
+    """The text tables of setting.u that say what a model idles with (live2d/action, sequence, motions)."""
+    if "t" not in L2D_TABLES:
+        data = game_file("setting.u")
+        t = text_assets(data, "assets/_game/settinggen/live2d/") if data else {}
+        L2D_TABLES["t"] = {"action": t.get("action.txt", ""), "sequence": t.get("sequence.txt", ""),
+                           "motions": t.get("motions.txt", "")}
+    return L2D_TABLES["t"]
+
+
 def l2d_extract(girl, use, have):
+    """Unpacks a model into the cache: model.moc3 (unscrambled), tex<N>.png, start.json (prefab parameter values and
+    part opacities), physics.json, and the clips of the game's idle as mo<N>.json (motion3). meta.json says what
+    plays: idle = steps of weighted clips (as in l2d-viewer catalog.behaviour)."""
     key = "%d_%d" % (girl, use)
     d = os.path.join(WORK, "cache", "l2d", key)
     meta = os.path.join(d, "meta.json")
-    want = [2, moc3_repair.VERSION]
+    want = [3, l2d_bundle.VERSION]
 
     def cached():
         if os.path.exists(meta):
@@ -1773,25 +1789,47 @@ def l2d_extract(girl, use, have):
         if data is None:
             return None
         env = load_env(data)
-        moc = None
-        for o in env.objects:
-            if o.type.name == "MonoBehaviour":
-                raw = o.get_raw_data()
-                i = raw.find(b"MOC3")
-                if i >= 4:
-                    n = struct.unpack_from("<i", raw, i - 4)[0]
-                    if 0 < n <= len(raw) - i and (moc is None or n > len(moc)):
-                        moc = raw[i:i + n]
-        tex = sorted((c, o) for c, o in env.container.items() if o.type.name == "Texture2D" and "texture_" in c)
-        if moc is None or not tex:
+        try:
+            b = l2d_bundle.Bundle(env, "girl%02d/l2d%02d.u" % (girl, use))
+            moc = b.moc3()
+        except l2d_bundle.NoModelError:
             return None
-        moc, notes = moc3_repair.repair_moc(moc, len(tex))
+        tex = sorted((c, o) for c, o in env.container.items() if o.type.name == "Texture2D" and "texture_" in c)
+        if not tex:
+            return None
+        names = set()
+        for o in b.objs:
+            if o.type.name == "AnimationClip":
+                try:
+                    names.add(o.peek_name())
+                except Exception:
+                    names.add(o.read_typetree()["m_Name"])
+        idle = l2d_bundle.idle_steps(girl, use, names, l2d_tables())
+        wanted = sorted({o["clip"] for step in idle for o in step})
+        clips = b.clips(b.paths(), set(wanted)) if wanted else {}
+        idle = [[o for o in step if o["clip"] in clips] for step in idle]
+        idle = [step for step in idle if step]
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "model.moc3"), "wb") as f:
             f.write(moc)
         for n, (_, o) in enumerate(tex):
             o.read().image.save(os.path.join(d, "tex%d.png" % n), "PNG")
-        info = {"v": want, "key": key, "girl": girl, "outfit": use, "textures": len(tex), "mocBytes": len(moc), "repaired": notes}
+        with open(os.path.join(d, "start.json"), "w", encoding="utf-8") as f:
+            json.dump(b.start_values(), f)
+        phys = b.physics()
+        if phys:
+            with open(os.path.join(d, "physics.json"), "w", encoding="utf-8") as f:
+                json.dump(phys, f)
+        files = {}
+        for n, name in enumerate(sorted(clips)):
+            m = clips[name][1]
+            m.pop("_unknownBindings", None)
+            files[name] = "mo%d.json" % n
+            with open(os.path.join(d, files[name]), "w", encoding="utf-8") as f:
+                json.dump(m, f, separators=(",", ":"))
+        info = {"v": want, "key": key, "girl": girl, "outfit": use, "textures": len(tex), "mocBytes": len(moc),
+                "encrypted": bool(getattr(b, "moc_encrypted", False)), "physics": bool(phys), "idle": idle,
+                "clips": files, "warnings": b.warnings}
         with open(meta + ".tmp", "w", encoding="utf-8") as f:
             json.dump(info, f)
         os.replace(meta + ".tmp", meta)
@@ -1858,6 +1896,16 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/l2d-worker.js":
                 with open(os.path.join(HERE, "l2d-worker.js"), "rb") as fh:
                     return self.send(200, fh.read(), "text/javascript; charset=utf-8")
+            if u.path in ("/l2d-live.js", "/l2d-shim.js"):
+                with open(os.path.join(HERE, u.path[1:]), "rb") as fh:
+                    return self.send(200, fh.read(), "text/javascript; charset=utf-8")
+            if u.path.startswith(("/fw/", "/shaders/")):      # the Cubism Web Framework build in work/vendor
+                root = os.path.abspath(os.path.join(WORK, "vendor", "framework" if u.path.startswith("/fw/") else "shaders"))
+                f = os.path.abspath(os.path.join(root, urllib.parse.unquote(u.path.split("/", 2)[2])))
+                if not f.startswith(root + os.sep) or not os.path.isfile(f):
+                    return self.send(404, {"error": "Cubism framework not installed", "file": root})
+                with open(f, "rb") as fh:
+                    return self.send(200, fh.read(), "text/javascript; charset=utf-8" if f.endswith(".js") else "text/plain; charset=utf-8", cache=True)
             if u.path == "/vendor/live2dcubismcore.min.js":
                 if not os.path.exists(CORE_FILE):
                     return self.send(404, {"error": "Live2D runtime not installed", "file": CORE_FILE, "url": CORE_URL})
@@ -1873,13 +1921,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, info) if info else self.send(404, {"error": "no such Live2D model"})
             if u.path == "/api/l2d/file":
                 key, name = q.get("key", [""])[0], q.get("f", [""])[0]
-                if not re.match(r"^\d+_\d+$", key) or not re.match(r"^(model\.moc3|tex\d+\.png)$", name):
+                if not re.match(r"^\d+_\d+$", key) or not re.match(r"^(model\.moc3|start\.json|physics\.json|tex\d+\.png|mo\d+\.json)$", name):
                     return self.send(400, {"error": "bad file"})
                 f = os.path.join(WORK, "cache", "l2d", key, name)
                 if not os.path.exists(f):
                     return self.send(404, {"error": "not extracted"})
                 with open(f, "rb") as fh:
-                    return self.send(200, fh.read(), "image/png" if name.endswith(".png") else "application/octet-stream", cache=True)
+                    return self.send(200, fh.read(), "image/png" if name.endswith(".png") else "application/json" if name.endswith(".json") else "application/octet-stream", cache=True)
             if u.path == "/api/search":
                 return self.send(200, search(self.store, q.get("q", [""])[0]))
             if u.path == "/api/gcg1/l2d":

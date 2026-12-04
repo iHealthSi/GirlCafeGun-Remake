@@ -84,7 +84,7 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
   second column, and the Line panel shows it above the text box.
 - Pictures are layers with the script's stacking order, zoom, position and pan time. Three checkboxes switch them:
   **backgrounds**, **CG and pictures** (CG illustrations, card art, boss and NPC art, overlays) and **characters**
-  (Live2D models).
+  (Live2D models, playing their idle).
 - **GCG-1** (with `--gcg1`): every text of the 2017 client, in the game's own order: the main story (scene before
   and after each stage, and the lines during a stage), the chapter and stage texts, the girl stories, the cafe, the
   special stories, the in-stage lines, then the UI, item, skill and character tables, the other tables, the Lua and
@@ -96,7 +96,7 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
   expression of each line; the 2017 client's own Live2D runtime computed those poses (`gcg1.py art`). No motion and
   no clipping masks.
 
-Not shown: character motions and expressions, effects, voice, music and video (music and video show as a cue name).
+Not shown: character expressions and touch reactions (a Remake character plays its idle only), effects, voice, music and video (music and video show as a cue name).
 
 How a line gets its text: a script line is `call set_speaker_and_play1 (<speaker>, mytext, <key>)`, and `<key>` is
 looked up in the language table of `lang.u` (one `FileLangContent` object with a key array and a value array).
@@ -117,27 +117,40 @@ or of an `--official` table is the Chinese line; the Line panel names the file i
 ## Characters need the Live2D runtime
 
 The models are Live2D Cubism 3 files (`l2d/girlNN/l2dNN.u`). The page draws them with the official Live2D Cubism
-Core. Live2D's licence does not allow that file in a public repository, so put it here yourself:
+Core, and plays them with the Cubism Web Framework. Live2D's licence does not allow these files in a public
+repository, so put them here yourself:
 
     tools/story-editor/work/vendor/live2dcubismcore.min.js
     (from https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js)
+    tools/story-editor/work/vendor/framework/   and   tools/story-editor/work/vendor/shaders/
+    (the build of the Cubism Web Framework that tools/l2d-viewer makes: `python tools/l2d-viewer/l2d_viewer.py setup
+    --framework-src <CubismWebFramework clone>/src`, then copy its `work/vendor/framework` and `work/vendor/shaders`)
 
-`start.py` offers to download it on the first run (your choice is remembered in `work/config.json`). Without the
-file the tool works, and the characters checkbox does nothing.
+`start.py` offers to download the Core on the first run (your choice is remembered in `work/config.json`). Without
+the Core the tool works, and the characters checkbox does nothing. With the Core but without the framework, a
+character stands in its start pose (no motion).
 
-- Characters are drawn once in their default pose, with the eyes open, at the script's position and size. The
-  **size** and **height** sliders correct the placement (the screen mapping is a guess: one model unit = scale/10 of
-  the screen height).
-- **Model repair.** The model files of the game hold about 6 to 14 values each that cannot be right (a flag that is
-  13, a begin index outside its table, a count that runs into the next slice, a triangle index beyond its mesh). The
-  current runtime crashes or hangs on them. `moc3_repair.py` works out the right value from the redundancy of the
-  format (a begin index is the end of the slice before it; an object has one keyform for every combination of the
-  keys of its parameters) and fixes the copy in the cache, never the game file. The changes are listed in
-  `work/cache/l2d/<model>/meta.json` (`repaired`). `python tools/story-editor/moc3_repair.py <in.moc3> [<out.moc3>]`
-  runs it on one file.
-- The runtime works in a web worker with a 12 s limit. When it still fails on a model, or the outfit is in no bundle,
-  the nearest other outfit of the same character stands in (the tooltip of the character says so). Outfit 0 never
-  stands in: it is the bare base body.
+- **As in the game.** A character is drawn the way tools/l2d-viewer draws it (its README, "How it works", has the
+  reasons):
+  - The game scrambles its moc3 files (`CubismMoc.encrypt`: byte p is swapped with byte p + 4072 for every
+    p = 4082 + 8154 k). `l2d_bundle.py` undoes it, so the file is the clean moc3 byte for byte.
+  - The start state is the prefab's `CubismParameter.Value` and `CubismPart.Opacity` (`start.json` in the cache),
+    not the moc3 defaults. Parts the prefab hides stay hidden.
+  - The clipping masks get one mask buffer for every 36 mask contexts.
+  - The character plays the idle of the game tables (`live2d/action.txt` row `loop_day`, then `sequence.txt` and
+    `motions.txt` of `setting.u`; same rules as `tools/l2d-viewer/catalog.py`): one weighted pick per step, 0.3 s
+    cross-fades, with the hair physics. A model with no table row plays its `_stand` clip.
+- All live characters draw into one shared WebGL canvas (1024 x 1024 px at most per model) at 30 pictures a second,
+  and only while the page is visible and a layer shows them. At most 8 models stay loaded; older ones that no layer
+  shows are dropped and load again from `work/cache` when needed.
+- Characters are placed at the script's position and size. The **size** and **height** sliders correct the
+  placement (the screen mapping is a guess: one model unit = scale/10 of the screen height). The place is the
+  drawn box of the first frame; the picture has a margin around it for hair and tails.
+- GCG-1 characters (Cubism 2) are still pictures, drawn by `drawL2d` from the meshes of `gcg1.py art`.
+- When the framework fails on a model, the model stands in its start pose; when the runtime fails on that too, or
+  the outfit is in no bundle, the nearest other outfit of the same character stands in (the tooltip of the
+  character says so). Outfit 0 never stands in: it is the bare base body. The failed models are remembered in
+  `work/cache/l2d-bad.json` for the version of `l2d_bundle.py`.
 
 ## Data
 
@@ -161,4 +174,9 @@ file the tool works, and the characters checkbox does nothing.
   and 89 GirlMsg rows with text (152 have text in no table), every speaker named, 163 main stages with stage talk, 683
   private chats (every branch row follows its reply, every chat ends), 281 moments, stickers, EN / CN, edit,
   revert, search. The `setting.u` of the 0.1.3 APK: 793 StoryMsg rows, 241 GirlMsg rows, 683 chats, 287 moments.
-- Not tested: the `com.u` and the data packs of 0.1.3, and the 162 less used character models.
+- Characters (2026-12-04, English 1.0.9 data): the 165 character models (girl, outfit) that the main-story and event
+  scenes use: 160 load, 156 of them in their own outfit and live; 5 have no bundle in the data (girls 122, 123, 125,
+  127, 128). Before the move to the viewer's method (a guessed moc3 repair), two more models failed and a stand-in
+  outfit took their place, and faces showed wrong pieces. The unscrambling has a test that needs no game data:
+  `python -I tools/story-editor/test_l2d_bundle.py`.
+- Not tested: the `com.u` and the data packs of 0.1.3.

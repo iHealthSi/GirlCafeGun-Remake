@@ -100,7 +100,7 @@ main{display:grid;grid-template-columns:1fr 384px;min-height:0;min-width:0}
 #stage{position:relative;width:100%;max-width:1100px;aspect-ratio:16/9;background:#0b0c0f;border-radius:var(--r-card);
   overflow:hidden;box-shadow:0 0 0 1px var(--line),0 8px 24px rgba(0,0,0,.4);cursor:pointer;user-select:none;flex:none;container-type:size}
 #layers{position:absolute;inset:0;overflow:hidden;z-index:0;isolation:isolate}
-#layers img{position:absolute;left:50%;top:50%;max-width:none;pointer-events:none}
+#layers img,#layers canvas{position:absolute;left:50%;top:50%;max-width:none;pointer-events:none}
 #stage:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.05) 45%,rgba(0,0,0,.6));pointer-events:none}
 #sttitle{position:absolute;left:16px;top:16px;z-index:2;display:flex;align-items:center;gap:8px;background:rgba(10,12,16,.76);border-radius:8px;padding:4px 12px;font-size:14px;font-weight:500}
 #sttitle:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
@@ -293,7 +293,7 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
         <div class="opts">
           <label title="Full-screen scene backgrounds"><input type="checkbox" id="optBg" checked> Backgrounds</label>
           <label title="CG illustrations and other pictures the scene shows, with their zoom and position"><input type="checkbox" id="optCg" checked> CG and pictures</label>
-          <label title="Live2D characters in their default pose (no motion, no expression)"><input type="checkbox" id="optCh" checked> Characters</label>
+          <label title="Live2D characters: they play the idle of the game (needs the Cubism framework in work/vendor, see README; without it they stand in their start pose)"><input type="checkbox" id="optCh" checked> Characters</label>
           <label title="Character size">Size <input type="range" id="chSize" min="40" max="200" value="100"></label>
           <label title="Character height on the screen">Height <input type="range" id="chShift" min="-60" max="60" value="0"></label>
           <label><input type="checkbox" id="optType" checked> Typewriter</label>
@@ -648,16 +648,41 @@ function applyImg(st) {
 // size in pixels of a 1280x720 screen (how the scripts place a full-screen CG: scale 1.6 with position 0.6 0.6).
 const BAD_IMG = new Set();
 
-// ---------------------------------------------------------------- Live2D characters (default pose, drawn once per model)
-const L2D = {core: null, models: new Map(), queue: Promise.resolve()};
+// ---------------------------------------------------------------- Live2D characters
+// Cubism 3 models (Remake): the Cubism framework plays the idle of the game ("live", l2d-live.js). Without the
+// framework in work/vendor, or when it fails on a model, the model stands in its start pose, drawn once ("still").
+// GCG-1 (Cubism 2) characters are always still: g1Model below.
+const L2D = {models: new Map(), queue: Promise.resolve()};
 function l2dModel(girl, clothes) {
   const k = girl + "_" + clothes;
   if (!L2D.models.has(k)) {
-    const job = L2D.queue.then(() => buildL2d(girl, clothes)).catch(e => { console.warn("Live2D model " + k + ": " + e.message); return null; });
+    const job = L2D.queue.then(() => buildL2d(girl, clothes)).then(m => { if (m && m.live) trackLive(k, m); return m; })
+      .catch(e => { console.warn("Live2D model " + k + ": " + e.message); return null; });
     L2D.queue = job;
     L2D.models.set(k, job);
   }
   return L2D.models.get(k);
+}
+// a live model holds its textures on the graphics card: keep few, drop the oldest ones no layer shows (they load again)
+const LIVE_KEEP = 8;
+function trackLive(k, m) {
+  const list = L2D.liveList || (L2D.liveList = []);
+  list.push({k: k, m: m});
+  for (let i = 0; list.length > LIVE_KEEP && i < list.length;) {
+    if (list[i].m.live.shown()) { i++; continue; }
+    list[i].m.live.dispose(); L2D.models.delete(list[i].k); list.splice(i, 1);
+  }
+}
+function loadScript(src) {
+  return new Promise((ok, no) => { const e = document.createElement("script"); e.src = src; e.onload = ok; e.onerror = () => no(new Error("missing " + src)); document.head.appendChild(e); });
+}
+// the Cubism Core and framework in the page itself: -> module, or "nocore" (no Core file), or null (no framework)
+async function liveLib() {
+  if (!L2D.lib) L2D.lib = (async () => {
+    try { await loadScript("/vendor/live2dcubismcore.min.js"); } catch (e) { return "nocore"; }
+    try { await loadScript("/l2d-shim.js"); return await import("/l2d-live.js"); } catch (e) { console.warn("Live2D framework: " + e.message); return null; }
+  })();
+  return L2D.lib;
 }
 async function buildL2d(girl, clothes) {
   if (L2D.off) return null;
@@ -667,13 +692,23 @@ async function buildL2d(girl, clothes) {
     if (!r.ok) return null;
     const info = await r.json();
     const file = f => "/api/l2d/file?key=" + info.key + "&f=" + f;
-    const moc = await (await fetch(file("model.moc3"))).arrayBuffer();
-    const data = await l2dMeshes(moc);
-    if (data === "nocore") {
+    const lib = await liveLib();
+    if (lib === "nocore") {
       L2D.off = true;
       toast("Characters are off: the Live2D runtime file is not in work/vendor (see README).", 7000);
       return null;
     }
+    if (lib) {
+      try {
+        const live = await lib.loadLive(info, file);
+        return {live: live, bw: live.bw, bh: live.bh, cx: live.cx, cy: live.cy, standin: info.standin, outfit: info.outfit};
+      } catch (e) { console.warn("Live2D model " + info.key + " (live): " + e.message + "; trying the still picture"); }
+    }
+    const moc = await (await fetch(file("model.moc3"))).arrayBuffer();
+    const start = await (await fetch(file("start.json"))).json();
+    const first = info.idle && info.idle[0] && info.idle[0][0] && info.clips[info.idle[0][0].clip];
+    const clip = first ? await (await fetch(file(first))).json() : null;
+    const data = await l2dMeshes(moc, start, clip);
     if (!data.ok) { console.warn("Live2D model " + info.key + ": " + data.error); avoid.push(info.outfit); continue; }
     const imgs = [];
     for (let i = 0; i < info.textures; i++) imgs.push(await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error("texture")); im.src = file("tex" + i + ".png"); }));
@@ -715,7 +750,7 @@ async function buildG1(npc, exp) {
   return out;
 }
 // the runtime works in a worker: a model file it cannot take ends there, not in the page
-function l2dMeshes(moc) {
+function l2dMeshes(moc, start, clip) {
   return new Promise(done => {
     let w;
     try { w = new Worker("/l2d-worker.js"); } catch (e) { done({ok: false, error: e.message}); return; }
@@ -723,9 +758,9 @@ function l2dMeshes(moc) {
     w.onmessage = e => { clearTimeout(timer); w.terminate(); done(e.data); };
     w.onerror = e => {
       clearTimeout(timer); w.terminate();
-      done(/importScripts|NetworkError|Failed to load/i.test(e.message || "") ? "nocore" : {ok: false, error: e.message || "worker error"});
+      done({ok: false, error: e.message || "worker error"});
     };
-    w.postMessage({moc: moc}, [moc]);
+    w.postMessage({moc: moc, start: start, clip: clip}, [moc]);
   });
 }
 function l2dProgram(gl) {
@@ -832,8 +867,7 @@ async function drawL2d(dr, imgs) {
     const cw = x1 - x0, chh = y1 - y0;
     const out = document.createElement("canvas"); out.width = cw; out.height = chh;
     out.getContext("2d").drawImage(cv, x0, H - y1, cw, chh, 0, 0, cw, chh);
-    const blob = await new Promise(ok => out.toBlob(ok, "image/png"));
-    return {url: URL.createObjectURL(blob), px: [cw, chh], drawn: order.length, flip: flip,
+    return {canvas: out, px: [cw, chh], drawn: order.length, flip: flip,
             cx: fx0 + (x0 + x1) / 2 / W * fw, cy: fy0 + (y0 + y1) / 2 / H * fh, bw: cw / W * fw, bh: chh / H * fh};
   } finally { const lose = gl.getExtension("WEBGL_lose_context"); if (lose) lose.loseContext(); }
 }
@@ -854,7 +888,7 @@ function renderLayers() {
   want.forEach((im, k) => {
     let el = [...box.children].find(e => e.dataset.k === k);
     if (!el) {
-      el = document.createElement("img");
+      el = document.createElement(im.l2d || im.g1 ? "canvas" : "img");
       el.dataset.k = k; el.alt = ""; el.draggable = false;
       el.onload = () => placeLayer(el);
       if (im.l2d || im.g1) {
@@ -862,9 +896,12 @@ function renderLayers() {
         const bad = im.g1 ? "g1:" + im.g1.join(":") : "l2d:" + im.l2d.join(":");
         (im.g1 ? g1Model(im.g1[0], im.g1[1]) : l2dModel(im.l2d[0], im.l2d[1])).then(m => {
           if (!m) { BAD_IMG.add(bad); el.remove(); return; }
-          el._l2d = m; el.src = m.url;
+          el._l2d = m;
+          if (m.live) m.live.attach(el);                       // the framework draws the idle into this canvas
+          else { el.width = m.canvas.width; el.height = m.canvas.height; el.getContext("2d").drawImage(m.canvas, 0, 0); }
           el.title = im.g1 ? im.g1[0] + (m.exp ? " · " + m.exp : im.g1[1] ? " · expression " + im.g1[1] + " is not in the model: default pose" : "") :
             m.standin ? "outfit " + im.l2d[1] + " is not in the bundles; outfit " + m.outfit + " stands in" : "";
+          placeLayer(el);
         });
       } else {
         el.onerror = () => { BAD_IMG.add(im.p); el.remove(); };
@@ -880,7 +917,7 @@ function placeLayer(el) {
   const sc = im.s == null ? 1 : im.s, x = im.x || 0, y = im.y || 0;
   if (im.l2d || im.g1) {
     // one model unit = scale/10 of the screen height (the game camera shows 10 units) - a guess; the two sliders correct it
-    const m = el._l2d; if (!m || !el.naturalWidth) return;
+    const m = el._l2d; if (!m || !el.width) return;
     const u = sc * 10 * (m.k || 1) * (+$("#chSize").value / 100), shift = -(+$("#chShift").value);
     el.style.visibility = "visible"; el.style.height = (m.bh * u) + "cqh"; el.style.width = "auto";
     el.style.zIndex = Math.round(im.o || 0) * 1000 + (im.seq % 1000);
@@ -1105,7 +1142,7 @@ $("#next").onclick = next; $("#back").onclick = back; $("#restart").onclick = ()
 $("#optBg").onchange = () => { renderLayers(); try { localStorage.setItem("gcg-story-bg", $("#optBg").checked ? "1" : "0"); } catch (e) {} };
 $("#optCg").onchange = () => { renderLayers(); try { localStorage.setItem("gcg-story-cg", $("#optCg").checked ? "1" : "0"); } catch (e) {} };
 $("#optCh").onchange = () => { renderLayers(); try { localStorage.setItem("gcg-story-ch", $("#optCh").checked ? "1" : "0"); } catch (e) {} };
-["chSize", "chShift"].forEach(id => { $("#" + id).oninput = () => { document.querySelectorAll("#layers img").forEach(placeLayer); try { localStorage.setItem("gcg-story-" + id, $("#" + id).value); } catch (e) {} }; });
+["chSize", "chShift"].forEach(id => { $("#" + id).oninput = () => { document.querySelectorAll("#layers img,#layers canvas").forEach(placeLayer); try { localStorage.setItem("gcg-story-" + id, $("#" + id).value); } catch (e) {} }; });
 $("#script").onclick = e => { const r = e.target.closest(".row[data-k]"); if (r) select(r.dataset.k); };
 $("#script").ondblclick = e => { const r = e.target.closest(".row[data-k]"); if (r) { setMode("play"); if (isThread()) scrollThread(r.dataset.k); else jumpTo(r.dataset.k); } };
 $("#save").onclick = save; $("#revert").onclick = revert;
