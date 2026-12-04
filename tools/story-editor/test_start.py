@@ -96,5 +96,43 @@ class Download(unittest.TestCase):
         start.offer_vgmstream({})
 
 
+class Gcg1(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        self.saved = (start.WORK, start.CONFIG, builtins.input)
+        start.WORK, start.CONFIG = d / "work", d / "work" / "config.json"
+        self.apk = d / "game.apk"
+        with zipfile.ZipFile(self.apk, "w") as z:
+            z.writestr("AndroidManifest.xml", b"")
+
+    def tearDown(self):
+        start.WORK, start.CONFIG, builtins.input = self.saved
+        self.tmp.cleanup()
+
+    def test_apk_passed_on(self):
+        builtins.input = lambda prompt="": '"%s"' % self.apk
+        self.assertEqual(start.offer_gcg1({}, ["--open"]), ["--open", "--gcg1-apk", str(self.apk.resolve())])
+
+    def test_skip_remembered(self):
+        builtins.input = lambda prompt="": ""
+        cfg = {}
+        self.assertEqual(start.offer_gcg1(cfg, []), [])
+        self.assertEqual(cfg, {"gcg1": "no"})
+        builtins.input = lambda prompt="": self.fail("asked")
+        start.offer_gcg1(cfg, [])
+
+    def test_not_an_apk(self):
+        builtins.input = lambda prompt="": str(start.HERE / "start.py")
+        self.assertEqual(start.offer_gcg1({}, []), [])
+
+    def test_flag_or_known_apk_not_asked(self):
+        builtins.input = lambda prompt="": self.fail("asked")
+        self.assertEqual(start.offer_gcg1({}, ["--gcg1-apk", "x"]), ["--gcg1-apk", "x"])
+        (start.WORK / "gcg1").mkdir(parents=True)
+        (start.WORK / "gcg1" / "source.json").write_text("{}")
+        self.assertEqual(start.offer_gcg1({}, []), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1192,13 +1192,16 @@ function toggleMute() {
 // ---------------------------------------------------------------- unpack dialog
 const UK_LABEL = {pictures: ["Pictures", "backgrounds, CGs and other pictures of the scenes"],
                   characters: ["Characters", "Live2D models of the scenes"],
-                  audio: ["Music and sounds", "every music and sound cue, decoded for the browser"]};
-let ukTimer = null;
+                  audio: ["Music and sounds", "every music and sound cue, decoded for the browser"],
+                  gcg1: ["GCG-1", "from your copy of the 2017 APK: text, our English, pictures, music and characters"]};
+let ukTimer = null, ukWasRunning = "";
 function ukRender(r) {
   const job = r.job, run = job.state === "running";
-  $("#ukRows").innerHTML = Object.keys(UK_LABEL).map(k => {
-    const c = r.kinds[k] || {total: 0, done: 0};
-    return '<div class="uk"><div><b>' + UK_LABEL[k][0] + "</b> · " + c.done + " of " + c.total + " unpacked<small>" + esc(UK_LABEL[k][1]) + (c.note ? " · " + esc(c.note) : "") + "</small></div>" +
+  if (ukWasRunning === "gcg1" && !run) gcg1Landed(job);
+  ukWasRunning = run ? job.kind : "";
+  $("#ukRows").innerHTML = Object.keys(UK_LABEL).filter(k => r.kinds[k]).map(k => {
+    const c = r.kinds[k];
+    return '<div class="uk"><div><b>' + UK_LABEL[k][0] + "</b> · " + c.done + " of " + c.total + " " + (c.unit || "unpacked") + "<small>" + esc(UK_LABEL[k][1]) + (c.note ? " · " + esc(c.note) : "") + "</small></div>" +
       '<button data-uk="' + k + '" data-act="start"' + (run ? " disabled" : "") + ">" + (c.done >= c.total && c.total ? "Check again" : "Unpack missing") + "</button>" +
       '<button data-uk="' + k + '" data-act="clear"' + (run ? " disabled" : "") + ' title="Delete this editor\'s unpacked files of this kind">Clear</button></div>';
   }).join("");
@@ -1215,6 +1218,21 @@ function ukRender(r) {
   if (run && $("#unpack").open) ukTimer = setTimeout(ukPoll, 800);
 }
 async function ukPoll() { try { ukRender(await api("/api/unpack")); } catch (e) { $("#ukJob").textContent = "Cannot read the unpack state: " + e.message; } }
+// GCG-1: the server unpacks the user's APK in the background (at start or from the dialog); the tab comes when it lands
+async function gcg1Landed(job) {
+  try { await loadNav(); } catch (e) { return; }
+  const n = (S.nav.gcg1 || []).length;
+  toast(n ? "GCG-1 is unpacked: see the tab GCG-1." : "GCG-1 unpack " + job.state + (job.errors.length ? ": " + job.errors[job.errors.length - 1] : ""), 8000);
+}
+async function gcg1Watch() {
+  let job;
+  try { job = (await api("/api/unpack")).job; } catch (e) { return; }
+  if (job.state === "running" && job.kind === "gcg1") {
+    if (job.done >= 3 && !(S.nav.gcg1 || []).length) { try { await loadNav(); } catch (e) {} }   // text and English are in
+    return setTimeout(gcg1Watch, 4000);
+  }
+  if (!$("#unpack").open) gcg1Landed(job);
+}
 
 // ---------------------------------------------------------------- editor
 function select(key, fromPlay) {
@@ -1320,8 +1338,14 @@ $("#ukClose").onclick = () => { $("#unpack").close(); clearTimeout(ukTimer); };
 $("#ukStop").onclick = async () => { try { await api("/api/unpack", {action: "stop"}); } catch (e) {} ukPoll(); };
 $("#ukRows").onclick = async e => {
   const b = e.target.closest("button[data-uk]"); if (!b) return;
-  if (b.dataset.act === "clear" && !confirm("Delete the unpacked " + UK_LABEL[b.dataset.uk][0].toLowerCase() + " of this editor? They are unpacked again when a scene needs them.")) return;
-  try { ukRender(await api("/api/unpack", {kind: b.dataset.uk, action: b.dataset.act})); if (b.dataset.uk === "audio") { AU.buf.clear(); AU.failed.clear(); } }
+  const g1 = b.dataset.uk === "gcg1";
+  if (b.dataset.act === "clear" && !confirm(g1 ? "Delete everything this editor unpacked from your GCG-1 APK (work/gcg1)? Unpack it again to get it back." :
+    "Delete the unpacked " + UK_LABEL[b.dataset.uk][0].toLowerCase() + " of this editor? They are unpacked again when a scene needs them.")) return;
+  try {
+    ukRender(await api("/api/unpack", {kind: b.dataset.uk, action: b.dataset.act}));
+    if (b.dataset.uk === "audio" || g1) { AU.buf.clear(); AU.failed.clear(); }
+    if (g1 && b.dataset.act === "clear") await loadNav();
+  }
   catch (e) { toast("Unpack: " + e.message, 6000); }
 };
 $("#script").ondblclick = e => { const r = e.target.closest(".row[data-k]"); if (r) { setMode("play"); if (isThread()) scrollThread(r.dataset.k); else jumpTo(r.dataset.k); } };
@@ -1374,6 +1398,7 @@ window.addEventListener("beforeunload", e => {
   try {
     await loadNav();
     if (S.nav.audio && !S.nav.audio.ok) { AU.off = S.nav.audio.why; auShowWhy(); }
+    if (S.nav.gcg1Unpack) { toast("GCG-1: unpacking your APK in the background. The tab GCG-1 comes when it is in.", 8000); gcg1Watch(); }
     let lang = null; try { lang = localStorage.getItem("gcg-story-lang"); } catch (e) {}
     if (lang === "zh") setLang("zh");
     let last = null; try { last = localStorage.getItem("gcg-story-last"); } catch (e) {}

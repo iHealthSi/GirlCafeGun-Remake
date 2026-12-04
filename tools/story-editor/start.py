@@ -7,7 +7,8 @@ Run it (or double-click start.cmd). It does everything the first time:
   3. asks for the game data folder once and remembers it (work/config.json),
   4. offers to download the Live2D runtime once (needed only to draw characters),
   5. offers to download vgmstream once (needed only to play the game's music and sounds),
-  6. starts the editor and opens the page.
+  6. asks once for your copy of the 2017 client's APK (GCG-1; optional: without it the editor hides GCG-1),
+  7. starts the editor and opens the page.
 Next runs skip every step that is already done. Extra options go to story_editor.py
 (for example: --official <lang.u> --rebuild --port 4311). Nothing outside work/ is written.
 """
@@ -197,6 +198,31 @@ def offer_vgmstream(cfg):
         say("No ffmpeg on PATH: the editor keeps the sounds as WAV files (larger cache). With ffmpeg it keeps Ogg.")
 
 
+def offer_gcg1(cfg, args):
+    """GCG-1 (the 2017 client) is optional: asks once for the user's own APK; the editor remembers it."""
+    if any(a in ("--gcg1-apk", "--gcg1") or a.startswith(("--gcg1-apk=", "--gcg1=")) for a in args):
+        return args
+    if cfg.get("gcg1") == "no" or (WORK / "gcg1" / "source.json").exists() \
+            or not (HERE.parent / "gcg1" / "gcg1.py").is_file():
+        return args
+    say("Optional: the tab GCG-1 shows the 2017 client (CN 1.12.1) with our English, its pictures, music and")
+    say("characters. It needs your own copy of that APK; the editor unpacks it into work/gcg1.")
+    try:
+        text = input("GCG-1 APK (Enter to skip): ").strip().strip('"')
+    except EOFError:
+        text = ""
+    if not text:
+        cfg["gcg1"] = "no"
+        save_config(cfg)
+        say("Skipped. Start with --gcg1-apk <file> later, or delete work/config.json to be asked again.")
+        return args
+    f = Path(text).expanduser()
+    if not f.is_file() or not zipfile.is_zipfile(f):
+        say("Not an APK: %s. Skipped this time." % f)
+        return args
+    return args + ["--gcg1-apk", str(f.resolve())]
+
+
 def main():
     if sys.version_info < (3, 10):
         sys.exit("Python 3.10 or newer is needed. This is %s." % sys.version.split()[0])
@@ -217,6 +243,8 @@ def main():
     offer_live2d(cfg)
     if "--vgmstream" not in args:
         offer_vgmstream(cfg)
+    if "--export" not in args:
+        args = offer_gcg1(cfg, args)
 
     say("Starting. Page: http://127.0.0.1:4310 (Ctrl+C stops it).")
     env = dict(os.environ, PYTHONUTF8="1")
