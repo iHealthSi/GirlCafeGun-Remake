@@ -13,6 +13,7 @@ Decoding: vgmstream-cli (Wwise Vorbis and FSB5) writes WAV; ffmpeg, when given, 
 """
 import os
 import struct
+import subprocess
 
 PLAY_ACTION = 0x0403                       # CAkActionPlay
 FOLLOW_TYPES = {2, 5, 6, 9, 10, 11, 12, 13}  # Sound, RanSeq, Switch, Layer, MusicSegment, MusicTrack, MusicSwitch, MusicRanSeq
@@ -230,13 +231,56 @@ class AudioIndex:
     wem(source_id) -> bytes of "<source_id>.wem" (source_id an int), or None."""
 
     def __init__(self, data_dir, load_bundle=None):
-        raise NotImplementedError
+        self._data_dir = data_dir
+        self._load_bundle = load_bundle if load_bundle is not None else bundle_assets
+        self._loose = None
+        self._bundles = None
+
+    def _list_loose(self):
+        if self._loose is None:
+            self._loose = {}
+            aa = os.path.join(self._data_dir, "AutoAudio", "Android")
+            try:
+                for f in os.listdir(aa):
+                    p = os.path.join(aa, f)
+                    if os.path.isfile(p) and f.lower().endswith((".bnk", ".wem")):
+                        with open(p, "rb") as fh:
+                            self._loose[f.lower()] = fh.read()
+            except OSError:
+                pass
+        return self._loose
+
+    def _load_bundles(self):
+        if self._bundles is not None:
+            return
+        self._bundles = {}
+        root = os.path.join(self._data_dir, "wwisedata")
+        paths = []
+        for dirpath, dirnames, filenames in os.walk(root):
+            for f in filenames:
+                if f.lower().endswith(".u"):
+                    paths.append(os.path.join(dirpath, f))
+        for p in sorted(paths):
+            for name, data in self._load_bundle(p).items():
+                key = name.lower()
+                if key not in self._bundles:
+                    self._bundles[key] = data
 
     def bank(self, name):
-        raise NotImplementedError
+        want = "{}.bnk".format(name.lower())
+        loose = self._list_loose()
+        if want in loose:
+            return loose[want]
+        self._load_bundles()
+        return self._bundles.get(want)
 
     def wem(self, source_id):
-        raise NotImplementedError
+        want = "{}.wem".format(source_id)
+        loose = self._list_loose()
+        if want in loose:
+            return loose[want]
+        self._load_bundles()
+        return self._bundles.get(want)
 
 
 def decode(src, out_base, vgmstream, ffmpeg=None, ext=".wem"):
@@ -249,4 +293,39 @@ def decode(src, out_base, vgmstream, ffmpeg=None, ext=".wem"):
     The input file is deleted in every case, also on error. A run that exits non-zero, or that leaves no output file
     -> RuntimeError whose message holds the last 500 characters of that run's stderr; then no .wav or .ogg is left
     behind. Runs use subprocess.run with capture_output=True and no shell."""
-    raise NotImplementedError
+    input_path = out_base + ext
+    folder = os.path.dirname(out_base)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with open(input_path, "wb") as f:
+        f.write(src)
+
+    def stderr_text(r):
+        return r.stderr.decode("utf-8", "replace")[-500:]
+
+    try:
+        wav = out_base + ".wav"
+        cmd = [vgmstream] if isinstance(vgmstream, str) else list(vgmstream)
+        r = subprocess.run(cmd + ["-o", wav, input_path], capture_output=True)
+        if r.returncode != 0 or not os.path.exists(wav):
+            raise RuntimeError(stderr_text(r))
+        if ffmpeg is not None:
+            ogg = out_base + ".ogg"
+            fcmd = [ffmpeg] if isinstance(ffmpeg, str) else list(ffmpeg)
+            r = subprocess.run(fcmd + ["-y", "-loglevel", "error", "-i", wav,
+                                      "-c:a", "libvorbis", "-q:a", "5", ogg],
+                               capture_output=True)
+            if r.returncode != 0 or not os.path.exists(ogg):
+                raise RuntimeError(stderr_text(r))
+            os.remove(wav)
+            return ogg
+        return wav
+    except Exception:
+        for e in (".wav", ".ogg"):
+            p = out_base + e
+            if os.path.exists(p):
+                os.remove(p)
+        raise
+    finally:
+        if os.path.exists(input_path):
+            os.remove(input_path)
