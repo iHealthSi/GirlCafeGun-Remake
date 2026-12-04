@@ -592,6 +592,8 @@ function renderScript() {
         h += '<div class="row note"><span></span><span>jump</span><span>go to section ' + esc(st.to) + "</span></div>";
       } else if (st.t === "img" && st.op === "load" && st.l2d) {
         h += '<div class="row note"><span></span><span>character</span><span>Live2D model ' + esc(st.l2d[0]) + ", outfit " + esc(st.l2d[1]) + " (" + esc(st.n) + ")</span></div>";
+      } else if (st.t === "img" && st.op === "load" && st.g1) {
+        h += '<div class="row note"><span></span><span>character</span><span>' + esc(st.g1[0]) + (st.g1[1] ? ", expression " + esc(st.g1[1]) : "") + " (" + esc(st.n) + ")</span></div>";
       } else if (st.t === "img" && st.op === "load") {
         h += '<div class="row note"><span></span><span>image</span><span>' + esc(st.p) + (st.full ? " (full screen)" : "") + "</span></div>";
       } else if (st.t === "note") {
@@ -635,7 +637,7 @@ function restore(sn) { Object.assign(S.p, {sec: sn.sec, idx: sn.idx, imgs: JSON.
 function applyImg(st) {
   const p = S.p;
   if (st.op === "load") {
-    p.imgs[st.n] = {p: st.p, l2d: st.l2d, full: !!st.full, vis: true, seq: ++p.seq, o: st.o, s: st.s, x: st.x, y: st.y, w: st.w, h: st.h};
+    p.imgs[st.n] = {p: st.p, l2d: st.l2d, g1: st.g1, full: !!st.full, vis: true, seq: ++p.seq, o: st.o, s: st.s, x: st.x, y: st.y, w: st.w, h: st.h};
   } else if (p.imgs[st.n]) {
     const im = p.imgs[st.n];
     if (st.op === "attr") { ["o", "s", "x", "y", "w", "h"].forEach(k => { if (st[k] != null) im[k] = st[k]; }); im.d = st.d || 0; }
@@ -680,6 +682,37 @@ async function buildL2d(girl, clothes) {
     return out;
   }
   return null;
+}
+// ---------------------------------------------------------------- GCG-1 characters (Cubism 2)
+// gcg1.py art ran the 2017 client's own Live2D runtime: its draw calls of one expression come as meshes, drawn here
+// like a Cubism 3 model. Canvas pixels (y down) -> units: the canvas is 10 units high, its centre at 0,0.
+function g1Model(npc, exp) {
+  const k = "g1:" + npc + ":" + exp;
+  if (!L2D.models.has(k)) {
+    const job = L2D.queue.then(() => buildG1(npc, exp)).catch(e => { console.warn("GCG-1 character " + k + ": " + e.message); return null; });
+    L2D.queue = job;
+    L2D.models.set(k, job);
+  }
+  return L2D.models.get(k);
+}
+async function buildG1(npc, exp) {
+  const r = await fetch("/api/gcg1/l2d?npc=" + encodeURIComponent(npc) + "&exp=" + encodeURIComponent(exp));
+  if (!r.ok) return null;
+  const d = await r.json(), W = d.base.canvas[0], H = d.base.canvas[1], ppu = H / 10, ms = d.base.meshes;
+  const dr = {count: d.pose.draws.length, canvas: {w: W, h: H, ppu: ppu, ox: W / 2, oy: H / 2}, indices: [], dynamicFlags: [],
+              opacities: [], textureIndices: [], uvs: [], positions: [], renderOrders: [], constantFlags: [], maskCounts: [], masks: []};
+  d.pose.draws.forEach(([id, op, pts], i) => {
+    const m = ms[id], pos = new Float32Array(pts.length);
+    for (let j = 0; j < pts.length; j += 2) { pos[j] = (pts[j] - W / 2) / ppu; pos[j + 1] = (H / 2 - pts[j + 1]) / ppu; }
+    dr.indices.push(new Uint16Array(m.idx)); dr.uvs.push(new Float32Array(m.uv)); dr.positions.push(pos);
+    dr.dynamicFlags.push(1); dr.opacities.push(op); dr.textureIndices.push(m.tex); dr.renderOrders.push(i);
+    dr.constantFlags.push(m.blend === 1 ? 1 : m.blend === 2 ? 2 : 0); dr.maskCounts.push(0); dr.masks.push([]);   // Cubism 2: 1 screen, 2 multiply
+  });
+  const imgs = [];
+  for (let i = 0; i < d.info.textures; i++) imgs.push(await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error("texture")); im.src = "/api/img?path=" + encodeURIComponent("gcg1/l2d/" + npc + "/tex" + i + ".png"); }));
+  const out = await drawL2d(dr, imgs);
+  if (out) { out.exp = d.exp; out.k = d.info.scale || 1; }
+  return out;
 }
 // the runtime works in a worker: a model file it cannot take ends there, not in the page
 function l2dMeshes(moc) {
@@ -804,13 +837,14 @@ async function drawL2d(dr, imgs) {
             cx: fx0 + (x0 + x1) / 2 / W * fw, cy: fy0 + (y0 + y1) / 2 / H * fh, bw: cw / W * fw, bh: chh / H * fh};
   } finally { const lose = gl.getExtension("WEBGL_lose_context"); if (lose) lose.loseContext(); }
 }
-function isBackdrop(im) { return im.full && /^BG\/(?!CG\/)/i.test(im.p); }
+function isBackdrop(im) { return im.full && (/^BG\/(?!CG\/)/i.test(im.p) || /^gcg1\/bg\/(?!cg_)/i.test(im.p)); }
 function renderLayers() {
   const box = $("#layers"), p = S.p;
   const want = new Map();
   if (p) Object.keys(p.imgs).forEach(name => {
     const im = p.imgs[name];
     if (!im.vis) return;
+    if (im.g1) { if ($("#optCh").checked && !BAD_IMG.has("g1:" + im.g1.join(":"))) want.set(name + "|g1:" + im.g1.join(":"), im); return; }
     if (im.l2d) { if ($("#optCh").checked && !BAD_IMG.has("l2d:" + im.l2d.join(":"))) want.set(name + "|l2d:" + im.l2d.join(":"), im); return; }
     if (!im.p || BAD_IMG.has(im.p)) return;
     if (isBackdrop(im) ? !$("#optBg").checked : !$("#optCg").checked) return;
@@ -823,11 +857,14 @@ function renderLayers() {
       el = document.createElement("img");
       el.dataset.k = k; el.alt = ""; el.draggable = false;
       el.onload = () => placeLayer(el);
-      if (im.l2d) {
+      if (im.l2d || im.g1) {
         el.style.visibility = "hidden";
-        l2dModel(im.l2d[0], im.l2d[1]).then(m => {
-          if (!m) { BAD_IMG.add("l2d:" + im.l2d.join(":")); el.remove(); return; }
-          el._l2d = m; el.src = m.url; el.title = m.standin ? "outfit " + im.l2d[1] + " is not in the bundles; outfit " + m.outfit + " stands in" : "";
+        const bad = im.g1 ? "g1:" + im.g1.join(":") : "l2d:" + im.l2d.join(":");
+        (im.g1 ? g1Model(im.g1[0], im.g1[1]) : l2dModel(im.l2d[0], im.l2d[1])).then(m => {
+          if (!m) { BAD_IMG.add(bad); el.remove(); return; }
+          el._l2d = m; el.src = m.url;
+          el.title = im.g1 ? im.g1[0] + (m.exp ? " · " + m.exp : im.g1[1] ? " · expression " + im.g1[1] + " is not in the model: default pose" : "") :
+            m.standin ? "outfit " + im.l2d[1] + " is not in the bundles; outfit " + m.outfit + " stands in" : "";
         });
       } else {
         el.onerror = () => { BAD_IMG.add(im.p); el.remove(); };
@@ -841,10 +878,10 @@ function renderLayers() {
 function placeLayer(el) {
   const im = el._im; if (!im) return;
   const sc = im.s == null ? 1 : im.s, x = im.x || 0, y = im.y || 0;
-  if (im.l2d) {
+  if (im.l2d || im.g1) {
     // one model unit = scale/10 of the screen height (the game camera shows 10 units) - a guess; the two sliders correct it
     const m = el._l2d; if (!m || !el.naturalWidth) return;
-    const u = sc * 10 * (+$("#chSize").value / 100), shift = -(+$("#chShift").value);
+    const u = sc * 10 * (m.k || 1) * (+$("#chSize").value / 100), shift = -(+$("#chShift").value);
     el.style.visibility = "visible"; el.style.height = (m.bh * u) + "cqh"; el.style.width = "auto";
     el.style.zIndex = Math.round(im.o || 0) * 1000 + (im.seq % 1000);
     el.style.transition = "none";

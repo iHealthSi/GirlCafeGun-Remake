@@ -32,6 +32,7 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
 | `--gcg1 FILE` | the text file of the 2017 client 少女咖啡枪 1.12.1 (`gcg1-text.json` of `gcg1.py extract` in the offline checkout): shows the **GCG-1** tab |
 | `--gcg1-en FILE` | the machine translation of that text (`translation-en.json` of `gcg1.py translate`) |
 | `--gcg1-official FILE` | the English of the later game for the same Chinese lines (`official-en.json` of `gcg1.py match`) |
+| `--gcg1-art DIR` | the pictures of that client (`dist/gcg1/art` of `gcg1.py art`): talk backgrounds, CGs and the Live2D characters with their expressions |
 | `--port N` | default 4310 |
 | `--rebuild` | read the data again |
 | `--export` | write the export (see Data) and exit |
@@ -91,6 +92,9 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
   a saved edit, else the later game's English for the same Chinese line (tag Original English), else the machine
   translation (tag Machine), else the Chinese (tag Untranslated); the Chinese is always shown with it. Edits of
   GCG-1 lines stay in `work/edits.json`: `gcg1.py patch` writes them into the English APK copy; Export skips them.
+  With `--gcg1-art`, the talk scenes show their backgrounds, CGs and characters (left, middle, right) in the
+  expression of each line; the 2017 client's own Live2D runtime computed those poses (`gcg1.py art`). No motion and
+  no clipping masks.
 
 Not shown: character motions and expressions, effects, voice, music and video (music and video show as a cue name).
 

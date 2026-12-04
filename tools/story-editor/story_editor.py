@@ -25,6 +25,7 @@ the tool, never by hand.
   --gcg1-en FILE    its English (translation-en.json of gcg1.py translate); --gcg1-official FILE: official-en.json
                     of gcg1.py match (English of the same Chinese line in the later game, tagged original English).
                     Edits of gcg1.* keys stay in work/edits.json; gcg1.py patch reads them, Export lang.u skips them
+  --gcg1-art DIR    its pictures (dist/gcg1/art of gcg1.py art): talk backgrounds, CGs and Live2D character poses
   --port N          default 4310          --open     open the page in the default browser
   --rebuild         read the data again   --export   write work/export/lang.u and story-edits.json, then exit
 
@@ -51,7 +52,7 @@ import moc3_repair  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
 CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "calls": None, "label": "data",
-       "gcg1": None, "gcg1_en": None, "gcg1_official": None}   # set by configure()
+       "gcg1": None, "gcg1_en": None, "gcg1_official": None, "gcg1_art": None}   # set by configure()
 GCG1 = "gcg1."      # text keys of the 2017 client; its scene ids start with "gcg1/"
 SEED = 0x166920ED
 CACHE_VERSION = 14
@@ -1618,10 +1619,48 @@ def find_texture(key):
     return None
 
 
+def gcg1_file(rel):
+    """A file of the GCG-1 picture folder (gcg1.py art), or None."""
+    if not CFG["gcg1_art"] or not re.match(r"^[a-z0-9_/.\-]+$", rel) or ".." in rel:
+        return None
+    f = os.path.join(CFG["gcg1_art"], *rel.split("/"))
+    return f if os.path.isfile(f) else None
+
+
+def gcg1_image(rel):
+    """gcg1/<path below the art folder> -> (file, content type); a background is a .jpg or a .png."""
+    stem = re.sub(r"\.(png|jpg)$", "", rel.lower())
+    for ext, ctype in ((".jpg", "image/jpeg"), (".png", "image/png")):
+        f = gcg1_file(stem + ext)
+        if f:
+            return f, ctype
+    return None
+
+
+def gcg1_pose(npc, exp):
+    """A Live2D character of the 2017 client in one expression: its info, meshes and the pose (computed by the game's
+    own Live2D runtime in gcg1.py art). An expression the model does not have gives the default pose."""
+    if not re.match(r"^[a-z0-9_]+$", npc) or not re.match(r"^[a-z0-9_]*$", exp):
+        return None
+    info, base = gcg1_file("l2d/%s/info.json" % npc), gcg1_file("l2d/%s/base.json" % npc)
+    pose = gcg1_file("l2d/%s/pose/%s.json" % (npc, exp)) if exp else None
+    pose = pose or gcg1_file("l2d/%s/pose/_default.json" % npc)
+    if not (info and base and pose):
+        return None
+    out = {}
+    for k, f in (("info", info), ("base", base), ("pose", pose)):
+        with open(f, encoding="utf-8") as fh:
+            out[k] = json.load(fh)
+    out["exp"] = exp if os.path.basename(pose) == exp + ".json" else ""
+    return out
+
+
 def game_image(path):
     """Game path such as BG/bg_x.png or Boss/body_npc121 -> (cache file, content type), or None."""
     if not re.match(r"^[A-Za-z0-9_/.\-]+$", path) or ".." in path or "/" not in path:
         return None
+    if path.lower().startswith("gcg1/"):
+        return gcg1_image(path[5:])
     key = path.lower()
     if not re.search(r"\.(png|jpg)$", key):
         key += ".png"
@@ -1843,6 +1882,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, fh.read(), "image/png" if name.endswith(".png") else "application/octet-stream", cache=True)
             if u.path == "/api/search":
                 return self.send(200, search(self.store, q.get("q", [""])[0]))
+            if u.path == "/api/gcg1/l2d":
+                out = gcg1_pose(q.get("npc", [""])[0], q.get("exp", [""])[0])
+                return self.send(200, out, cache=True) if out else self.send(404, {"error": "no such character"})
             if u.path in ("/api/img", "/api/bg"):
                 f = game_image(q.get("path", [""])[0])
                 if not f:
@@ -1884,12 +1926,13 @@ def configure(a):
     if not data and not a.archive:
         sys.exit("Give the game data folder: --data <folder with com.u, setting.u, lang.u> (or set GCG_DATA).\n" + __doc__)
     src_arc, _, src_member = (a.source or "").partition("::")
-    for f in [data, a.archive, a.lang, src_arc, a.stage_calls, a.gcg1] + list(a.official or []):
+    for f in [data, a.archive, a.lang, src_arc, a.stage_calls, a.gcg1, a.gcg1_art] + list(a.official or []):
         if f and not os.path.exists(f):
             sys.exit("not found: " + f)
     CFG.update(gcg1=os.path.abspath(a.gcg1) if a.gcg1 else None,
                gcg1_en=os.path.abspath(a.gcg1_en) if a.gcg1_en else None,          # may not exist yet: read when it does
-               gcg1_official=os.path.abspath(a.gcg1_official) if a.gcg1_official else None)
+               gcg1_official=os.path.abspath(a.gcg1_official) if a.gcg1_official else None,
+               gcg1_art=os.path.abspath(a.gcg1_art) if a.gcg1_art else None)
     CFG.update(data=os.path.abspath(data) if data else None, archive=os.path.abspath(a.archive) if a.archive else None,
                lang=os.path.abspath(a.lang) if a.lang else None, official=[os.path.abspath(f) for f in a.official or []])
     CFG["source"] = (os.path.abspath(src_arc) + ("::" + src_member if src_member else "")) if src_arc else default_source()
@@ -1913,6 +1956,7 @@ def main():
     ap.add_argument("--gcg1", help="gcg1-text.json of tools/gcg1/gcg1.py extract: the 2017 client in the tab GCG-1")
     ap.add_argument("--gcg1-en", help="translation-en.json of gcg1.py translate (its English)")
     ap.add_argument("--gcg1-official", help="official-en.json of gcg1.py match (official English of the same line)")
+    ap.add_argument("--gcg1-art", help="pictures of gcg1.py art (dist/gcg1/art): backgrounds, CGs, Live2D poses")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 4310))
     ap.add_argument("--rebuild", action="store_true")
     ap.add_argument("--export", action="store_true")
