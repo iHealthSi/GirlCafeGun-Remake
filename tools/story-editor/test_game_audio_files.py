@@ -18,14 +18,16 @@ a = sys.argv[1:]
 out, inp = a[a.index("-o") + 1], a[-1]
 data = open(inp, "rb").read()
 open(out, "wb").write(b"WAV:" + os.path.splitext(inp)[1].encode() + b":" + data)
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vgm-out.txt"), "w").write(out)
 '''
 FAKE_FF = r'''
-import sys
+import os, sys
 a = sys.argv[1:]
 wav, out = a[a.index("-i") + 1], a[-1]
 assert a[:2] == ["-y", "-loglevel"], a
 assert "libvorbis" in a, a
 open(out, "wb").write(b"OGG:" + open(wav, "rb").read())
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ff-out.txt"), "w").write(out)
 '''
 FAIL = 'import sys; sys.stderr.write("x" * 600 + "boom"); sys.exit(3)\n'
 SILENT = 'import sys; sys.exit(0)\n'
@@ -124,7 +126,12 @@ class Decode(unittest.TestCase):
         shutil.rmtree(self.d, ignore_errors=True)
 
     def left(self, base):
-        return sorted(e for e in (".wem", ".fsb", ".wav", ".ogg") if os.path.exists(base + e))
+        return sorted(e for e in (".wem", ".fsb", ".wav", ".ogg", ".part.wav", ".part.ogg")
+                      if os.path.exists(base + e))
+
+    def tool_out(self, name):
+        with open(os.path.join(self.d, name)) as f:
+            return f.read()
 
     def test_wav(self):
         base = os.path.join(self.d, "sub", "x")
@@ -139,6 +146,16 @@ class Decode(unittest.TestCase):
         self.assertEqual(out, base + ".ogg")
         self.assertEqual(open(out, "rb").read(), b"OGG:WAV:.wem:abc")
         self.assertEqual(self.left(base), [".ogg"])
+
+    def test_final_name_only_when_complete(self):
+        """A reader serves base.wav or base.ogg as soon as it exists: the tools write other names."""
+        base = os.path.join(self.d, "w")
+        ga.decode(b"abc", base, self.tools["vgm"], ffmpeg=self.tools["ff"])
+        self.assertEqual(self.tool_out("vgm-out.txt"), base + ".part.wav")
+        self.assertEqual(self.tool_out("ff-out.txt"), base + ".part.ogg")
+        ga.decode(b"abc", base, self.tools["vgm"])
+        self.assertEqual(self.tool_out("vgm-out.txt"), base + ".part.wav")
+        self.assertEqual(self.left(base), [".wav"])
 
     def test_other_extension(self):
         base = os.path.join(self.d, "y")
@@ -169,8 +186,8 @@ class Decode(unittest.TestCase):
 
     def test_stale_output_not_taken(self):
         base = os.path.join(self.d, "old")
-        write(base + ".ogg", b"OLD")
-        write(base + ".wav", b"OLD")
+        for e in (".ogg", ".wav", ".part.ogg", ".part.wav"):
+            write(base + e, b"OLD")
         with self.assertRaises(RuntimeError):
             ga.decode(b"abc", base, self.tools["vgm"], ffmpeg=self.tools["silent"])
         self.assertEqual(self.left(base), [])

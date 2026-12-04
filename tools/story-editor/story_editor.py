@@ -1749,6 +1749,10 @@ class AudioToolMissing(Exception):
     pass
 
 
+class AudioNotYet(LookupError):
+    """The sound file is not unpacked yet (GCG-1 before its art step): ask again later, no lasting failure."""
+
+
 def audio_tools():
     """-> (vgmstream-cli command or None, ffmpeg command or None): --vgmstream, else work/vendor/vgmstream (start.py
     downloads it), else PATH; --ffmpeg, else PATH ("off": none, the cache then holds WAV files)."""
@@ -1882,16 +1886,22 @@ class AudioLibrary:
                 if key.startswith("g1:"):
                     f = gcg1_file("audio/" + key[3:] + ".fsb")
                     if not f:
-                        raise LookupError("no GCG-1 sound %s.fsb in the GCG-1 art folder (gcg1.py art)" % key[3:])
+                        raise AudioNotYet("no GCG-1 sound %s.fsb in the GCG-1 art folder (gcg1.py art)" % key[3:])
                     with open(f, "rb") as fh:
                         src, ext = fh.read(), ".fsb"
                 else:
                     src, ext = self.source(key, music), ".wem"
                 out = game_audio.decode(src, audio_base(key, music), vgm, ff, ext=ext)
             except (LookupError, RuntimeError, OSError) as ex:
-                self.bad[(key, music)] = str(ex)
+                if not isinstance(ex, AudioNotYet):
+                    self.bad[(key, music)] = str(ex)
                 raise LookupError(str(ex))
         return out, "audio/ogg" if out.endswith(".ogg") else "audio/wav"
+
+    def forget_gcg1(self):
+        """New GCG-1 sound files (art step done, or cleared): their old failures do not hold any more."""
+        for k in [k for k in self.bad if k[0].startswith("g1:")]:
+            del self.bad[k]
 
 
 AUDIO = AudioLibrary()
@@ -1901,7 +1911,7 @@ AUDIO = AudioLibrary()
 def scene_assets(store):
     """What the stories show and play: {"pictures": [path], "characters": [(girl, outfit)], "audio": [(key, music)]}."""
     pics, chars, sounds = set(), set(), set()
-    for sc in store.data["scenes"].values():
+    for sc in list(store.data["scenes"].values()):      # a copy: attach_gcg1 may change the scenes meanwhile
         for sec in sc.get("sections", []):
             for st in sec.get("steps", []):
                 t = st.get("t")
@@ -1950,6 +1960,50 @@ def gcg1_state():
         return {}
 
 
+DOTNET = {}
+
+
+def dotnet_sdk_ok():
+    """True when `dotnet --list-sdks` lists the .NET SDK 10 or newer: the GCG-1 characters need it (gcg1.py art
+    builds tools/gcg1/l2d_dump, net10.0). Asked once per run."""
+    if "ok" not in DOTNET:
+        ok, exe = False, shutil.which("dotnet")
+        if exe:
+            try:
+                r = subprocess.run([exe, "--list-sdks"], capture_output=True, text=True, timeout=60)
+                ok = any(int(m.group(1)) >= 10 for m in re.finditer(r"^(\d+)\.", r.stdout or "", re.M))
+            except (OSError, subprocess.SubprocessError):
+                ok = False
+        DOTNET["ok"] = ok
+    return DOTNET["ok"]
+
+
+GCG1_KEYS = {"text": "text", "official English": "official", "our English": "en"}
+
+
+def gcg1_step_mark(name, cmd, stamp):
+    """-> (key in unpacked.json, value that marks the step done for this APK)."""
+    if name in GCG1_KEYS:
+        return GCG1_KEYS[name], stamp
+    return "art", "%s|%s" % (stamp, cmd[-1] if cmd else "")
+
+
+def gcg1_pending():
+    """True when a GCG-1 step can run, is not done, and did not fail for this APK before: the server start runs the
+    unpack only then (a step that fails, e.g. with no .NET SDK, would else run at every start). The dialog's Unpack
+    runs every step that is not done."""
+    steps, stamp = gcg1_steps()
+    st = gcg1_state()
+    for name, done, cmd, why in steps:
+        if cmd and not done:
+            key, value = gcg1_step_mark(name, cmd, stamp)
+            if st.get("failed-" + key) != value:
+                return True
+            if key == "text":                            # every later step needs the text
+                return False
+    return False
+
+
 def gcg1_steps():
     """The GCG-1 unpack, step by step: (name, done now?, command or None when it cannot run, why not).
     Each step is done when its output is there for this APK (unpacked.json keeps the APK stamp of each step)."""
@@ -1969,7 +2023,7 @@ def gcg1_steps():
         steps.append(("official English", False, None, "needs the Chinese table (--source) and an English lang.u"))
     steps.append(("our English", st.get("en") == stamp and os.path.exists(p["en"]),
                   [pack_py, "unpack", "--text", p["text"], "--out", p["en"]], ""))
-    parts = "bg,audio,l2d" if shutil.which("dotnet") else "bg,audio"
+    parts = "bg,audio,l2d" if dotnet_sdk_ok() else "bg,audio"
     steps.append(("pictures, music" + (", characters" if "l2d" in parts else ""),
                   st.get("art") == "%s|%s" % (stamp, parts) and os.path.isdir(p["art"]),
                   [gcg1_py, "art", "--apk", apk, "--out", p["art"], "--work", p["artwork"], "--parts", parts],
@@ -1980,6 +2034,8 @@ def gcg1_steps():
 def gcg1_mark(key, value):
     st = gcg1_state()
     st[key] = value
+    if not key.startswith("failed-"):
+        st.pop("failed-" + key, None)
     os.makedirs(GCG1_DIR, exist_ok=True)
     with open(gcg1_paths()["state"] + ".tmp", "w", encoding="utf-8") as f:
         json.dump(st, f)
@@ -2093,7 +2149,6 @@ class Unpack:
         """Runs the GCG-1 tools on the user's APK, one step after the other (gcg1_steps); skips a step that is done."""
         steps, stamp = gcg1_steps()
         st["total"] = len(steps)
-        keys = {"text": "text", "official English": "official", "our English": "en"}
         for name, done, cmd, why in steps:
             if cls.stop:
                 st["state"] = "stopped"
@@ -2118,16 +2173,17 @@ class Unpack:
                         p.wait()
                         st["state"] = "stopped"
                         return
+                key, value = gcg1_step_mark(name, cmd, stamp)
                 if p.wait():
                     st["errors"].append("GCG-1 %s failed (exit %d): %s" % (name, p.returncode, " | ".join(tail)))
+                    gcg1_mark("failed-" + key, value)
                     if name == "text":
                         return                          # every later step needs the text file
                     st["done"] += 1
                     continue
-                if name in keys:
-                    gcg1_mark(keys[name], stamp)
-                else:
-                    gcg1_mark("art", "%s|%s" % (stamp, cmd[-1]))
+                gcg1_mark(key, value)
+                if key == "art":
+                    AUDIO.forget_gcg1()
             elif not cmd and log:
                 log("  GCG-1 %s skipped: %s" % (name, why))      # the dialog shows the reason as a note
             st["done"] += 1
@@ -2171,8 +2227,7 @@ class Unpack:
             for name in os.listdir(AUDIO_DIR) if os.path.isdir(AUDIO_DIR) else []:
                 if name.startswith("g1-"):                                       # sounds decoded from it
                     os.remove(os.path.join(AUDIO_DIR, name))
-            for k in [k for k in AUDIO.bad if k[0].startswith("g1:")]:
-                del AUDIO.bad[k]
+            AUDIO.forget_gcg1()
             return
         sub = {"pictures": "img", "characters": "l2d", "audio": "audio"}[kind]
         shutil.rmtree(os.path.join(WORK, "cache", sub), ignore_errors=True)
@@ -2682,7 +2737,7 @@ def main():
         sys.exit(1 if errors else 0)
     threading.Thread(target=AUDIO.load, daemon=True).start()      # the audio table, for the cue names
     Handler.store = store
-    if gcg1_ready() and not all(done for n, done, c, w in gcg1_steps()[0] if c):
+    if gcg1_ready() and gcg1_pending():
         Unpack.start(store, "gcg1")
         print("GCG-1: unpacking %s in the background (text and English first; the tab GCG-1 appears when they are in)"
               % os.path.basename(CFG["gcg1_apk"]), flush=True)

@@ -5,7 +5,8 @@ lists it, with the Chinese original next to the English, lets you rewrite the te
 English, machine translated or human translated.
 
 This folder holds code only. It reads the game data you already have; no game text, picture or model is in the
-repository.
+repository (for GCG-1, `tools/gcg1/translations` holds our own English translation, keyed by a hash of each
+Chinese line).
 
 ## Start
 
@@ -137,7 +138,7 @@ when a scene needs it: pictures, characters, music and sounds, and GCG-1. Each r
 
 ## GCG-1
 
-GCG-1 is the 2017 client. Nothing of it is in this repository; give the editor your own copy of its APK
+GCG-1 is the 2017 client. No file of it is in this repository; give the editor your own copy of its APK
 (`--gcg1-apk`, or the question of `start.py`). The editor then runs the tools of `tools/gcg1` on it, in the
 background, into `work/gcg1` (about 40 s; the tab appears when the text is in):
 
@@ -145,12 +146,12 @@ background, into `work/gcg1` (about 40 s; the tab appears when the text is in):
 2. **official English**: `gcg1.py match`, the English of the same Chinese line in the later game (needs the Chinese
    table, `--source`, and an English `lang.u`).
 3. **our English**: `translation_pack.py unpack`, our machine translation from `tools/gcg1/translations` (keyed by a
-   hash of the Chinese line, so it holds no game text; see `tools/gcg1/README.md`).
-4. **pictures, music, characters**: `gcg1.py art`. The characters need the .NET SDK 10 (`dotnet`); without it the
-   step does pictures and music only.
+   hash of the Chinese line, so it holds no Chinese text; see `tools/gcg1/README.md`).
+4. **pictures, music, characters**: `gcg1.py art`. The characters need the .NET SDK 10 (`dotnet --list-sdks`);
+   without it the step does pictures and music only.
 
-A step that is done for this APK is skipped. Unpack > GCG-1 runs the steps again after a change; Clear deletes
-`work/gcg1` (the APK is still remembered).
+A step that is done for this APK is skipped. A step that failed does not run again at the next start for the same
+APK; Unpack > GCG-1 runs every step that is not done. Clear deletes `work/gcg1` (the APK is still remembered).
 
 How a line gets its text: a script line is `call set_speaker_and_play1 (<speaker>, mytext, <key>)`, and `<key>` is
 looked up in the language table of `lang.u` (one `FileLangContent` object with a key array and a value array).

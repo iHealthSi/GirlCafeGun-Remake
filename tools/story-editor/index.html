@@ -1194,9 +1194,10 @@ const UK_LABEL = {pictures: ["Pictures", "backgrounds, CGs and other pictures of
                   characters: ["Characters", "Live2D models of the scenes"],
                   audio: ["Music and sounds", "every music and sound cue, decoded for the browser"],
                   gcg1: ["GCG-1", "from your copy of the 2017 APK: text, our English, pictures, music and characters"]};
-let ukTimer = null, ukWasRunning = "";
+let ukTimer = null, ukWasRunning = "", g1Watching = false, g1Landed = false;
 function ukRender(r) {
   const job = r.job, run = job.state === "running";
+  if (run && job.kind === "gcg1") g1Landed = false;
   if (ukWasRunning === "gcg1" && !run) gcg1Landed(job);
   ukWasRunning = run ? job.kind : "";
   $("#ukRows").innerHTML = Object.keys(UK_LABEL).filter(k => r.kinds[k]).map(k => {
@@ -1218,19 +1219,27 @@ function ukRender(r) {
   if (run && $("#unpack").open) ukTimer = setTimeout(ukPoll, 800);
 }
 async function ukPoll() { try { ukRender(await api("/api/unpack")); } catch (e) { $("#ukJob").textContent = "Cannot read the unpack state: " + e.message; } }
-// GCG-1: the server unpacks the user's APK in the background (at start or from the dialog); the tab comes when it lands
+// GCG-1: the server unpacks the user's APK in the background (at start or from the dialog); the tab comes when it lands.
+// The dialog (while open) and gcg1Watch (also with the dialog closed) both see the end: the first one lands it.
 async function gcg1Landed(job) {
+  if (g1Landed) return;
+  g1Landed = true;
+  for (const k of [...AU.failed.keys()]) if (k.includes("g1:")) AU.failed.delete(k);   // its sounds are there now
   try { await loadNav(); } catch (e) { return; }
   const n = (S.nav.gcg1 || []).length;
   toast(n ? "GCG-1 is unpacked: see the tab GCG-1." : "GCG-1 unpack " + job.state + (job.errors.length ? ": " + job.errors[job.errors.length - 1] : ""), 8000);
 }
-async function gcg1Watch() {
+async function gcg1Watch(again) {
+  if (g1Watching && !again) return;                     // one watcher at a time
+  g1Watching = true;
   let job;
-  try { job = (await api("/api/unpack")).job; } catch (e) { return; }
+  try { job = (await api("/api/unpack")).job; } catch (e) { g1Watching = false; return; }
   if (job.state === "running" && job.kind === "gcg1") {
+    g1Landed = false;
     if (job.done >= 3 && !(S.nav.gcg1 || []).length) { try { await loadNav(); } catch (e) {} }   // text and English are in
-    return setTimeout(gcg1Watch, 4000);
+    return setTimeout(() => gcg1Watch(true), 4000);
   }
+  g1Watching = false;
   if (!$("#unpack").open) gcg1Landed(job);
 }
 
@@ -1345,6 +1354,7 @@ $("#ukRows").onclick = async e => {
     ukRender(await api("/api/unpack", {kind: b.dataset.uk, action: b.dataset.act}));
     if (b.dataset.uk === "audio" || g1) { AU.buf.clear(); AU.failed.clear(); }
     if (g1 && b.dataset.act === "clear") await loadNav();
+    if (g1 && b.dataset.act === "start") gcg1Watch();    // the tab must come also when the dialog is closed meanwhile
   }
   catch (e) { toast("Unpack: " + e.message, 6000); }
 };

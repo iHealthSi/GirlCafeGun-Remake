@@ -28,7 +28,8 @@ class Options(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         d = self.tmp.name
-        self.saved = (se.GCG1_DIR, dict(se.CFG))
+        self.saved = (se.GCG1_DIR, dict(se.CFG), dict(se.DOTNET), dict(se.AUDIO.bad))
+        se.DOTNET["ok"] = False
         se.GCG1_DIR = os.path.join(d, "work", "gcg1")
         self.tools = os.path.join(d, "gcg1")
         os.makedirs(self.tools)
@@ -41,6 +42,10 @@ class Options(unittest.TestCase):
         se.GCG1_DIR = self.saved[0]
         se.CFG.clear()
         se.CFG.update(self.saved[1])
+        se.DOTNET.clear()
+        se.DOTNET.update(self.saved[2])
+        se.AUDIO.bad.clear()
+        se.AUDIO.bad.update(self.saved[3])
         self.tmp.cleanup()
 
     def test_nothing_hides_gcg1(self):
@@ -97,6 +102,58 @@ class Options(unittest.TestCase):
         self.assertTrue(se.gcg1_steps()[0][0][1])
         os.utime(self.apk, (1, 1))                           # another APK file: the text is old
         self.assertFalse(se.gcg1_steps()[0][0][1])
+
+    def test_characters_need_dotnet_sdk_10(self):
+        se.configure_gcg1(args(gcg1_apk=self.apk, gcg1_tools=self.tools))
+        se.CFG.update(lang=None, data=None, official=[], source=None)
+        art = se.gcg1_steps()[0][3]
+        self.assertEqual((art[0], art[2][-1]), ("pictures, music", "bg,audio"))
+        self.assertIn(".NET SDK 10", art[3])
+        se.DOTNET["ok"] = True
+        art = se.gcg1_steps()[0][3]
+        self.assertEqual((art[0], art[2][-1], art[3]), ("pictures, music, characters", "bg,audio,l2d", ""))
+
+    def test_failed_step_not_rerun_at_start(self):
+        """A step that failed for this APK (e.g. no .NET SDK) must not restart the unpack at every server start."""
+        se.configure_gcg1(args(gcg1_apk=self.apk, gcg1_tools=self.tools))
+        se.CFG.update(lang=None, data=None, official=[], source=None)
+        steps, stamp = se.gcg1_steps()
+        self.assertTrue(se.gcg1_pending())
+        for name in ("text", "en"):
+            open(se.gcg1_paths()[name], "w").close()
+            se.gcg1_mark(name, stamp)
+        self.assertTrue(se.gcg1_pending())                   # the art step is still to do
+        art = steps[3]
+        key, value = se.gcg1_step_mark(art[0], art[2], stamp)
+        self.assertEqual((key, value), ("art", stamp + "|bg,audio"))
+        se.gcg1_mark("failed-art", value)
+        self.assertFalse(se.gcg1_pending())                  # it failed for this APK: the start does not run it
+        se.DOTNET["ok"] = True                               # the SDK is there now: another art step
+        self.assertTrue(se.gcg1_pending())
+        os.makedirs(se.gcg1_paths()["art"])
+        se.gcg1_mark("art", se.gcg1_step_mark(art[0], se.gcg1_steps()[0][3][2], stamp)[1])
+        self.assertNotIn("failed-art", se.gcg1_state())      # done: the failure mark goes
+        self.assertFalse(se.gcg1_pending())
+
+    def test_failed_text_stops_everything(self):
+        se.configure_gcg1(args(gcg1_apk=self.apk, gcg1_tools=self.tools))
+        se.CFG.update(lang=None, data=None, official=[], source=None)
+        se.gcg1_mark("failed-text", se.gcg1_steps()[1])
+        self.assertFalse(se.gcg1_pending())
+        os.utime(self.apk, (1, 1))                           # another APK: try again
+        self.assertTrue(se.gcg1_pending())
+
+    def test_gcg1_sound_not_unpacked_yet_is_no_failure(self):
+        """A GCG-1 sound asked for before the art step: no lasting failure, it plays once the step is done."""
+        se.CFG.update(gcg1_art=None, vgmstream=os.path.join(self.tmp.name, "vgmstream-cli"))
+        key = "g1:prefab/music/not_unpacked_test"
+        with self.assertRaises(LookupError):
+            se.AUDIO.file(key, True)
+        self.assertNotIn((key, True), se.AUDIO.bad)
+        se.AUDIO.bad[(key, True)] = "old failure"
+        se.AUDIO.bad[("5013", True)] = "remake failure"
+        se.AUDIO.forget_gcg1()
+        self.assertEqual(list(se.AUDIO.bad), [("5013", True)])
 
 
 if __name__ == "__main__":

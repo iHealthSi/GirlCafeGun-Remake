@@ -315,12 +315,14 @@ def decode(src, out_base, vgmstream, ffmpeg=None, ext=".wem"):
     """Turns an audio file (bytes) into a file a browser plays and returns its path.
     vgmstream and ffmpeg are command prefixes: a str (one program) or a list of str (program and first arguments).
     1. Write src to out_base + ext (the input). Make the folder of out_base when it is missing.
-    2. Run vgmstream + ["-o", out_base + ".wav", input].
-    3. With ffmpeg: run ffmpeg + ["-y", "-loglevel", "error", "-i", out_base + ".wav", "-c:a", "libvorbis", "-q:a",
-       "5", out_base + ".ogg"], delete the .wav, return out_base + ".ogg". Without ffmpeg: return out_base + ".wav".
+    2. Run vgmstream + ["-o", out_base + ".part.wav", input].
+    3. With ffmpeg: run ffmpeg + ["-y", "-loglevel", "error", "-i", out_base + ".part.wav", "-c:a", "libvorbis",
+       "-q:a", "5", out_base + ".part.ogg"], delete the .part.wav, rename the .part.ogg to out_base + ".ogg" and return
+       that. Without ffmpeg: rename the .part.wav to out_base + ".wav" and return that.
+    The final name appears only when its file is complete (a reader that finds it never gets half a file).
     The input file is deleted in every case, also on error. A run that exits non-zero, or that leaves no output file
-    -> RuntimeError whose message holds the last 500 characters of that run's stderr; then no .wav or .ogg is left
-    behind. Runs use subprocess.run with capture_output=True and no shell."""
+    -> RuntimeError whose message holds the last 500 characters of that run's stderr; then no .wav, .ogg or .part
+    file is left behind. Runs use subprocess.run with capture_output=True and no shell."""
     input_path = out_base + ext
     folder = os.path.dirname(out_base)
     if folder:
@@ -335,29 +337,30 @@ def decode(src, out_base, vgmstream, ffmpeg=None, ext=".wem"):
         except OSError as e:                             # the program is missing or cannot start
             raise RuntimeError("%s: %s" % (cmd[0], e))
 
+    wav, ogg = out_base + ".part.wav", out_base + ".part.ogg"
+    outputs = (out_base + ".wav", out_base + ".ogg", wav, ogg)
     try:
-        for e in (".wav", ".ogg"):                       # an old output must not pass as this run's output
-            if os.path.exists(out_base + e):
-                os.remove(out_base + e)
+        for p in outputs:                                # an old output must not pass as this run's output
+            if os.path.exists(p):
+                os.remove(p)
         with open(input_path, "wb") as f:
             f.write(src)
-        wav = out_base + ".wav"
         cmd = [vgmstream] if isinstance(vgmstream, str) else list(vgmstream)
         r = run(cmd + ["-o", wav, input_path])
         if r.returncode != 0 or not os.path.exists(wav):
             raise RuntimeError(stderr_text(r))
         if ffmpeg is not None:
-            ogg = out_base + ".ogg"
             fcmd = [ffmpeg] if isinstance(ffmpeg, str) else list(ffmpeg)
             r = run(fcmd + ["-y", "-loglevel", "error", "-i", wav, "-c:a", "libvorbis", "-q:a", "5", ogg])
             if r.returncode != 0 or not os.path.exists(ogg):
                 raise RuntimeError(stderr_text(r))
             os.remove(wav)
-            return ogg
-        return wav
+            os.replace(ogg, out_base + ".ogg")
+            return out_base + ".ogg"
+        os.replace(wav, out_base + ".wav")
+        return out_base + ".wav"
     except Exception:
-        for e in (".wav", ".ogg"):
-            p = out_base + e
+        for p in outputs:
             if os.path.exists(p):
                 os.remove(p)
         raise

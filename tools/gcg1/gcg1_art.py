@@ -114,13 +114,27 @@ def export_backgrounds(z, out, res):
     return n
 
 
+def dotnet_sdk_ok(need=10):
+    """True when `dotnet --list-sdks` lists an SDK of version `need` or newer (l2d_dump targets net10.0)."""
+    exe = shutil.which("dotnet")
+    if not exe:
+        return False
+    try:
+        r = subprocess.run([exe, "--list-sdks"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(int(m.group(1)) >= need for m in re.finditer(r"^(\d+)\.", r.stdout or "", re.M))
+
+
 def build_dumper(z, build):
     """Copies l2d_dump and the APK's Live2DUnity.dll to build/ and builds it there (obj/ and bin/ stay in build/).
-    Needs the .NET SDK (dotnet)."""
-    exe = os.path.join(build, "bin", "L2dDump.exe")
+    Needs the .NET SDK 10 (dotnet). -> the command that runs it (dotnet bin/L2dDump.dll, on every system)."""
+    app = os.path.join(build, "bin", "L2dDump.dll")
     src = [os.path.join(DUMP_SRC, f) for f in ("L2dDump.csproj", "Program.cs")]
-    if os.path.exists(exe) and all(os.path.getmtime(s) <= os.path.getmtime(exe) for s in src):
-        return exe
+    if os.path.exists(app) and all(os.path.getmtime(s) <= os.path.getmtime(app) for s in src):
+        return ["dotnet", app]
+    if not dotnet_sdk_ok():
+        raise SystemExit("Live2D characters need the .NET SDK 10 (dotnet): https://dotnet.microsoft.com/download")
     os.makedirs(build, exist_ok=True)
     for s in src:
         shutil.copy2(s, build)
@@ -129,14 +143,12 @@ def build_dumper(z, build):
     for dll in ("Live2DUnity.dll", "UnityEngine.dll"):
         with open(os.path.join(managed, dll), "wb") as f:
             f.write(z.read(DATA + "Managed/" + dll))
-    if not shutil.which("dotnet"):
-        raise SystemExit("Live2D characters need the .NET SDK 10 (dotnet): https://dotnet.microsoft.com/download")
     r = subprocess.run(["dotnet", "build", "-c", "Release", "-o", "bin", "-p:Live2DDll=" + os.path.join(managed, "Live2DUnity.dll")],
                        cwd=build, capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit("l2d_dump build failed:\n" + r.stdout[-3000:] + r.stderr[-2000:])
     shutil.copy2(os.path.join(managed, "UnityEngine.dll"), os.path.join(build, "bin"))
-    return exe
+    return ["dotnet", app]
 
 
 def expression_ops(e):
@@ -154,7 +166,7 @@ def expression_ops(e):
     return ops
 
 
-def export_live2d(z, out, work, exe):
+def export_live2d(z, out, work, dumper):
     import UnityPy
     models = []
     for member in sorted(n for n in z.namelist() if L2D_BUNDLE.match(n)):
@@ -213,7 +225,7 @@ def export_live2d(z, out, work, exe):
     job = os.path.join(work, "job.json")
     with open(job, "w", encoding="utf-8") as f:
         json.dump({"models": models}, f)
-    r = subprocess.run([exe, job], capture_output=True, text=True)
+    r = subprocess.run(list(dumper) + [job], capture_output=True, text=True)
     for line in (r.stdout + r.stderr).splitlines():
         log("  " + line)
     if r.returncode != 0:
@@ -329,5 +341,5 @@ def export(apk, out, work, parts=("bg", "audio", "l2d")):
             export_audio(z, out, res)
         if "l2d" not in parts:
             return
-        exe = build_dumper(z, os.path.join(work, "l2d-dump-build"))
-        export_live2d(z, out, os.path.join(work, "l2d-moc"), exe)
+        dumper = build_dumper(z, os.path.join(work, "l2d-dump-build"))
+        export_live2d(z, out, os.path.join(work, "l2d-moc"), dumper)

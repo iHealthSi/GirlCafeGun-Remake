@@ -1,7 +1,9 @@
 # GCG-1: the 2017 client
 
 GCG-1 is the first Girl Cafe Gun client: 少女咖啡枪 1.12.1 (Qihoo CN build, with the Zhangfish offline mod).
-These tools read **your own copy** of that APK. Nothing of the game is in this folder: no text, no pictures, no audio.
+These tools read **your own copy** of that APK. No file of the game is in this folder: no Chinese text, no
+pictures, no audio. The one text file here is our own English translation (see "Our English" below), keyed by a hash
+of each Chinese line.
 
 The story editor (`tools/story-editor`) runs them for you: start it with `--gcg1-apk <your APK>` (or give the APK
 when `start.py` asks), and the tab **GCG-1** shows every scene of the 2017 client with our English, its
