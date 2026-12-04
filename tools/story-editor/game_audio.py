@@ -1,0 +1,133 @@
+"""Game audio for the story editor: which file a scene's music or sound cue plays, and that file as something a
+browser can play.
+
+Remake (Wwise, bank version 134):
+  A scene line `play music 1063` / `play sound 6022` names a key of settinggen/audio/audio.asset (key -> Wwise event
+  name, for example "Play_Bgm_Fight_010"). settinggen/audio/soundbanksinfo.txt maps the event id (fnv1 of the name)
+  to its bank. The bank (<Name>.bnk) holds the event, its actions and the sound objects; each sound or music track
+  names a source id: a .wem file inside the bank (DIDX/DATA) or a streamed <id>.wem file.
+  Banks and streamed files are loose files in <data>/AutoAudio/Android/ or TextAssets in <data>/wwisedata/**/*.u.
+GCG-1 (Unity 5.4): a music prefab's AudioClip is an FSB5 file (gcg1.py art writes it as <art>/audio/<name>.fsb).
+
+Decoding: vgmstream-cli (Wwise Vorbis and FSB5) writes WAV; ffmpeg, when given, turns the WAV into Ogg Vorbis.
+"""
+import os
+import struct
+
+PLAY_ACTION = 0x0403                       # CAkActionPlay
+FOLLOW_TYPES = {2, 5, 6, 9, 10, 11, 12, 13}  # Sound, RanSeq, Switch, Layer, MusicSegment, MusicTrack, MusicSwitch, MusicRanSeq
+CONTAINER_TYPES = {5, 6, 9, 10, 12, 13}
+
+
+def fnv1(name):
+    """Wwise short id of a name: 32-bit FNV-1 of the lower-case UTF-8 bytes.
+    h = 2166136261; for each byte c: h = (h * 16777619) mod 2**32, then h ^= c.
+    fnv1("Play_UI_Bgm_Main") == 1992107145."""
+    raise NotImplementedError
+
+
+def bank_sections(raw):
+    """Chunks of a .bnk file -> {tag: body bytes}. A chunk is a 4-byte ASCII tag (decode as latin-1), a u32 LE body
+    size, then the body. Read chunks from offset 0 until fewer than 8 bytes remain; a body cut short by the end of
+    the data is kept as the bytes that are there. A later chunk with the same tag replaces the earlier one."""
+    raise NotImplementedError
+
+
+def hirc_objects(hirc):
+    """Body of the HIRC chunk -> {object id: (object type, body)}. Layout: u32 LE count, then count objects, each:
+    u8 type, u32 LE size, u32 LE id, then (size - 4) body bytes. `body` is the bytes after the id. Stop early when
+    an object would run past the end of the data (keep the objects read before it)."""
+    raise NotImplementedError
+
+
+def bank_media(sections):
+    """Media inside a bank -> {source id: wem bytes}. DIDX is a list of 12-byte records (u32 LE id, u32 LE offset,
+    u32 LE size); each record's bytes are DATA[offset:offset + size]. No DIDX or no DATA -> {}."""
+    raise NotImplementedError
+
+
+def event_sources(objs, event_id, media_ids=()):
+    """The sources an event plays, in walk order, each source once:
+    [{"id": source id, "type": 2 or 11, "obj": id of the Sound or MusicTrack object, "embedded": id in media_ids}].
+
+    objs is hirc_objects() of the event's bank. The walk:
+      - The event (objs[event_id], type 4): body = u8 count, then count u32 LE action ids.
+      - Each action id that is in objs with type 3: u16 LE action type at body offset 0, u32 LE target id at body
+        offset 2. Only actions whose action type == PLAY_ACTION are followed, in the event's order.
+      - Visit the target when it is in objs, its type is in FOLLOW_TYPES and it was not visited yet. One visited set
+        holds every object visited during this call.
+      - Visiting a type 2 (Sound): its source id is the u32 LE at body offset 5. Add it.
+      - Visiting a type 11 (MusicTrack): u32 LE count at body offset 1, then count records of 14 bytes; the source id
+        of record k is the u32 LE at body offset 5 + 14 * k + 5. Add each, in record order.
+      - Visiting a type in CONTAINER_TYPES: for every byte offset i from 0 to len(body) - 4 (both included), v = the
+        u32 LE at offset i; when v != the container's own id, v is in objs, objs[v] type is in FOLLOW_TYPES and v is
+        not visited, visit v at once (depth-first, before looking at offset i + 1).
+      - Sound and MusicTrack bodies are not scanned for other objects.
+    An event id that is not in objs, or whose object is not type 4 -> []."""
+    raise NotImplementedError
+
+
+def read_string(raw, p):
+    """Unity serialized string at offset p -> (text, next offset). i32 LE length n, n UTF-8 bytes; the next offset
+    is p + 4 + n rounded up to a multiple of 4."""
+    raise NotImplementedError
+
+
+def audio_table(raw):
+    """Raw data of settinggen/audio/audio.asset (a MonoBehaviour) -> {key: event name}, both str.
+    Layout: 28 header bytes (game object, enabled, script), then the m_Name string, then the key array, then the
+    value array. An array is an i32 LE count followed by that many strings (read_string). Pairs keys[i] with
+    values[i]; when the arrays differ in length, the extra items are ignored."""
+    raise NotImplementedError
+
+
+def bundle_assets(path):
+    """{asset name: bytes} of every TextAsset in a Unity bundle file (UnityPy). m_Script that UnityPy gives as str is
+    turned back into bytes with encode("utf-8", "surrogateescape")."""
+    import UnityPy
+    env = UnityPy.load(path)
+    out = {}
+    for o in env.objects:
+        if o.type.name == "TextAsset":
+            d = o.read()
+            s = d.m_Script
+            out[d.m_Name] = s.encode("utf-8", "surrogateescape") if isinstance(s, str) else bytes(s)
+    return out
+
+
+class AudioIndex:
+    """Where the Wwise banks and streamed .wem files of a game data folder are.
+
+    AudioIndex(data_dir, load_bundle=None): reads nothing yet. load_bundle(path) -> {asset name: bytes}; None means
+    bundle_assets.
+    - Loose files: the files directly in <data_dir>/AutoAudio/Android whose names end in .bnk or .wem (not files in
+      its subfolders). Listed on the first lookup, once.
+    - Bundles: every file whose name ends in .u anywhere under <data_dir>/wwisedata. They are read only when a lookup
+      finds nothing among the loose files: then every bundle not read yet is read with load_bundle, in sorted path
+      order, once each for the life of the index; their asset names are kept with their bytes.
+    - Names compare case-insensitively. Loose files win over bundle assets; among bundles the first in sorted path
+      order wins. A missing folder is the same as an empty one.
+    bank(name) -> bytes of "<name>.bnk", or None.
+    wem(source_id) -> bytes of "<source_id>.wem" (source_id an int), or None."""
+
+    def __init__(self, data_dir, load_bundle=None):
+        raise NotImplementedError
+
+    def bank(self, name):
+        raise NotImplementedError
+
+    def wem(self, source_id):
+        raise NotImplementedError
+
+
+def decode(src, out_base, vgmstream, ffmpeg=None, ext=".wem"):
+    """Turns an audio file (bytes) into a file a browser plays and returns its path.
+    vgmstream and ffmpeg are command prefixes: a str (one program) or a list of str (program and first arguments).
+    1. Write src to out_base + ext (the input). Make the folder of out_base when it is missing.
+    2. Run vgmstream + ["-o", out_base + ".wav", input].
+    3. With ffmpeg: run ffmpeg + ["-y", "-loglevel", "error", "-i", out_base + ".wav", "-c:a", "libvorbis", "-q:a",
+       "5", out_base + ".ogg"], delete the .wav, return out_base + ".ogg". Without ffmpeg: return out_base + ".wav".
+    The input file is deleted in every case, also on error. A run that exits non-zero, or that leaves no output file
+    -> RuntimeError whose message holds the last 500 characters of that run's stderr; then no .wav or .ogg is left
+    behind. Runs use subprocess.run with capture_output=True and no shell."""
+    raise NotImplementedError
