@@ -16,6 +16,16 @@ You need the story editor (`tools/story-editor`) with your own game data, and Py
 
 A line the pack does not know stays as it is. Another game build gives fewer matches.
 
+## Typo fixes of the official English
+
+`translations/story-fixes.json` fixes typos in the official English story lines: each entry holds the line as the game ships it (`was`) and the fixed line (`text`). Examples: `playname:` shows as is, because the game puts your name only in place of the exact word `playername`; `desktop ?`; `called<color=...>`; `it;s`; `you are are serious`.
+
+```
+python tools/story-pack/story_text_fixes.py apply
+```
+
+It writes the fixes into the editor's edits file the same way as `unpack`: lines you already edited stay as they are, and a line whose text in your files is not the known one is skipped. Then restart the editor and click **Export lang.u**. `check` tests the fixes file. Test: `python -I tools/story-pack/test_story_text_fixes.py`.
+
 ## Maintainer
 
 After you change a translation in the editor, run `python tools/story-pack/story_translation_pack.py pack` and commit the pack. Lines whose English still holds Chinese are left out on purpose. Test: `python -I tools/story-pack/test_story_translation_pack.py`.
