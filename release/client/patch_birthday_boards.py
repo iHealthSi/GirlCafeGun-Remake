@@ -13,12 +13,38 @@
    and every tap plays the cartoon again, also the tap that ended the cartoon. Now the present is not placed once
    this year's present is taken (task 58/girl = year), a tap on it then does nothing, and a tap within 2 seconds
    of the cartoon's end is ignored. The cartoon stays in the Collection.
+
+3. Birthday costumes (IBLogic.lua). The board's "New Costume" button opens the dress shop (SodukuActivityBirth
+   SkinBtnTarget "OpenShopNew;nil,101"). The stock shop sold a girl's birthday costume only around her birthday
+   (PurchaseIBShop StartTime/EndTime, locked preview in LockTime), but --costume-shop clears those dates, so all 19
+   birthday costumes are on sale all year, sorted by their old Sort (Wuyou's row 1024 sits about 25th of 41).
+   IBLogic:GetAllIBShop and IBLogic:GetIBShopInfo now first move each birthday costume row to its girl's board
+   window (birthday_costumes.lua, appended to the file): LockTime from the board's opening to her birthday 00:00
+   (the stock grey price and grey Buy), StartTime her birthday, EndTime the board's end, and inside that window a
+   Sort above every other row. Outside it the row is hidden. A bought row stays sold out (LimitType 4).
 """
 from pathlib import Path
 
-LUA_NAMES = {'NormalActivityConfig.lua', 'GirlCommon.lua'}
+LUA_NAMES = {'NormalActivityConfig.lua', 'GirlCommon.lua', 'IBLogic.lua'}
 
 APPENDIX = (Path(__file__).with_name('birthday_boards.lua')).read_text(encoding='utf8').replace('\r\n', '\n')
+COSTUME_APPENDIX = (Path(__file__).with_name('birthday_costumes.lua')).read_text(encoding='utf8').replace('\r\n', '\n')
+
+REDATE_LINE = '\tself:RedateBirthdayCostumes() -- offline: birthday costumes around her birthday\n'
+SHOP_LIST_OLD = (
+    'function IBLogic:GetAllIBShop(nLabel, bNoSellOut, nShowRank)\n'
+    '\tlocal tbRet = {};\n'
+)
+SHOP_LIST_NEW = SHOP_LIST_OLD + REDATE_LINE
+SHOP_INFO_OLD = (
+    'function IBLogic:GetIBShopInfo(uId)\n'
+    '\tif self.tbGoods[uId] then\n'
+)
+SHOP_INFO_NEW = (
+    'function IBLogic:GetIBShopInfo(uId)\n'
+    + REDATE_LINE +
+    '\tif self.tbGoods[uId] then\n'
+)
 
 CHECK_TIME_OLD = (
     'function NormalActivityConfig:CheckTime( tbConfig, bShowTime )\n'
@@ -72,7 +98,16 @@ def replace_one(text, old, new):
 
 def lua_script(name, source):
     assert name in LUA_NAMES, name
-    text = source.decode('utf8').replace('\r\n', '\n')
+    raw = source.decode('utf8')
+    text = raw.replace('\r\n', '\n')
+    if name == 'IBLogic.lua':
+        text = replace_one(text, SHOP_LIST_OLD, SHOP_LIST_NEW)
+        text = replace_one(text, SHOP_INFO_OLD, SHOP_INFO_NEW)
+        assert 'tbBirthdayCostumes' not in text
+        text = text.rstrip('\n') + '\n' + COSTUME_APPENDIX
+        if '\r\n' in raw:
+            text = text.replace('\n', '\r\n')
+        return text.encode('utf8')
     if name == 'NormalActivityConfig.lua':
         text = replace_one(text, CHECK_TIME_OLD, CHECK_TIME_NEW)
         assert 'tbBirthdayBoards' not in text
