@@ -384,14 +384,17 @@ end
 local gcg2StockSetMainCard = view.SetMainCard;
 view.SetMainCard = function(card, noDialog, solution, cardGroup)
 	local result = gcg2StockSetMainCard(card, noDialog, solution, cardGroup);
-	gcg2FixPick(solution or view.solution, { group = cardGroup or view.cardGroup, slot = -1 });
+	-- Remake and Mercenary mode fill another team (tempOtherSolution): this screen's slot means nothing there
+	local own = solution == nil or solution == view.solution;
+	gcg2FixPick(solution or view.solution, own and { group = cardGroup or view.cardGroup, slot = -1 } or nil);
 	return result;
 end
 
 local gcg2StockSetDeputyCard = view.SetDeputyCard;
 view.SetDeputyCard = function(idx, card, noDialog, solution)
 	local result = gcg2StockSetDeputyCard(idx, card, noDialog, solution);
-	gcg2FixPick(solution or view.solution, { group = view.cardGroup, slot = idx });
+	local own = solution == nil or solution == view.solution;
+	gcg2FixPick(solution or view.solution, own and { group = view.cardGroup, slot = idx } or nil);
 	return result;
 end
 '''
@@ -413,7 +416,7 @@ FORMATION_SAVE_GUARD = (
     '\tif not self.IsGirlTest and self.solution then FormationCommon:GCG2Fix(self.solution) end ' + MARK + '\n')
 CHECK_POWER_HEAD = 'function view:CheckPower(callBack)\n'
 CHECK_POWER_GUARD = (
-    '\tif self.solution then FormationCommon:GCG2Fix(self.solution) end ' + MARK + '\n')
+    '\tif not self.IsGirlTest and self.solution then FormationCommon:GCG2Fix(self.solution) end ' + MARK + '\n')
 
 WEAPON_GROUP_PICK = 'local group = self.solution:GetWeaponGroup(self.tbDragInfo.data);'
 WEAPON_GROUP_PICK_NEW = 'local group = FormationCommon:GCG2WeaponGroup(self.solution, self.tbDragInfo.data); ' + MARK
