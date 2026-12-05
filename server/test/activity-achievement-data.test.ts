@@ -95,7 +95,9 @@ describe("activity achievement tables", () => {
       expect(catalog.activityAchievementIds(id).length, String(id)).toBeGreaterThan(0);
       expect(shown, String(id)).toContain(id);
     }
-    expect([...OPEN_EVENT_PAGES].every((id) => catalog.activity(id) !== null)).toBe(true);
+    expect([...OPEN_EVENT_PAGES].every((id) => catalog.activity(id) !== null)).toBe(
+      true,
+    );
     // Tower.txt 201 reruns tower 1 and is not on the event list: its page 91 stays dated.
     expect(OPEN_EVENT_PAGES.has(91)).toBe(false);
     expect(shown).not.toContain(91);
