@@ -1,0 +1,8 @@
+INT	STR	STR	STR	INT	STR	INTARR
+节点id	备注	名字	内容	节点类型(1剧情，2单个关卡，3多个关卡）	剧情id或者联机关卡id	剧情奖励
+Id	Nul	Name	Content	Type	ContentId	Award
+1		UI_Raid.level9.Name	UI_Raid.level9.Name	1	activity3p9c/darwin_opening.txt	[15-2-1-1-20]
+2		UI_Raid.level9.Name	UI_Raid.level9.Name	2	14_1	
+3		UI_Raid.level9.Name	UI_Raid.level9.Name	2	14_2	
+4		UI_Raid.level9.Name	UI_Raid.level9.Name	2	14_3	
+5		UI_Raid.level9.Name	UI_Raid.level9.Name	2	15_1	

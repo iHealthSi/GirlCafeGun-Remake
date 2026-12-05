@@ -53,12 +53,12 @@ transaction as combat rewards. Settlement retries cannot count the same run twic
 An old settlement without captured entry context still follows the existing combat
 compatibility behavior, but cannot manufacture new oath progress.
 
-Eight configured PvpFight objectives still depend on genuine co-op win settlement.
-The existing co-op server only acknowledges room lifecycle messages; the shipped
-UnityGameEnd1702 request contains a room ID and no outcome. Entering a room,
-receiving the placeholder221 reward, or sending cleanup1702 must not count as a
-win. The repository supports filtered, deduplicated PVP progress once that
-settlement source is implemented. These eight objectives remain pending for now.
+Eight configured PvpFight objectives need Coordinated Attack wins. The co-op room
+server only acknowledges room lifecycle messages; the shipped UnityGameEnd1702
+request contains a room ID and no outcome. Entering a room, receiving the
+placeholder221 reward, or sending cleanup1702 must not count as a win. The solo
+co-op pass (LuaCall 9602, `26-coop-solo.md`) is the one settlement source: it
+counts the team captured at its Enter as one filtered, deduplicated PVP win.
 
 The three expired fight-menu event slots remain unchanged. Restoring their event
 calendars and online event rules is a separate feature.

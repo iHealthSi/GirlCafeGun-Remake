@@ -155,7 +155,9 @@ end
 -- Tap on Solo: the player's teams (UI_Formation, level type Pvp), then Fight -> Enter.
 -- The stage row goes in with nType 0: nType 1 (3P3C) makes the team screen the locked one-girl
 -- co-op team (UI_Formation "Single").
-function CoopSolo.Start(view, nId, nDiff)
+-- tbBack (optional): the screens to come back to after the fight, { {name, arg}, ... } from the bottom
+-- (an online event screen, OnlineEvents.Solo); nil: the co-op list, then this stage's level info.
+function CoopSolo.Start(view, nId, nDiff, tbBack)
 	local conf = PvpCommon:GetConfig(nId, nDiff);
 	if not conf then return end
 	if not OPEN_PVP_DEBUG and not PvpCommon:IsOpenWeek(nId) then
@@ -170,7 +172,7 @@ function CoopSolo.Start(view, nId, nDiff)
 	if not PlayerLogic:CheckVigour(view, conf.Vigour) then
 		return
 	end
-	CoopSolo.pending = { nId = nId, nDiff = nDiff, mapId = mapId };
+	CoopSolo.pending = { nId = nId, nDiff = nDiff, mapId = mapId, back = tbBack };
 	-- The team screen opens on me.currentEquipSolutionId; after a run that is the co-op team (above 6), which
 	-- the screen would turn into team 1. Open it on the team of the last run instead.
 	if CoopSolo.lastTeamId then me.currentEquipSolutionId = CoopSolo.lastTeamId end
@@ -284,12 +286,16 @@ function CoopSolo.OnEnter(tbParam)
 	-- bActivity = true (UI_MissionFailed reads levelinfo.nMapID otherwise) and the exp snapshot that
 	-- UI_MissionSuccess:UpdateExp compares with (LevelManager:UpdatePlayerInfo).
 	LevelManager:SetCurrMapId(0, 0, 0, ActivitiesLogic.ActivityType.Pvp, conf.MapId);
-	-- Back from the fight: the co-op list, then this stage's level info.
+	-- Back from the fight: the screens of tbBack, or the co-op list, then this stage's level info.
 	UI.ClearStack();
 	UI.CloseAll();
-	UI.PushStack('UI_FightMode');
-	UI.PushStack('UI_Raid');
-	UI.PushStack('UI_LevelInfoRaid', conf);
+	if p.back then
+		for _, s in ipairs(p.back) do UI.PushStack(s[1], s[2]) end
+	else
+		UI.PushStack('UI_FightMode');
+		UI.PushStack('UI_Raid');
+		UI.PushStack('UI_LevelInfoRaid', conf);
+	end
 	Map.LoadById(conf.MapId);
 end
 

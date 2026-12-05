@@ -580,6 +580,8 @@ export class NamedTowerCatalog {
   readonly mixActivities: number[] = [];
   /** Cartoon nodes of mixed online by "activity:node" (also in levels.mix). */
   readonly mixCartoons = new Set<string>();
+  /** Story file of each mixed online cartoon node (`activity:node`), lower case. */
+  readonly mixCartoonStory = new Map<string, string>();
   readonly linkageIds: number[] = [];
   readonly linkageMissions = new Map<number, LinkageMissionRows>();
   /** The missions the map's mission nodes (LinkageLevel type 3, ExtendParam) wait for. */
@@ -806,6 +808,10 @@ export class NamedTowerCatalog {
           cartoon.firstAwards = parseAwards(node.CartoonReward);
           levels.set(namedLevelKey(id, nodeId, 0), cartoon);
           this.mixCartoons.add(`${id}:${nodeId}`);
+          this.mixCartoonStory.set(
+            `${id}:${nodeId}`,
+            (node.Level ?? "").trim().toLowerCase(),
+          );
           continue;
         }
         if (type !== 2) continue;
@@ -922,6 +928,8 @@ export type NamedTowerRequest =
   | { kind: "mixSpCount"; command: number }
   | { kind: "mixBarrage"; command: number; message: number[] | null }
   | { kind: "mixCartoon"; command: number; node: number }
+  /** LuaCall 260 of an online 3P9C event (patch_online_events.py adds bOnline). */
+  | { kind: "onlineStory"; command: number; node: number }
   | { kind: "coopEventReward"; command: number }
   | { kind: "linkageMission"; command: number; stateId: number; missionId: number }
   | { kind: "linkageGacha"; command: number; pondId: number }
@@ -1055,7 +1063,11 @@ export function parseNamedTowerCall(
       });
     }
     case NAMED_COMMAND.coopEventApply:
-      return wrap({ kind: "mixCartoon", command, node: whole(body.idx) ?? 0 });
+      return wrap({
+        kind: whole(body.bOnline) === 1 ? "onlineStory" : "mixCartoon",
+        command,
+        node: whole(body.idx) ?? 0,
+      });
     case NAMED_COMMAND.coopEventReward:
       return wrap({ kind: "coopEventReward", command });
     case NAMED_COMMAND.linkageMission: {
@@ -1143,7 +1155,6 @@ export function namedTowerReadOnly(request: NamedTowerRequest): boolean {
     request.kind === "echo" ||
     request.kind === "mixSpCount" ||
     request.kind === "secondBarrage" ||
-    request.kind === "coopEventReward" ||
     request.kind === "fan" ||
     (request.kind === "exchange" && request.op === "log") ||
     (request.kind === "musicGame" && request.op !== "complete") ||
@@ -1184,6 +1195,7 @@ export function namedTowerErrorReply(
     case "mixBarrage":
       return [];
     case "mixCartoon":
+    case "onlineStory":
     case "coopEventReward":
       // Online_CoopEvent:OnResponse stores the list (empty: no reward screen);
       // EatingChicken:GotResponse shows "nothing to collect" for an empty one.
@@ -1248,6 +1260,11 @@ export interface NamedTowerState {
   run?: NamedTowerRunState;
   /** Mixed online barrage messages this player sent: four text indexes each. */
   barrage?: number[][];
+  /**
+   * Story files whose award was paid by a mixed online cartoon node or an online
+   * 3P9C story node: the Darwin opening is in both and pays once.
+   */
+  stories?: string[];
 }
 
 export function readNamedRun(

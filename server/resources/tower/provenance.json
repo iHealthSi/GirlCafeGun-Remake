@@ -561,6 +561,36 @@
       "source": "setting.u:assets/_game/settinggen/activities/anniversaryactivity/gridmap8.txt",
       "sha256": "3650c21d3e655fb317f4ebd4835f4cd6d547962a10b508e3c7f1a4a1897eaaf2",
       "bytes": 1238
+    },
+    "online/onlineactivities.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/online/onlineactivities.txt",
+      "sha256": "cc7e7fa72fa64c6968644b2ebacfa1fcab1a021ad22b35bd7cd190925b2f6fc5",
+      "bytes": 3299
+    },
+    "online/coopevent/wzkc_levels.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/online/coopevent/wzkc_levels.txt",
+      "sha256": "05e72eea280fa323778b8d2dcc7f66809031e8a62554708ec4f30fc7f4b9a188",
+      "bytes": 499
+    },
+    "online/coopevent/wzkc2_levels.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/online/coopevent/wzkc2_levels.txt",
+      "sha256": "45601890a3710870e2ba30d2e5612959f4273a8d3ce9d4d095119e522ece0219",
+      "bytes": 503
+    },
+    "online/coopevent/whiteholiday_levels.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/online/coopevent/whiteholiday_levels.txt",
+      "sha256": "073755fb74a2138708e9c60939660c9c0ee680fdd145d04e04568c149281dbcc",
+      "bytes": 597
+    },
+    "online/coopevent/coopeventgoalreward.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/online/coopevent/coopeventgoalreward.txt",
+      "sha256": "895e5e8cfd9b1304c7b65402cec99a6a8d376570163f4ba6c001533f905c5dcc",
+      "bytes": 1593
+    },
+    "online/rescueoperation/rescueoperationlevels.txt": {
+      "source": "setting.u:assets/_game/settinggen/activities/online/rescueoperation/rescueoperationlevels.txt",
+      "sha256": "5968165ebb20d8a3ffd5672aa370e8b951e83ab308e0a37353e10c07be90a4dd",
+      "bytes": 777
     }
   }
 }
