@@ -6,6 +6,7 @@ import {
   type CafeRuntimeHooks,
   type CafeRuntimeResult,
 } from "./cafe-runtime.js";
+import { EXTERIOR_ITEM_DETAIL } from "./exterior-shop-data.js";
 import type { HouseThemeState } from "./house-data.js";
 import { isNativeFixedHouseObjectId } from "./house-data.js";
 import {
@@ -134,6 +135,31 @@ export function materializeCafeFurniture(
   }));
   all.push(...result);
   return result;
+}
+
+/**
+ * Backyard exteriors (items 11-19-N-1, ncafeitems.txt Type 72) among already-granted awards become owned
+ * furniture at once, as a café shop purchase does, so the exterior is not locked in UI_OutdoorSelect
+ * (it lists the exteriors the house holds). An exterior the house holds already is skipped.
+ * [INFER] The client converts a bag item with its own AddFurniture request; this does it in the same
+ * transaction so that a gift pack needs no second step.
+ */
+export function unlockExteriorFurniture(
+  player: Player,
+  awards: readonly (readonly number[])[],
+  catalog: CafeCatalog,
+  hooks: Pick<CafeRuntimeHooks, "consumeItem">,
+): CafeFurnitureState[] {
+  const ids: number[] = [];
+  for (const [genre, detail, particular, level, count] of awards) {
+    if (genre !== 11 || detail !== EXTERIOR_ITEM_DETAIL || !(count! > 0)) continue;
+    const config = catalog.furnitureForItem([genre, detail, particular!, level!]);
+    if (!config || ids.includes(config.Id)) continue;
+    if ((player.cafe.furniture ?? []).some((item) => item.templateId === config.Id))
+      continue;
+    ids.push(config.Id);
+  }
+  return ids.length ? materializeCafeFurniture(player, ids, catalog, hooks) : [];
 }
 
 /**
