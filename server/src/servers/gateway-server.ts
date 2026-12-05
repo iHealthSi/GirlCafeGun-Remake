@@ -208,6 +208,7 @@ import {
 } from "../game-data/ib-shop-data.js";
 import { cosmeticShopRow } from "../game-data/cosmetic-shop-data.js";
 import { costumePack } from "../game-data/costume-shop-data.js";
+import { exteriorPack } from "../game-data/exterior-shop-data.js";
 import {
   LUA_COMMAND_RECRUIT_PLAN_AWARD,
   LUA_COMMAND_RECRUIT_PLAN_BUY,
@@ -7252,6 +7253,53 @@ export function createGatewayServer({
                   Error: error.clientError,
                 });
                 logger.warn("ib_shop.costume_pack.rejected", {
+                  peer,
+                  account: context.account,
+                  packId: pack.id,
+                  reason: error.reason,
+                  clientError: error.clientError,
+                });
+              }
+            } else if (
+              doRechargeCall.shopType === 1 &&
+              exteriorPack(doRechargeCall.id) !== undefined
+            ) {
+              const pack = exteriorPack(doRechargeCall.id)!;
+              try {
+                const result = await players.buyExteriorPack(context.account, pack.id);
+                context.player = result.player;
+                for (const money of result.updatedMoney) {
+                  send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+                }
+                if (result.updatedItems.length > 0) {
+                  send(
+                    COMMAND.ITEM_UPDATE_NTF,
+                    0,
+                    makeItemUpdateNotification(result.updatedItems),
+                  );
+                }
+                sendTaskValues(0, result.player.taskValues);
+                sendRechargeCallback({
+                  Type: 1,
+                  Id: pack.id,
+                  Error: 0,
+                  tbItem: result.contents,
+                });
+                logger.info("ib_shop.exterior_pack.bought", {
+                  peer,
+                  account: context.account,
+                  packId: pack.id,
+                  cost: pack.cost,
+                  unlocked: result.unlockedExteriors,
+                });
+              } catch (error) {
+                if (!(error instanceof IBShopError)) throw error;
+                sendRechargeCallback({
+                  Type: 1,
+                  Id: pack.id,
+                  Error: error.clientError,
+                });
+                logger.warn("ib_shop.exterior_pack.rejected", {
                   peer,
                   account: context.account,
                   packId: pack.id,

@@ -264,6 +264,7 @@ import {
   CAFE_FURNITURE_SHOP_ID,
   CafeFurnitureCommerce,
   materializeCafeFurniture as materializeOwnedCafeFurniture,
+  unlockExteriorFurniture,
 } from "../game-data/cafe-furniture-commerce.js";
 import {
   isNativeFixedHouseObjectId,
@@ -291,6 +292,7 @@ import {
   reconcileCosmeticShop,
 } from "../game-data/cosmetic-shop-data.js";
 import { costumePack } from "../game-data/costume-shop-data.js";
+import { exteriorPack } from "../game-data/exterior-shop-data.js";
 import {
   FREE_GIFT_PACK_AWARD,
   FREE_GIFT_PACK_DAILY_LIMIT,
@@ -1205,6 +1207,16 @@ export interface CostumePackResult {
   updatedMoney: MoneyState[];
   updatedItems: InventoryEntryState[];
   updatedTaskIds: number[];
+}
+
+export interface ExteriorPackResult {
+  player: Player;
+  contents: BaseAward[];
+  updatedMoney: MoneyState[];
+  updatedItems: InventoryEntryState[];
+  updatedTaskIds: number[];
+  /** Template ids of the backyard exteriors that the purchase unlocked. */
+  unlockedExteriors: number[];
 }
 
 export interface CosmeticPackResult {
@@ -10794,6 +10806,67 @@ export class PlayerRepository {
   }
 
   /**
+   * Buys an exterior pack of the "Ext. Setup" tab (PurchaseIBShop Id 10 or 20) for Earth Coins, once per
+   * account: takes the Diamonds (free coins first), grants the opened box and unlocks its backyard exteriors
+   * (exterior-shop-data.ts).
+   */
+  async buyExteriorPack(
+    account: string,
+    packId: number,
+    now = Date.now(),
+  ): Promise<ExteriorPackResult> {
+    const pack = exteriorPack(packId);
+    if (!pack) throw new IBShopError("unknown_item");
+    const contents = pack.contents.map((award) => [...award] as BaseAward);
+    let player: Player | undefined;
+    let unlocked: number[] = [];
+    const updatedMoneyIds = new Set<number>();
+    const updatedItemGuids = new Set<number>();
+    const updatedTaskIds = new Set<number>();
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const ibTaskId = makeIBShopTaskId(pack.id);
+      if ((player.taskValues[String(ibTaskId)] ?? 0) >= 1) {
+        throw new IBShopError("limit_reached");
+      }
+      try {
+        deductShopMoney(player, MONEY_DIAMOND, pack.cost, updatedMoneyIds);
+      } catch (error) {
+        if (error instanceof ShopError) throw new IBShopError("insufficient_diamonds");
+        throw error;
+      }
+      const before = { ...player.taskValues };
+      player.taskValues[String(ibTaskId)] = 1;
+      grantAwards(player, contents, updatedItemGuids, updatedMoneyIds);
+      unlocked = unlockExteriorFurniture(player, contents, CafeCatalog.loadDefault(), {
+        consumeItem: (gdpl, count) =>
+          promiseConsume(player!, gdpl, count, updatedItemGuids),
+      }).map((item) => item.templateId);
+      incrementDailyMissionProgress(player, 108, 1, now);
+      for (const [key, value] of Object.entries(player.taskValues)) {
+        if (before[key] !== value) updatedTaskIds.add(Number(key));
+      }
+    });
+    if (!player) throw new Error(`Failed to buy exterior pack: ${account}`);
+    const snapshot = structuredClone(player);
+    this.#logger.info("player.ib_shop.exterior_pack_bought", {
+      account,
+      packId: pack.id,
+      cost: pack.cost,
+      unlocked,
+    });
+    return {
+      player: snapshot,
+      contents,
+      updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
+      updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
+      updatedTaskIds: [...updatedTaskIds],
+      unlockedExteriors: unlocked,
+    };
+  }
+
+  /**
    * Buys a gift pack of PurchaseIBShop that the original sold for real money
    * (Currency -1) with ¥ (money 95): checks level, limit and balance first,
    * then takes the price and grants the opened box (yen-shop-data.ts).
@@ -10835,6 +10908,11 @@ export class PlayerRepository {
       updatedMoneyIds.add(MONEY_YEN);
       grantAwards(player, contents, updatedItemGuids, updatedMoneyIds);
       reconcileGirlAppearanceState(player, updatedItemGuids);
+      // A pack of the "Ext. Setup" tab holds backyard exteriors (items 11-19-N-1): they unlock at once.
+      unlockExteriorFurniture(player, contents, CafeCatalog.loadDefault(), {
+        consumeItem: (gdpl, count) =>
+          promiseConsume(player!, gdpl, count, updatedItemGuids),
+      });
       purchaseCount += 1;
       player.taskValues[taskId] = purchaseCount;
       incrementDailyMissionProgress(player, 108, 1, now);
