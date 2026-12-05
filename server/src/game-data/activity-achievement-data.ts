@@ -93,6 +93,26 @@ export const ACTIVITY_ACHIEVEMENT_COLUMNS: Readonly<Record<string, readonly stri
     "weaponmcgacha.txt": ["Achievements"],
   };
 
+/**
+ * The mission pages (ActivityList.txt ids) of the past events that the client's
+ * event list keeps open at any date (release/client/event_list.lua, pages of
+ * M.FAMILIES): an event screen's Mission button opens its page, and the list
+ * moves the page's end date with the event. Their missions count at any date,
+ * as the event shops of OPEN_EVENT_SHOPS sell at any date.
+ */
+export const OPEN_EVENT_PAGES: ReadonlySet<number> = new Set([
+  // Tower.txt NormalActivityId of towers 1-21, then reruns 101-107 and 303
+  // (201 reruns tower 1 and is not listed).
+  27, 31, 33, 35, 39, 49, 44, 68, 73, 80, 118, 137, 157, 181, 194, 205, 210, 222, 224,
+  239, 262, 85, 96, 128, 167, 186, 196, 217, 230,
+  // MicroTower.txt ActivityId; CoopClientActivities.txt Param[1] of armed surveys
+  // 1, 3, 4 and 7, 5, 8 (row 2 names page 104, which ActivityList.txt lacks).
+  61, 94, 123, 141, 177, 260,
+  // Pages the hub screens name: Concert 109, Anniversary 144, 2nd Anniversary 241
+  // and 251, Railgun collab 270, joint events 160 and 175; War Chess 1 and 2.
+  109, 144, 241, 251, 270, 160, 175, 276, 285,
+]);
+
 /** One line of SodukuActivity.txt: Index 0 is the final gift, 1.. are the lines. */
 export interface SudokuLine {
   index: number;
@@ -331,7 +351,8 @@ export class ActivityAchievementCatalog {
    * The activities with an achievement list that the client shows at this
    * time: NormalActivityConfig:CheckTime with the show time, and Sort not 0.
    * A birthday board counts as shown inside its yearly window (see
-   * birthday-board-data.ts), whatever the table dates say.
+   * birthday-board-data.ts), whatever the table dates say, and so does a past
+   * event's page of OPEN_EVENT_PAGES.
    */
   shownActivityIds(now: number, registerTime: number): number[] {
     const time = Math.floor(now / 1_000);
@@ -343,7 +364,12 @@ export class ActivityAchievementCatalog {
         continue;
       }
       const entry = this.#activities.get(activityId);
-      if (!entry || entry.sort === 0 || time < entry.showBeginTime) continue;
+      if (!entry || entry.sort === 0) continue;
+      if (OPEN_EVENT_PAGES.has(activityId)) {
+        shown.push(activityId);
+        continue;
+      }
+      if (time < entry.showBeginTime) continue;
       if (entry.timeMode !== 0 && entry.timeMode !== 1) continue;
       const end =
         entry.endTime === 0 || entry.timeMode === 0

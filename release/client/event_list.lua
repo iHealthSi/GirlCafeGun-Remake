@@ -49,32 +49,84 @@ local function concertExtras()
 		challengeRow(1) }
 end
 
+-- Event pages (NormalActivity/ActivityList.txt): an event screen's Mission button opens the event's own page
+-- (UI_MiniTower and the tower screens: DropWay 'UI_NormalActivity;<id>', which refuses with "The event has
+-- ended" while NormalActivityConfig:CheckActivityOpening fails; UI_CoopEventInfo: UI_NormalActivity <id>, which
+-- falls back to the first open page). A page shows only inside its own dates (NormalActivityConfig:CheckTime),
+-- so it opens with its event. Ids: the row's own column (Tower.txt and BuffTower.txt NormalActivityId,
+-- MicroTower.txt ActivityId, CoopClientActivities.txt Param[1], WarChessTower.txt NormalActivityId -> ActId),
+-- or the ids the hub screens name in their code (ui_concertmain.lua 109, ui_anniversarymain.lua 144,
+-- ui_2ndanniversarymain.lua 241 and 251, ui_railgunmain.lua 270, ui_xmasevent.lua 160, ui_coopeventinfosp.lua
+-- 175: the second joint event's UIPrefab). The server counts the same pages' missions at any date
+-- (server/src/game-data/activity-achievement-data.ts OPEN_EVENT_PAGES).
+local function pageField(field) return function(tb) return { tb[field] } end end
+
+-- Opening stories. Some events play a story cutscene at once on the first tap, before any screen of their own
+-- (the stock entry code named at each check). Each check is that stock condition, read from the task values
+-- before the tap: true while the opening story is not seen yet. The coop, joint and war chess flags are one per
+-- family (the server keys them without the event id), so only the first event of such a family plays its
+-- opening at once.
+local function task(group, id)
+	local value = me and me.GetTaskValue and me:GetTaskValue(group, id)
+	return type(value) == 'number' and value or 0
+end
+local function bit(value, n)
+	if LoadBits then return LoadBits(value, n, n) end
+	return math.floor(value / 2 ^ n) % 2
+end
+-- Tower.txt classes whose UpdateGetTower plays the opening: animalizelogic.lua and eighthtowerlogic.lua (state
+-- Ep = 0 at offset 1006 / 3006 of group 34, episode 1 not passed: bit 1 of 1034 / 3034), sixteenthtowerlogic.lua
+-- (level 1, the opening, not passed: group 64, 60100 + 1).
+M.TOWER_STORY = {
+	Animalize = function() return task(34, 1006) == 0 and bit(task(34, 1034), 1) == 0 end,
+	EighthTower = function() return task(34, 3006) == 0 and bit(task(34, 3034), 1) == 0 end,
+	SixteenthTower = function() return task(64, 60101) == 0 end,
+}
+
 -- The event families of the stock tile (UI_FightMode:CheckEventOpen), with the same entry call each.
 -- rows: the family's config rows (each has BeginTime, EndTime, ClearTime as seconds); accept: rows that
 -- belong on the page; enter: the stock entry call; label: name when the row has none; together: the hub
 -- shows every open row of the family at once, so the page lists the family once and opens all its rows;
--- extras: sub-tables to open with it.
+-- extras: sub-tables to open with it; pages: the event page ids of a row (a function of the row, or a list
+-- by row Id); storyNext: true when a tap plays the event's opening story at once (see M.TOWER_STORY).
 M.FAMILIES = {
-	{ key = 'tower', label = 'Event',
+	{ key = 'tower', label = 'Event', pages = pageField('NormalActivityId'),
 		rows = function() return ActivitiesConfig and ActivitiesConfig.tbSmallTowerConfig end,
 		accept = function(tb) return M.TOWER_CLASSES[tb.ClassName] end,
+		storyNext = function(tb) local check = M.TOWER_STORY[tb.ClassName]; return check ~= nil and check(tb) end,
 		enter = function(tb) ActivitiesLogic:GetTower(tb.Id) end },
-	{ key = 'micro', label = 'Micro Tower',
+	{ key = 'micro', label = 'Micro Tower', pages = pageField('ActivityId'),
 		rows = function() return MicroClimbTower and MicroClimbTower.tbClimbTowerConfig end,
 		accept = function(tb) return tb.InFightMode == 1 end,
+		-- FirstTowerLogic:OnGetTower: the opening plays until CheckPlayedStory (group 59, task 403).
+		storyNext = function(tb)
+			local logic = MicroClimbTower.GetLogic and MicroClimbTower:GetLogic(tb.Id)
+			return logic ~= nil and logic.CheckPlayedStory ~= nil and not logic:CheckPlayedStory()
+		end,
 		enter = function(tb) MicroClimbTower:GetTower(tb.Id) end },
 	{ key = 'coop', label = 'Armed Survey',
+		pages = function(tb) return { type(tb.param) == 'table' and tb.param[1] or nil } end,
 		rows = function() return CoopClientLogic and CoopClientLogic.tbConfig end,
+		-- CoopClientEvent:OnGetTower: level 1 is a story (LevelType 2) and not passed (group 68, task 10 + 1).
+		storyNext = function(tb)
+			local event = CoopClientEvent
+			local levels = event and event.tbAllLevelConfig and event.tbAllLevelConfig[tb.Id]
+			local first = type(levels) == 'table' and levels[1]
+			return type(first) == 'table' and first.LevelType == 2
+				and task(event.TaskGroup or 68, (event.nTask_PassLevel or 10) + 1) <= 0
+		end,
 		enter = function(tb) CoopClientLogic:GetTower(tb.Id) end },
-	{ key = 'music', label = 'Concert', together = true, extras = concertExtras,
+	{ key = 'music', label = 'Concert', together = true, extras = concertExtras, pages = { 109 },
 		rows = function() return MusicActivityLogic and MusicActivityLogic.tbMusicTowerTotalConfig end,
 		enter = function() MusicActivityLogic:GetTower() end },
-	{ key = 'anniversary', label = 'Anniversary', together = true,
+	{ key = 'anniversary', label = 'Anniversary', together = true, pages = { 144 },
 		extras = anniversaryExtras,
 		rows = function() return AnniversaryMainLogic and AnniversaryMainLogic.tbTowerTotalConfig end,
 		enter = function() UI.CloseAndOpen('UI_AnniversaryMain') end },
-	{ key = 'mix', label = 'Joint Event',
+	{ key = 'mix', label = 'Joint Event', pages = { [1] = { 160 }, [2] = { 175 } },
 		rows = function() return MixOnlineLogic and MixOnlineLogic.tbActivityConfig end,
+		-- MixOnlineLogic:GetTower: node 1 (the opening cartoon of both joint events) not passed (68/1002 bit 1).
+		storyNext = function() return not MixOnlineLogic:IsNodePass(1) end,
 		-- The server reads the running joint event from task 68/1001 (MixOnlineLogic.nTask_Id).
 		enter = function(tb)
 			if me and me.SetTaskValue and tb.Id then
@@ -82,20 +134,29 @@ M.FAMILIES = {
 			end
 			MixOnlineLogic:GetTower()
 		end },
-	{ key = 'buff', label = 'Challenge',
+	{ key = 'buff', label = 'Challenge', pages = pageField('activityId'),
 		rows = function() return BuffTowerLogic and BuffTowerLogic.tbChallengeTowerConfig end,
 		accept = function(tb) return not tb.noEntry and not tb.NoEntry end,
 		enter = function() BuffTowerLogic:GetTower() end },
-	{ key = 'linkage', label = 'Collab',
+	{ key = 'linkage', label = 'Collab', pages = { [1] = { 270 } },
 		extras = function() return { challengeRow(7) } end,
 		rows = function() return LinkageActivityLogic and LinkageActivityLogic.tbTowerConfig end,
 		enter = function() UI.CloseAndOpen('UI_RailgunMain') end },
-	{ key = 'anniversary2', label = '2nd Anniversary', together = true,
+	{ key = 'anniversary2', label = '2nd Anniversary', together = true, pages = { 241, 251 },
 		extras = function() return { missionRows(MonthMission, MonthMission and MonthMission.EVENT_TYPE_2YEAR or 2), challengeRow(5) } end,
 		rows = function() return SecondAnniversaryTower and SecondAnniversaryTower.tbTotalConfig end,
 		enter = function() SecondAnniversaryTower:GetTower() end },
-	{ key = 'warchess', label = 'War Chess',
+	{ key = 'warchess', label = 'War Chess', pages = pageField('ActId'),
 		rows = function() return WarChessTower and WarChessTower.tbTotalConfig end,
+		-- WarChessTower:GetTower: the first story level (LevelType 2) is open and not passed (group 97, 110 + id).
+		storyNext = function(tb)
+			local opLevel
+			for _, level in ipairs(WarChessTower.tbTowerLevelConfig[tb.Id] or {}) do
+				if level.LevelType == 2 then opLevel = level; break end
+			end
+			return opLevel ~= nil and WarChessTower:CheckLevelUnLock(tb.Id, opLevel.LevelId) == true
+				and not WarChessTower:CheckLevelPass(opLevel.LevelId)
+		end,
 		enter = function() WarChessTower:GetTower() end },
 	-- Girl Trial (UI_GirlTest, runbook L-02): five trial stages of period 1. The stock way in is a gacha
 	-- banner's Try button (Gacha:JumpTo 'ToGirlTest'), which no banner row has. The period row keeps its
@@ -165,7 +226,7 @@ M.SHOPS = {
 local DAY = 86400
 local ALL = 'all'
 M.OPEN_DAYS = 30
-M.COLUMNS, M.TILE_W, M.TILE_H, M.LABEL_H, M.GAP = 4, 250, 168, 46, 20
+M.COLUMNS, M.TILE_W, M.TILE_H, M.LABEL_H, M.GAP, M.HEADER_H = 4, 250, 168, 70, 20, 44
 
 local function log(msg) print('[events] ' .. tostring(msg)) end
 
@@ -200,20 +261,21 @@ M.GATES = {
 	['tower:6'] = { 6, 11 },        -- AbsorbPeak: 6-11, the term Crystallosis (Crystalids at 4-5)
 	['coop:7'] = { 7, 2 },          -- Halloween 2021: 4-5, Su Xiaozhen (same story as Halloween 2020)
 	['tower:7'] = { 7, 6 },         -- Bay Destruction: 7-4, Cyborg technology
-	['tower:105'] = { 7, 10 },      -- rerun tower (2021-04): no story (bonus cards up to 4-5)
-	['tower:106'] = { 8, 5 },       -- rerun tower (2022-06): no story (bonus cards up to 4-5)
+	['tower:102'] = { 7, 10 },      -- Tactical Deduction 1 (2020-06): no story
+	['tower:103'] = { 8, 5 },       -- Tactical Deduction 2 (2020-09): no story
 	['tower:10'] = { 8, 12 },       -- Rollercoaster Fairytale: 8-12, the end of the Leraje and Forneus arc
-	-- Chapters 9-13: the quiet middle of the story gets the rerun towers, which play no cutscene; their bonus
-	-- cards show girls of later chapters, as the gacha does from the start.
+	-- Chapters 9-13: the quiet middle of the story gets the Tactical Deduction towers (VariegatedTower, from
+	-- chapter 7 on), which play no cutscene, in the order of their dates; their bonus cards show girls of later
+	-- chapters, as the gacha does from the start.
 	['coop:2'] = { 9, 3 },          -- Donut thief: 7-10, Forneus (8-12 for the fights it names)
-	['tower:102'] = { 9, 9 },       -- rerun tower (2020-06): no story
+	['tower:105'] = { 9, 9 },       -- Tactical Deduction 3 (2021-04): no story (bonus cards up to 4-5)
 	['mix:2'] = { 10, 3 },          -- 3P9C (Darwin opening): 7-5, "Little Genius" (Wuxia's past)
-	['tower:103'] = { 10, 9 },      -- rerun tower (2020-09): no story
+	['tower:303'] = { 10, 9 },      -- Tactical Deduction 4 (2021-09): no story
 	['tower:11'] = { 11, 5 },       -- Beneath Dazzling Fireworks: 11-5, Catherine reconciled with Juno
-	['tower:303'] = { 11, 11 },     -- rerun tower (2021-09): no story
-	['tower:101'] = { 12, 4 },      -- rerun tower (2022-04): no story
-	['tower:104'] = { 12, 10 },     -- rerun tower (2022-03): no story
-	['tower:107'] = { 13, 6 },      -- rerun tower (2022-05): no story
+	['tower:104'] = { 11, 11 },     -- Tactical Deduction 5 (2022-03): no story
+	['tower:101'] = { 12, 4 },      -- Tactical Deduction 6 (2022-04): no story
+	['tower:107'] = { 12, 10 },     -- Tactical Deduction 7 (2022-05): no story
+	['tower:106'] = { 13, 6 },      -- Tactical Deduction 8 (2022-06): no story (bonus cards up to 4-5)
 	['mix:1'] = { 13, 12 },         -- Christmas 2020: 13-12, the fall of Princess Island (13-interlude)
 	-- Chapters 14-16: Nie Shirou (14-1), Kaanal and the name Nola (14-2), Aniya (14-3), Yui (after 16-12)
 	['tower:15'] = { 14, 1 },       -- Watchful Protector: 14-1, Nie Shirou
@@ -227,7 +289,7 @@ M.GATES = {
 	['tower:16'] = { 15, 8 },       -- Tonghu Inn: 14-3, Aniya
 	['tower:17'] = { 15, 11 },      -- Combat Waltz: 14-3, Aniya
 	['tower:18'] = { 16, 1 },       -- The Third Rite of Passage: 14-1, Nie Shirou; Project ONI (12-interlude)
-	['tower:19'] = { 16, 4 },       -- The Unparalleled Allocer (no English name, "Event 19"): 14-3, Aniya
+	['tower:19'] = { 16, 4 },       -- Circus Fairy Tale (the Allocer event): 14-3, Aniya
 	['tower:20'] = { 16, 7 },       -- Cat Ear Coffee Ticket (Persian Cat Games): 14-2, Kaanal
 	['linkage:1'] = { 16, 11 },     -- Railgun collab: 14-3, Aniya; one scene echoes the 16-9..16-11 reveals
 	-- The end of the story: Yui first appears in the cartoon after 16-12.
@@ -236,9 +298,45 @@ M.GATES = {
 	['warchess:2'] = { 16, 12 },    -- War Chess 2: Yui, the story after the finale
 	['anniversary2:all'] = { 16, 12 }, -- 2nd Anniversary: Yui, all 16 girls
 }
+-- Story cutscenes per entry: the distinct UI_Cartoon story files the event's tables name (opening, stories
+-- before and after fights, ending; a branch counts each route; fight talk and phone chats do not count).
+-- Research: .local/events/entry-stories.md of the gcg2 project (2026-12-06). No row = no story.
+M.CUTSCENES = {
+	['tower:1'] = 12, ['tower:2'] = 6, ['tower:3'] = 6, ['tower:4'] = 5, ['tower:5'] = 5, ['tower:6'] = 6,
+	['tower:7'] = 5, ['tower:8'] = 5, ['tower:9'] = 5, ['tower:10'] = 5, ['tower:11'] = 5, ['tower:12'] = 5,
+	['tower:13'] = 5, ['tower:14'] = 5, ['tower:15'] = 6, ['tower:16'] = 5, ['tower:17'] = 9, ['tower:18'] = 10,
+	['tower:19'] = 5, ['tower:20'] = 5, ['tower:21'] = 5,
+	['music:all'] = 28, ['anniversary:all'] = 68, ['linkage:1'] = 12,
+	['anniversary2:all'] = 16, -- the tower levels; its 18 letters open from a screen the page does not open
+	['warchess:1'] = 21, ['warchess:2'] = 15, ['mix:1'] = 9, ['mix:2'] = 1,
+	['micro:1'] = 1, ['coop:1'] = 1, ['coop:2'] = 1, ['coop:3'] = 1, ['coop:4'] = 1, ['coop:5'] = 2,
+	['coop:7'] = 1, ['coop:8'] = 1,
+}
+
+-- Page names. Sources: the English tile art and the text table (tower.*, ui.*). The Happy Challenge names are
+-- the event screens' prefab names (UI_HappyChallengeTower, UI_ChildChallengeTower, UI_HappyChallengeTowerXmas):
+-- no English text exists. The Tactical Deduction numbers follow the dates (the tile art has no number).
+M.NAMES = {
+	['buff:2'] = 'Merit Upgrade', ['buff:3'] = "Happy Challenge (Children's Day)", ['buff:4'] = 'Happy Challenge',
+	['buff:6'] = 'Happy Challenge (Christmas)',
+	['micro:1'] = 'The Nomads',
+	['coop:1'] = 'The Cafe Heist', ['coop:2'] = 'The Cafe Heist (Rerun)', ['coop:3'] = 'Frosty Boot Camp',
+	['coop:4'] = 'Piecing Together Dawn', ['coop:5'] = 'Born Shopaholic',
+	['coop:7'] = 'Piecing Together Dawn (Rerun)', ['coop:8'] = 'Frosty Boot Camp (Rerun)',
+	['tower:102'] = 'Tactical Deduction 1', ['tower:103'] = 'Tactical Deduction 2',
+	['tower:105'] = 'Tactical Deduction 3', ['tower:303'] = 'Tactical Deduction 4',
+	['tower:104'] = 'Tactical Deduction 5', ['tower:101'] = 'Tactical Deduction 6',
+	['tower:107'] = 'Tactical Deduction 7', ['tower:106'] = 'Tactical Deduction 8',
+	['tower:19'] = 'Circus Fairy Tale',
+	['mix:1'] = 'Her Last Ode', ['mix:2'] = 'Armed Investigation Ready? Go!',
+	['warchess:1'] = 'Supreme Cafe Battle α', ['warchess:2'] = 'Supreme Cafe Battle Ω',
+	['music:all'] = 'Concert', ['anniversary:all'] = '1st Anniversary', ['anniversary2:all'] = '2nd Anniversary',
+	['linkage:1'] = 'Railgun Collab',
+}
+
 M.GREY_MATERIAL = 'Assets/_Game/AssetBundle/Materials/Cartoon/UiImageGrey.mat'
 M.LOCK_SPRITE = 'UI/Common/common_icon_lock2.png'
-M.CONFIRM_TEXT = 'Start "%s"?\nIts story can begin right away.'
+M.CONFIRM_TEXT = 'Start "%s"?\nIts opening story plays now.'
 M.LOCK_FALLBACK = 'Unlocked after clearing Chapter %d stage %d'
 
 function M.Gate(entry)
@@ -277,6 +375,25 @@ local function gateRank(entry)
 	return chapter and (chapter * 100 + stage) or 0
 end
 
+-- The two sections of the page: story events (M.STORY_MIN cutscenes or more) first, then battle events (fights,
+-- with no story or one or two short scenes). Counts: M.CUTSCENES (story files the event's tables name).
+M.STORY_MIN = 3
+M.SECTIONS = {
+	{ title = 'Story events' },
+	{ title = 'Battle events  <size=18>(no story, or one or two short scenes)</size>' },
+}
+-- The small line of a tile: how many story scenes the event has ('' for none).
+function M.SceneText(entry)
+	local count = M.CUTSCENES[tostring(entry.Kind) .. ':' .. tostring(entry.Key)] or 0
+	if count <= 0 then return '' end
+	return count == 1 and '1 story scene' or (tostring(count) .. ' story scenes')
+end
+
+function M.Section(entry)
+	local count = M.CUTSCENES[tostring(entry.Kind) .. ':' .. tostring(entry.Key)] or 0
+	return count >= M.STORY_MIN and 1 or 2
+end
+
 -- First dates of a config row, kept before any change, for the order of the page.
 local function original(tb)
 	if not tb.__gcgDates then
@@ -285,8 +402,11 @@ local function original(tb)
 	return tb.__gcgDates
 end
 
--- The row's own name when the text table had one (a missing text comes back as its key, "Tower.Name12").
-local function rowName(family, tb, count)
+-- The page's name of an entry: M.NAMES (English names for rows whose text has none), else the row's own name
+-- when the text table had one (a missing text comes back as its key, "Tower.Name12"), else the family label.
+local function rowName(family, tb, count, key)
+	local own = M.NAMES[family.key .. ':' .. tostring(key)]
+	if own then return own end
 	local name = tb.Name
 	if type(name) == 'string' and name ~= '' and not name:find('^[%w_]+%.[%w_]+$') then return name end
 	if family.key == 'tower' or count > 1 then return family.label .. ' ' .. tostring(tb.Id) end
@@ -310,7 +430,8 @@ end
 
 -- Every entry of the served families, in unlock order (M.GATES), then oldest first. Dates do not matter here:
 -- all are past.
--- A row that repeats an earlier one of its family (Tower.txt 201 = 1) is left out.
+-- A row that repeats an earlier one of its family (Tower.txt 201 = 1: same class, name, start and tile art) is
+-- left out. The Cafe Heist and its rerun (armed survey 1 and 2) share name and start but not the tile art.
 function M.Entries()
 	local out = {}
 	for _, family in ipairs(M.FAMILIES) do
@@ -326,7 +447,8 @@ function M.Entries()
 				local tb = rows[id]
 				if accepted(family, tb) then
 					local dates = original(tb)
-					local key = table.concat({ tostring(tb.ClassName), tostring(tb.Name), tostring(dates.BeginTime) }, '|')
+					local key = table.concat({ tostring(tb.ClassName), tostring(tb.Name), tostring(dates.BeginTime),
+					tostring(tb.Icon) }, '|')
 					if not seen[key] then
 						seen[key] = true
 						picked[#picked + 1] = { id = id, tb = tb }
@@ -340,20 +462,24 @@ function M.Entries()
 					if not start or begin < start then start = begin end
 					if p.tb.Icon and p.tb.Icon ~= '' then icon = p.tb.Icon end
 				end
-				out[#out + 1] = { Id = 0, Key = ALL, Kind = family.key, Family = family, Name = family.label,
-					Icon = icon, Start = start, Month = month(start) }
+				out[#out + 1] = { Id = 0, Key = ALL, Kind = family.key, Family = family,
+					Name = M.NAMES[family.key .. ':' .. ALL] or family.label, Icon = icon, Start = start, Month = month(start) }
 			else
 				for _, p in ipairs(picked) do
 					local dates = original(p.tb)
 					out[#out + 1] = { Id = p.tb.Id or p.id, Key = p.id, Kind = family.key, Family = family,
-						Name = rowName(family, p.tb, #picked), Icon = p.tb.Icon,
+						Name = rowName(family, p.tb, #picked, p.id), Icon = p.tb.Icon,
 						Start = dates.BeginTime or 0, Month = month(dates.BeginTime) }
 				end
 			end
 		end
 	end
-	for _, e in ipairs(out) do e.Rank = gateRank(e) end
+	for _, e in ipairs(out) do
+		e.Rank = gateRank(e)
+		e.Section = M.Section(e)
+	end
 	table.sort(out, function(a, b)
+		if a.Section ~= b.Section then return a.Section < b.Section end
 		if a.Rank ~= b.Rank then return a.Rank < b.Rank end
 		if a.Start ~= b.Start then return a.Start < b.Start end
 		if a.Kind ~= b.Kind then return a.Kind < b.Kind end
@@ -430,6 +556,33 @@ function M.OpenShop(shopId, now, untilSec)
 	return true
 end
 
+-- The event page ids of one row of a family (see the pages field of M.FAMILIES).
+function M.PagesOf(family, tb, key)
+	local pages = family.pages
+	if type(pages) == 'function' then
+		local ok, ids = pcall(pages, tb)
+		return ok and type(ids) == 'table' and ids or {}
+	end
+	if type(pages) ~= 'table' then return {} end
+	local byRow = pages[tb.Id or key]
+	if type(byRow) == 'table' then return byRow end
+	if family.together then return pages end
+	return {}
+end
+
+-- An event page (NormalActivityConfig.tbActivityListConfig row) keeps its dates as seconds: nShowBeginTime,
+-- nBeginTime, nEndTime (TimeMode 0; TimeMode 1 rows count days from the account start and are left alone).
+function M.OpenPage(id, now, untilSec)
+	local list = NormalActivityConfig and NormalActivityConfig.tbActivityListConfig
+	local tb = type(list) == 'table' and list[id]
+	if type(tb) ~= 'table' or (tb.nTimeMode or 0) ~= 0 then return false end
+	if type(tb.nEndTime) == 'number' and tb.nEndTime ~= 0 and tb.nEndTime < untilSec then set(tb, 'nEndTime', untilSec) end
+	for _, key in ipairs({ 'nShowBeginTime', 'nBeginTime' }) do
+		if type(tb[key]) == 'number' and tb[key] > now then set(tb, key, now - DAY) end
+	end
+	return true
+end
+
 function M.Activate(entry)
 	local rows = familyRows(entry.Family)
 	if not rows then return false end
@@ -438,17 +591,23 @@ function M.Activate(entry)
 	local untilSec = now + M.OPEN_DAYS * DAY
 	local opened = 0
 	local shopsOf = M.SHOPS[entry.Family.key] or {}
-	local shops = {}
+	local shops, pages = {}, {}
 	for key, tb in pairs(rows) do
 		if (entry.Key == ALL and accepted(entry.Family, tb)) or (key == entry.Key and type(tb) == 'table') then
 			extend(tb, 'EndTime', untilSec)
 			extend(tb, 'ClearTime', untilSec + 3 * DAY)
 			opened = opened + 1
 			for _, shopId in ipairs(shopsOf[tb.Id or key] or {}) do shops[shopId] = true end
+			for _, pageId in ipairs(M.PagesOf(entry.Family, tb, key)) do
+				if type(pageId) == 'number' and pageId > 0 then pages[pageId] = true end
+			end
 		end
 	end
 	for shopId in pairs(shops) do
 		if not M.OpenShop(shopId, now, untilSec) then log('no shop tab ' .. tostring(shopId)) end
+	end
+	for pageId in pairs(pages) do
+		if not M.OpenPage(pageId, now, untilSec) then log('no event page ' .. tostring(pageId)) end
 	end
 	if entry.Family.extras then
 		local ok, specs = pcall(entry.Family.extras)
@@ -477,12 +636,30 @@ function M.Enter(entry)
 	entry.Family.enter(familyRows(entry.Family)[entry.Key])
 end
 
--- A tap on a tile: a locked event names its stage; an open one asks first, because many events start with a
--- story cutscene at once.
+-- True when a tap on the entry plays a story cutscene at once, before any screen of the event (the family's
+-- storyNext: the stock check of an opening story not yet seen). A check that fails counts as a story.
+function M.StoryNext(entry)
+	local check = entry.Family.storyNext
+	if not check then return false end
+	local rows = familyRows(entry.Family)
+	local ok, story = pcall(check, rows and rows[entry.Key], entry)
+	if not ok then
+		log('story check failed: ' .. tostring(story))
+		return true
+	end
+	return story == true
+end
+
+-- A tap on a tile: a locked event names its stage. An open one asks first only when the tap goes straight into
+-- a story cutscene; a tap that opens the event's own screen enters at once.
 function M.Tap(entry)
 	local locked, chapter, stage = M.Locked(entry)
 	if locked then
 		Game.MessageBox.Simple(M.LockText(chapter, stage))
+		return
+	end
+	if not M.StoryNext(entry) then
+		M.Enter(entry)
 		return
 	end
 	Game.MessageBox.Dialog(UIText('tips'), string.format(M.CONFIRM_TEXT, tostring(entry.Name)),
@@ -555,13 +732,32 @@ local function label(template, parent, text, x, y, w, h)
 	return t
 end
 
-local function tile(page, entry, index, template)
-	local UGUI = U3D.UI
-	local col = (index - 1) % M.COLUMNS
-	local row = math.floor((index - 1) / M.COLUMNS)
+-- Where each tile and section title goes: a section starts with its title row, then its tiles, M.COLUMNS a row.
+-- Returns tiles ({ x, y } per list index, y down from the top as a positive number), titles ({ text, y }) and the
+-- content height.
+function M.Layout(list)
 	local cellW, cellH = M.TILE_W + M.GAP, M.TILE_H + M.LABEL_H + M.GAP
+	local tiles, titles, y, section, col = {}, {}, 0, nil, 0
+	for i, entry in ipairs(list) do
+		if entry.Section ~= section then
+			if section ~= nil and col > 0 then y = y + cellH end
+			section, col = entry.Section, 0
+			local spec = M.SECTIONS[section]
+			titles[#titles + 1] = { text = spec and spec.title or '', y = y }
+			y = y + M.HEADER_H
+		end
+		tiles[i] = { x = col * cellW, y = y }
+		col = col + 1
+		if col == M.COLUMNS then col, y = 0, y + cellH end
+	end
+	if col > 0 then y = y + cellH end
+	return tiles, titles, y
+end
+
+local function tile(page, entry, pos, template)
+	local UGUI = U3D.UI
 	local go, rt = newObject('Event' .. tostring(entry.Id), page.content)
-	place(rt, col * cellW, -row * cellH, M.TILE_W, M.TILE_H)
+	place(rt, pos.x, -pos.y, M.TILE_W, M.TILE_H)
 	local img = go:AddComponent(typeof(UGUI.Image))
 	local ok, sprite = pcall(Sprite, entry.Icon)
 	if ok and sprite then
@@ -599,10 +795,12 @@ local function tile(page, entry, index, template)
 		local text = entry.Name
 		if locked then
 			text = text .. string.format('\n<size=18>Clear %d-%d</size>', chapter, stage)
-		elseif entry.Month ~= '' then
-			text = text .. '\n<size=18>' .. entry.Month .. '</size>'
+		else
+			local small = M.SceneText(entry)
+			if entry.Month ~= '' then small = small ~= '' and (entry.Month .. '  ·  ' .. small) or entry.Month end
+			if small ~= '' then text = text .. '\n<size=18>' .. small .. '</size>' end
 		end
-		local t = label(template, page.content, text, col * cellW - 10, -row * cellH - M.TILE_H - 2, M.TILE_W + 20, M.LABEL_H)
+		local t = label(template, page.content, text, pos.x - 10, -pos.y - M.TILE_H - 2, M.TILE_W + 20, M.LABEL_H)
 		if locked then t.color = U3D.Color(0.62, 0.62, 0.62, 1) end
 	end
 end
@@ -634,8 +832,8 @@ function M.BuildPage(ui, list)
 	hit.color = U3D.Color(0, 0, 0, 0.01)
 	view:AddComponent(typeof(UGUI.RectMask2D))
 	local content, contentRt = newObject('Content', view.transform)
-	local rows = math.ceil(#list / M.COLUMNS)
-	place(contentRt, 10, 0, width, rows * (M.TILE_H + M.LABEL_H + M.GAP))
+	local tiles, titles, height = M.Layout(list)
+	place(contentRt, 10, 0, width, height)
 	local scroll = view:AddComponent(typeof(UGUI.ScrollRect))
 	scroll.content = contentRt
 	scroll.viewport = viewRt
@@ -645,7 +843,13 @@ function M.BuildPage(ui, list)
 	scroll.scrollSensitivity = 30
 	local page = { view = view, content = content.transform, count = #list, locks = M.LockSignature(list) }
 	local template = textTemplate(ui)
-	for i, entry in ipairs(list) do tile(page, entry, i, template) end
+	for _, title in ipairs(template and titles or {}) do
+		local t = label(template, page.content, title.text, 0, -title.y - 6, width, M.HEADER_H - 6)
+		t.alignment = U3D.TextAnchor.MiddleLeft
+		t.fontSize = 28
+		t.color = U3D.Color(1, 0.86, 0.45, 1)
+	end
+	for i, entry in ipairs(list) do tile(page, entry, tiles[i], template) end
 	ui.gcgEventPage = page
 	log(#list .. ' events on the page')
 	return page
