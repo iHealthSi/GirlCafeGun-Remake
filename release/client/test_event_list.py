@@ -144,11 +144,14 @@ return open, #list, table.concat(ids, ','), built, #ENTERED, failed,
 
 
 def towers_lua(rows):
-    """Lua that fills ActivitiesConfig.tbSmallTowerConfig like LoadSmallTowerConfig, from (id, class, name, begin, end, clear)."""
+    """Lua that fills ActivitiesConfig.tbSmallTowerConfig like LoadSmallTowerConfig, from (id, class, name, begin, end,
+    clear[, icon])."""
     lines = ['local c = ActivitiesConfig.tbSmallTowerConfig']
-    for tower, cls, name, begin, end, clear in rows:
+    for row in rows:
+        tower, cls, name, begin, end, clear = row[:6]
+        icon = row[6] if len(row) > 6 and row[6] else 'Poster/fightmode_mission%d_normal_Mul.png' % tower
         lines.append('c[%d] = { Id = %d, ClassName = %r, Name = %r, Icon = %r, BeginTime = %d, EndTime = %d, ClearTime = %d }'
-                     % (tower, tower, cls, name, 'Poster/fightmode_mission%d_normal_Mul.png' % tower, begin, end, clear))
+                     % (tower, tower, cls, name, icon, begin, end, clear))
     return '\n'.join(lines).replace("'", '"')
 
 
@@ -168,7 +171,7 @@ def tower_rows(text):
             continue
         cell = dict(zip(header, cells))
         rows.append((int(cell['Id']), cell['ClassName'], cell['Name'], stamp(cell['BeginTime']),
-                     stamp(cell['EndTime']), stamp(cell['ClearTime'])))
+                     stamp(cell['EndTime']), stamp(cell['ClearTime']), cell.get('Icon', '')))
     return rows
 
 
@@ -296,8 +299,9 @@ def run_script(fight, choose, rows, patched=None):
     assert not any(r[1] not in g_classes() and r[0] in first_ids for r in rows), 'only served classes'
     begins = {r[0]: r[3] for r in rows}
     ranks = gate_ranks()
-    order = [(ranks.get('tower:%d' % i, 0), begins[i]) for i in first_ids]
-    assert order == sorted(order), 'unlock order (M.GATES), then oldest first'
+    scenes = cutscenes()
+    order = [(1 if scenes.get('tower:%d' % i, 0) >= 3 else 2, ranks.get('tower:%d' % i, 0), begins[i]) for i in first_ids]
+    assert order == sorted(order), 'story events first, then battle events; in each, unlock order (M.GATES), then oldest first'
     assert entered == 2 and failed == 0, result
     entered_ids, first_closed, stock_two, page_after = tail.split('|')
     assert entered_ids == '%d,%d' % (first_ids[2], first_ids[4]), (entered_ids, first_ids[:5])
@@ -309,10 +313,19 @@ def run_script(fight, choose, rows, patched=None):
     hub = replay_hub(patched[0], patched[1], rows)
     assert hub == (1, 2, True, True, True, True, True, True), hub
     gates = check_gates(patched[0], patched[1], rows)
-    return {'storyGates': gates,'stockTileOpen': stock[0], 'patchedTileOpen': open_, 'events': count, 'dropped': sorted(dropped),
+    stories = check_stories(patched[0], patched[1], rows)
+    return {'storyGates': gates, 'openingStories': stories,'stockTileOpen': stock[0], 'patchedTileOpen': open_, 'events': count, 'dropped': sorted(dropped),
             'firstEvents': ids.split(',')[:5], 'entered': entered_ids, 'stockChooserStillWorks': True,
             'secondFamilyEntered': chess, 'secondFamilyClosedAfterOtherTap': closed_again,
             'hubOpensAllRowsAndSubTables': True, 'startDatesKept': True}
+
+
+def cutscenes():
+    """M.CUTSCENES of event_list.lua: 'kind:key' -> story scenes."""
+    import re
+    text = Path(g.MODULE).read_text(encoding='utf8')
+    block = text[text.index('M.CUTSCENES = {'):text.index('\n}', text.index('M.CUTSCENES = {'))]
+    return {k: int(n) for k, n in re.findall(r"\['([a-z0-9]+:[a-z0-9]+)'\]\s*=\s*(\d+)", block)}
 
 
 def gate_ranks():
@@ -323,9 +336,10 @@ def gate_ranks():
             re.findall(r"\['([a-z0-9]+:[a-z0-9]+)'\]\s*=\s*\{\s*(\d+)\s*,\s*(\d+)\s*\}", text)}
 
 
-# Story gates: a save that cleared up to 5-12. Locked tiles come after the open ones, are drawn grey with a
-# padlock, a tap names the stage and enters nothing; an open tile asks first (Cancel enters nothing, OK enters);
-# EventList.Enter refuses a locked entry; a new clear draws the page again with the entry open.
+# Story gates: a save that cleared up to 5-12. In each section the locked tiles come after the open ones, are
+# drawn grey with a padlock, a tap names the stage and enters nothing; an open tile with no opening story enters
+# at once; one whose tap plays its opening story (tower 4, a fresh save) asks first (Cancel enters nothing, OK
+# enters); EventList.Enter refuses a locked entry; a new clear draws the page again with the entry open.
 GATE_SCENARIO = r'''
 CLEARED = 512
 LevelManager = { CheckLevelState = function(self, c, s, d) return (c * 100 + s <= CLEARED and d == 1) and 2 or 0 end }
@@ -335,12 +349,13 @@ local ui = fightUi()
 ui:CheckEventOpen()
 ui.clicks.BtnMission()
 local list = OPENED.data.gcgEventList
-local firstLocked, lockedCount, sorted = nil, 0, true
+local firstLocked, lockedCount, sorted, lockedIn = nil, 0, true, {}
 for i, e in ipairs(list) do
   local locked = EventList.Locked(e)
-  if locked then lockedCount = lockedCount + 1; firstLocked = firstLocked or i
-  elseif firstLocked then sorted = false end
+  if locked then lockedCount = lockedCount + 1; firstLocked = firstLocked or i; lockedIn[e.Section] = true
+  elseif lockedIn[e.Section] then sorted = false end
 end
+local _, titles = EventList.Layout(list)
 local choose = chooseUi()
 LISTENERS = {}
 choose:OnOpen(OPENED.data)
@@ -351,20 +366,28 @@ LISTENERS[firstLocked]()
 local lockedMessage, lockedEntered = LAST_MESSAGE, #ENTERED - before
 local direct = EventList.Enter(list[firstLocked])
 local directEntered = #ENTERED - before
+local dialogsBefore = #DIALOGS
 CONFIRM = false
 LISTENERS[1]()
-local cancelled = #ENTERED - before
+local plainEntered, plainDialogs = #ENTERED - before, #DIALOGS - dialogsBefore
+local storyIndex
+for i, e in ipairs(list) do if e.Kind == 'tower' and e.Key == 4 then storyIndex = i end end
+local mark = #ENTERED
+LISTENERS[storyIndex]()
+local cancelled = #ENTERED - mark
 CONFIRM = true
-LISTENERS[1]()
-local confirmed = #ENTERED - before
+LISTENERS[storyIndex]()
+local confirmed = #ENTERED - mark
 local dialog = DIALOGS[#DIALOGS]
+local storyDialogs = #DIALOGS - dialogsBefore
 -- clear everything: the page is drawn again and the first locked entry opens
 CLEARED = 1612
 choose:OnOpen(OPENED.data)
 local redrawn = choose.gcgEventPage ~= page
 local nowOpen = not EventList.Locked(list[firstLocked])
 return #list, lockedCount, sorted, MATERIALS, lockedMessage, lockedEntered, directEntered, cancelled, confirmed,
-  dialog, redrawn, nowOpen, list[firstLocked].Kind .. ':' .. tostring(list[firstLocked].Key)
+  dialog, redrawn, nowOpen, list[firstLocked].Kind .. ':' .. tostring(list[firstLocked].Key), plainEntered,
+  plainDialogs, storyDialogs, #titles, titles[1] and titles[1].text or ''
 '''
 
 
@@ -379,7 +402,8 @@ def replay_gates(fight, choose, rows):
 
 def check_gates(fight, choose, rows):
     (count, locked, sorted_, materials, message, locked_entered, direct_entered, cancelled, confirmed, dialog,
-     redrawn, now_open, first_locked) = replay_gates(fight, choose, rows)
+     redrawn, now_open, first_locked, plain_entered, plain_dialogs, story_dialogs, sections,
+     first_title) = replay_gates(fight, choose, rows)
     ranks = gate_ranks()
     tower_ids = {r[0] for r in rows if r[1] in g_classes()}
     # every page entry has a gate, every gate is a real main-story stage (chapters 1-3: 6 stages, 4-16: 12)
@@ -393,16 +417,105 @@ def check_gates(fight, choose, rows):
         assert 1 <= chapter <= 16 and 1 <= stage <= (6 if chapter <= 3 else 12), (key, chapter, stage)
     want_locked = sum(1 for i in tower_ids if ranks.get('tower:%d' % i, 0) > 512)
     assert locked == want_locked and locked > 0, (locked, want_locked)
-    assert sorted_ is True, 'every open entry comes before the locked ones'
+    assert sorted_ is True, 'in each section every open entry comes before the locked ones'
+    assert sections == 2 and first_title == 'Story events', (sections, first_title)
     assert materials == locked, ('one grey material per locked tile', materials, locked)
     gate = ranks[first_locked]
     assert message == 'Unlocked after clearing Chapter %d stage %d' % (gate // 100, gate % 100), message
     assert locked_entered == 0 and direct_entered == 0, 'a locked event must not open'
-    assert cancelled == 0 and confirmed == 1, (cancelled, confirmed)
-    assert dialog.startswith('Start "') and 'story' in dialog, dialog
+    assert plain_entered == 1 and plain_dialogs == 0, ('no question before an event with no opening story',
+                                                      plain_entered, plain_dialogs)
+    assert story_dialogs == 2 and cancelled == 0 and confirmed == 1, (story_dialogs, cancelled, confirmed)
+    assert dialog.startswith('Start "') and 'opening story' in dialog, dialog
     assert redrawn is True and now_open is True, (redrawn, now_open)
     return {'entries': count, 'lockedAt5_12': locked, 'firstLocked': first_locked, 'lockText': message,
-            'confirmBeforeStart': True, 'cancelEntersNothing': True, 'redrawAfterClear': True}
+            'sections': sections, 'plainTapEntersAtOnce': True, 'askOnlyBeforeOpeningStory': True,
+            'cancelEntersNothing': True, 'redrawAfterClear': True}
+
+
+# Opening stories: every family's check (EventList.StoryNext) against the stock entry code's condition, on a
+# fresh save (the tap plays the opening at once) and after the opening (the tap opens the event's screen).
+# Mocks give each family two rows; the Cafe Heist and its rerun share name and start, not the tile art.
+STORY_SCENARIO = r'''
+TASKS = {}
+me = { GetTaskValue = function(_, g, t) return TASKS[g .. ':' .. t] or 0 end }
+local function past(id) return 1560000000 + id * 86400 end
+local function row(id, extra)
+  local tb = { Id = id, BeginTime = past(id), EndTime = past(id) + 86400, ClearTime = past(id) + 2 * 86400,
+    Icon = 'Poster/icon' .. id .. '.png' }
+  for k, v in pairs(extra or {}) do tb[k] = v end
+  return tb
+end
+MicroClimbTower = { tbClimbTowerConfig = { [1] = row(1, { InFightMode = 1 }) },
+  GetLogic = function(self, id) return id == 1 and MICRO_LOGIC or nil end }
+MICRO_LOGIC = { CheckPlayedStory = function() return me:GetTaskValue(59, 403) == 1 end }
+CoopClientLogic = { tbConfig = {
+  [1] = row(1, { Name = 'UI_Activities.Coin', BeginTime = 1563000000 }),
+  [2] = row(2, { Name = 'UI_Activities.Coin', BeginTime = 1563000000 }),
+  [3] = row(3, { Name = 'UI_Activities.Coin' }) } }
+CoopClientEvent = { TaskGroup = 68, nTask_PassLevel = 10, tbAllLevelConfig = {
+  [1] = { [1] = { LevelType = 2 } }, [2] = { [1] = { LevelType = 2 } }, [3] = { [1] = { LevelType = 0 } } } }
+MixOnlineLogic = { tbActivityConfig = { [1] = row(1), [2] = row(2) },
+  IsNodePass = function(self, n) return math.floor(me:GetTaskValue(68, 1002) / 2 ^ n) % 2 == 1 end }
+WarChessTower = { tbTotalConfig = { [1] = row(1), [2] = row(2) },
+  tbTowerLevelConfig = { [1] = { { LevelId = 1, LevelType = 0 }, { LevelId = 4, LevelType = 2 } },
+    [2] = { { LevelId = 4, LevelType = 2 } } },
+  CheckLevelUnLock = function() return true end,
+  CheckLevelPass = function(self, id) return me:GetTaskValue(97, 110 + id) > 0 end }
+for _, key in ipairs({ 'micro', 'coop', 'mix', 'warchess' }) do EventList.SERVED[key] = true end
+local function stories()
+  local out = {}
+  for _, e in ipairs(EventList.Entries()) do
+    if EventList.StoryNext(e) then out[#out + 1] = e.Kind .. ':' .. tostring(e.Key) end
+  end
+  table.sort(out)
+  return table.concat(out, ',')
+end
+local fresh = stories()
+TASKS = { ['59:403'] = 1, ['68:11'] = 1, ['68:1002'] = 2, ['97:114'] = 1, ['34:1034'] = 2, ['34:3034'] = 2,
+  ['64:60101'] = 1 }
+local seen = stories()
+-- tower 4 in the middle of a run (state 2): the stock code opens its board, no story
+TASKS = { ['34:1006'] = 2 }
+local midRun = stories()
+local names, coops = {}, 0
+for _, e in ipairs(EventList.Entries()) do
+  names[e.Kind .. ':' .. tostring(e.Key)] = e.Name .. '|' .. EventList.SceneText(e) .. '|' .. e.Section
+  if e.Kind == 'coop' then coops = coops + 1 end
+end
+-- a check that fails asks, as a story would
+MICRO_LOGIC.CheckPlayedStory = function() error('boom') end
+local micro
+for _, e in ipairs(EventList.Entries()) do if e.Kind == 'micro' then micro = e end end
+local failedAsks = EventList.StoryNext(micro)
+local failLogged = false
+for _, line in ipairs(LOGS) do if line:find('story check failed') then failLogged = true end end
+return fresh, seen, midRun, coops, names['coop:2'], names['tower:102'], names['tower:1'], names['micro:1'],
+  names['warchess:1'], failedAsks, failLogged
+'''
+
+
+def check_stories(fight, choose, rows):
+    lua = LuaRuntime()
+    lua.execute(HARNESS)
+    lua.execute(towers_lua(rows))
+    lua.execute(fight.decode('utf8') if isinstance(fight, bytes) else fight)
+    lua.execute(choose.decode('utf8') if isinstance(choose, bytes) else choose)
+    (fresh, seen, mid_run, coops, coop2, tactical, tower1, micro, chess, failed_asks,
+     fail_logged) = tuple(lua.execute(STORY_SCENARIO))
+    tower_ids = {r[0]: r[1] for r in rows}
+    want = {'micro:1', 'coop:1', 'coop:2', 'mix:1', 'mix:2', 'warchess:1', 'warchess:2'}
+    want |= {'tower:%d' % i for i, cls in tower_ids.items() if cls in ('Animalize', 'EighthTower', 'SixteenthTower')}
+    assert set(fresh.split(',')) == want, ('fresh save', fresh, sorted(want))
+    assert seen == '', ('after the openings', seen)
+    assert 'tower:4' not in mid_run.split(','), mid_run
+    assert coops == 3 and coop2.startswith('The Cafe Heist (Rerun)|1 story scene|2'), (coops, coop2)
+    assert tactical == 'Tactical Deduction 1||2', tactical
+    assert tower1.endswith('|12 story scenes|1'), tower1
+    assert micro == 'The Nomads|1 story scene|2' and chess.startswith('Supreme Cafe Battle'), (micro, chess)
+    assert failed_asks is True and fail_logged is True, (failed_asks, fail_logged)
+    return {'openingStoryOnFreshSave': sorted(want), 'noneAfterTheOpenings': True, 'cafeHeistRerunListed': True,
+            'names': [coop2.split('|')[0], tactical.split('|')[0], micro.split('|')[0]], 'failedCheckAsks': True}
 
 
 def g_classes():
