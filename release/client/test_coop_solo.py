@@ -181,6 +181,19 @@ for i = 1, 3 do
   me.gameObject = setmetatable({}, { __index = function(_, k) if k == 'activeSelf' then return me.shown end end })
   TM[i] = me
 end
+for i = 1, 3 do
+  local pc = TM[i].playerController
+  pc.CurrHitPoint = 1000
+  pc.SetCurrHitPoint = function(self, n) self.CurrHitPoint = n end
+end
+-- DamageCompentList: girl 2's entry points at a child object whose GetComponent gives her controller.
+DMG = {}
+for i = 1, 3 do
+  local tc = TM[i].transform
+  if i == 2 then tc = { GetComponent = function(_, name) if name == 'SchoolBaseController' then return TM[2].playerController end end } end
+  DMG[i] = { TransController = tc, Invincible = false }
+end
+CS.Game.DamageCompentList = { Instance = { ComList = CsList({ { TransController = nil }, DMG[1], DMG[2], DMG[3] }) } }
 TF = { members = CsList({ TM[1], TM[2], TM[3] }), leader = TM[1], AliveGirlCount = 3, leaderCalls = 0 }
 function TF:SetMemberEnabled(m, show, kill)
   if m.playerController.IsDead then return end
@@ -257,6 +270,32 @@ assert(TF.leader == TM[1] and TM[1].shown and not TM[2].shown and not TM[3].show
 assert(TF.AliveGirlCount == 3, 'benched girls still count as alive')
 assert(TM[2].data.ForceAutoFight and TM[3].data.ForceAutoFight and not TM[1].data.ForceAutoFight, 'out of the team centre')
 assert(HEADS[1] == true and HEADS[2] == true, 'benched girls keep their HUD heads')
+-- Benched girls are invincible; HP a benched girl still loses comes back on the next tick, reported once.
+assert(DMG[2].Invincible and DMG[3].Invincible and not DMG[1].Invincible, 'benched girls invincible')
+TM[3].playerController.CurrHitPoint = 640
+DMG[3].Invincible = false
+tick()
+assert(TM[3].playerController.CurrHitPoint == 1000 and DMG[3].Invincible, 'benched HP given back, flag on again')
+local nBench = 0
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'bench damage' then nBench = nBench + 1; assert(s.tb.nLost == 360 and s.tb.nGirl == 3) end
+  if s.cmd == 9604 and s.tb.sStep == 'tag on' then assert(s.tb.nDmg == 3, 'damage entries of all girls found') end
+end
+assert(nBench == 1, 'bench damage reported once')
+-- The girl on the field takes her hits.
+TM[1].playerController.CurrHitPoint = 700
+tick()
+assert(TM[1].playerController.CurrHitPoint == 700, 'girl on the field keeps her damage')
+TM[1].playerController.CurrHitPoint = 1000
+-- Something makes a benched girl the leader while girl 1 lives: the tick gives the lead back to girl 1.
+TF.leader = TM[3]
+tick()
+assert(TF.leader == TM[1] and CAM.playerTrans == TM[1].transform, 'leader drift fixed')
+local nDrift = 0
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'leader drift' then nDrift = nDrift + 1; assert(s.tb.nWas == 3 and s.tb.nGirl == 1) end
+end
+assert(nDrift == 1, 'leader drift reported')
 -- The girl on the field moves: benched girls follow her.
 TM[1].transform.position = 'far'
 tick()
@@ -287,6 +326,7 @@ assert(TM[2].data.tacticalSkill1.curCD == 3, 'recharge timer untouched')
 tick()
 assert(TM[2].data.tacticalSkill1.currUseCount == 0 and TM[2].data.tacticalSkill1.curCD == 8, 'free charge used, recharge on')
 assert(not TM[2].data.ForceAutoFight and TM[1].data.ForceAutoFight, 'centre flags follow the swap')
+assert(not DMG[2].Invincible and DMG[1].Invincible and DMG[3].Invincible, 'invincible flags follow the swap')
 assert(SK.banned[101] and not SK.banned[102] and SK.banned[103] and SK.fired[#SK.fired] == 1, 'her skill cast')
 assert(TF.AliveGirlCount == 3 and UIF.BgName.text == 'name:itemsort.girl12', 'next is girl 3')
 if TF.noFunc then assert(SK.moveInfo == TM[2].data.tacticalSkill2, 'dash of the new leader (by hand)') end
