@@ -7278,7 +7278,11 @@ export function createGatewayServer({
                     makeItemUpdateNotification(result.updatedItems),
                   );
                 }
-                sendTaskValues(0, result.player.taskValues);
+                send(
+                  COMMAND.TASK_VALUE_RSP,
+                  0,
+                  makeTaskValueSync(result.player.taskValues),
+                );
                 sendRechargeCallback({
                   Type: 1,
                   Id: pack.id,
