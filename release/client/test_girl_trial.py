@@ -1,0 +1,463 @@
+"""Mock test of patch_girl_trial (the Girl Trial screen) and of the Girl Trial tile of the event list.
+
+The scene is the real prefab of the release (ui/ui_girltest_prefab.u: PREFAB below lists every node under the root
+with its components and its active flag). The stage rows, goals and prizes come from the release's own tables
+(activities/girltest/*.txt of setting.u), read by the real GirlTestConfig.lua and GirlTestLogic.lua; the task values
+are set as the server writes them (stage 1 cleared, goals 1 and 2 of stage 1 won).
+
+replay(script) loads a UI_GirlTest.lua, builds the UI object over that scene and runs OnInit, OnOpen, a tap on the
+stage button and on the arrow, the start button and TryReturn.
+- the stock script raises in OnInit (Right/ImageGirl is not in the prefab) and again in OnOpen: no stage is ever
+  shown and the start button has no handler (the bug);
+- the patched script shows stage 1 (name, slider 2/6, goals, first-clear prize), a tap on the stage button or the
+  arrow shows the next stage and the fifth wraps to the first, the start button hides the screen, sets the level and
+  opens UI_LevelInfoNew as a child with LevelType 5 and that stage's row, TryReturn closes the stage page and
+  shows the screen again.
+run_tile(event_list_lua) loads event_list.lua and reads the Girl Trial row: it must carry the sprite of an
+existing atlas (ui_tx/ui_girltest.u, path UI/UI_GirlTest/<sprite>.png), else the tile shows the "?" picture.
+Command: python test_girl_trial.py <release APK>
+"""
+from pathlib import Path
+import sys
+import zipfile
+
+from lupa.lua53 import LuaRuntime
+
+import patch_girl_trial as g
+
+# Node|components|active, every node under the root of ui_girltest_prefab.u.
+PREFAB = '''
+RawImage|RawImage|1
+Shadow|RawImage|1
+Imggirl|RawImage,UIMultipleAnimation|1
+Bg|UIMultipleAnimation|1
+Bg/a1|Image|1
+Bg/a2|Image|0
+Bg/a3|Image|0
+Bg/a4|Image|0
+Node||1
+Node/List|UIMultipleAnimation|1
+Node/List/Top||1
+Node/List/Top/BtnGo|Image,Button,ButtonAudioPlayer|1
+Node/List/Top/BtnGo/Normal|Image|1
+Node/List/Top/BtnGo/Boss|Image|1
+Node/List/Top/BtnGo/Text|Text|1
+Node/List/Top/Line||1
+Node/List/Top/Line/LineNormal|Image|1
+Node/List/Top/Line/LineNormal/2|Image|1
+Node/List/Top/Line/LineBoss|Image|1
+Node/List/Top/Line/LineBoss/2|Image|1
+Node/List/Below|UIMultipleAnimation|1
+Node/List/Below/Bg2|Image|0
+Node/List/Below/Bg1|Image|1
+Node/List/Below/Other||1
+Node/List/Below/Other/Image|Image|1
+Node/List/Below/Other/Image (1)|Image|1
+Node/List/Below/TitleBg|Image|1
+Node/List/Below/TitleBg/Text|Text|1
+Node/List/Below/Levelinfo||1
+Node/List/Below/Levelinfo/Slider|Slider|1
+Node/List/Below/Levelinfo/Slider/Background|Image|1
+Node/List/Below/Levelinfo/Slider/Background/Handle|Image|1
+Node/List/Below/Levelinfo/Slider/Fill Area||1
+Node/List/Below/Levelinfo/Slider/Fill Area/Fill|Image|1
+Node/List/Below/Levelinfo/Slider/Handle Slide Area||1
+Node/List/Below/Levelinfo/Slider/Handle Slide Area/Handle|Image|1
+Node/List/Below/Levelinfo/Slider/Num|Text|1
+Node/List/Below/Levelinfo/ItemList|LoopVerticalScrollRect,RectMask2D,Image|0
+Node/List/Below/Levelinfo/ItemList/Grid|GridLayoutGroup|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item1||1
+Node/List/Below/Levelinfo/ItemList/Grid/Item1/Bg|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item1/Star|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item1/Star/Full|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item1/Text|Text|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item2||1
+Node/List/Below/Levelinfo/ItemList/Grid/Item2/Bg|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item2/Star|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item2/Star/Full|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item2/Text|Text|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item3||1
+Node/List/Below/Levelinfo/ItemList/Grid/Item3/Bg|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item3/Star|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item3/Star/Full|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item3/Text|Text|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item4||1
+Node/List/Below/Levelinfo/ItemList/Grid/Item4/Bg|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item4/Star|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item4/Star/Full|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item4/Text|Text|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item5||1
+Node/List/Below/Levelinfo/ItemList/Grid/Item5/Bg|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item5/Star|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item5/Star/Full|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item5/Text|Text|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item6||1
+Node/List/Below/Levelinfo/ItemList/Grid/Item6/Bg|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item6/Star|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item6/Star/Full|Image|1
+Node/List/Below/Levelinfo/ItemList/Grid/Item6/Text|Text|1
+Node/List/Below/Levelinfo/Name|Text,ContentSizeFitter|1
+Node/List/Below/Levelinfo/Name/Complete|Image|1
+Node/List/Below/Levelinfo/Name/Complete/Text|Text|1
+Node/List/Below/Btn|Button,Image,ButtonAudioPlayer|1
+Node/List/Below/Btn/Image|Image|1
+Node/List/RewardItem|LayoutElement,Button,LoopScrollCallback|1
+Node/List/RewardItem/Order|Image|1
+Node/List/RewardItem/Icon|Image,Shadow|1
+Node/List/RewardItem/TxtNum|Text,Outline|1
+Node/List/RewardItem/Get|Image|0
+Node/List/RewardItem/Get/Image|Image|1
+Node/Normal||0
+Node/Normal/Bg|Image|1
+Node/Normal/Node|Image,OnEnableEvent,DOTweenAnimation|1
+Node/Boss||1
+Node/Boss/Bg|Image|1
+Node/Boss/Node|Image,OnEnableEvent,DOTweenAnimation|1
+Node/SecondNode||1
+Node/SecondNode/Boss||0
+Node/SecondNode/Boss/Bg|Image|1
+Node/SecondNode/Boss/Node|Image,OnEnableEvent,DOTweenAnimation|1
+Node/SecondNode/Normal||1
+Node/SecondNode/Normal/Bg|Image|1
+Node/SecondNode/Normal/Node|Image,OnEnableEvent,DOTweenAnimation|1
+Right|UIMultipleAnimation|1
+Right/Container|Image|1
+Right/Container/Name|RawImage|1
+Right/Container/Time||1
+Right/Container/Time/Text|Text,Shadow,Outline|1
+Right/Container/BtnDes|Image,Button,ButtonAudioPlayer|1
+Right/Container/BtnReward|Image,Button,ButtonAudioPlayer|1
+Right/BtnNext|Image,Button,ButtonAudioPlayer|1
+Right/BtnNext/Image|Image,OnEnableEvent,DOTweenAnimation|1
+'''
+
+# Sprites of the atlas ui_tx/ui_girltest.u.
+ATLAS = {
+    'bg_girltesta1', 'bg_girltesta2', 'bg_girltesta3', 'bg_girltesta4', 'girltest_arrow', 'girltest_bg_bar',
+    'girltest_bg_bar2', 'girltest_bg_bar3', 'girltest_bg_black', 'girltest_bg_black2', 'girltest_bg_boss',
+    'girltest_bg_none', 'girltest_bg_normal', 'girltest_bg_star1', 'girltest_bg_star2', 'girltest_bg_white',
+    'girltest_btn_arrow', 'girltest_btn_event_Mul', 'girltest_btn_info_Mul', 'girltest_challenge_reward_bg',
+    'girltest_line', 'girltest_node_boss', 'girltest_node_boss2', 'girltest_node_normal', 'girltest_node_normal2',
+    'girltest_select_boss', 'girltest_select_none', 'girltest_select_normal', 'girltest_title_name_Mul',
+}
+
+TABLES = {
+    'GirlTest': 'activities/girltest/girltest.txt',
+    'GirlTestTeam': 'activities/girltest/girltestteam.txt',
+    'GirlTestLevel': 'activities/girltest/girltestlevel.txt',
+    'GirlTestStarGold': 'activities/girltest/girlteststargold.txt',
+    'GirlTestReward': 'activities/girltest/girltestreward.txt',
+}
+
+HARNESS = r'''
+-- Lib helpers the real scripts use.
+function Split(s, sep)
+  local out = {}
+  if s == nil or s == '' then return out end
+  for part in (s .. sep):gmatch('(.-)' .. sep:gsub('%p', '%%%0')) do out[#out + 1] = part end
+  return out
+end
+function LoadBits(v, from, to) return (v >> from) & ((1 << (to - from + 1)) - 1) end
+function SetStringValueByIndex(s, i, c) return s:sub(1, i - 1) .. c .. s:sub(i + 1) end
+function Eval(s) return load('return ' .. s)() end
+function LoadTabFile(path, header)
+  local text = TABLE_TEXT[path:lower()]
+  assert(text, 'no table ' .. path)
+  local lines = {}
+  for line in (text .. '\n'):gmatch('([^\r\n]*)\r?\n') do lines[#lines + 1] = line end
+  local names = Split(lines[header], '\t')
+  local rows = {}
+  for i = header + 1, #lines do
+    if lines[i] ~= '' then
+      local cells, row = Split(lines[i], '\t'), {}
+      for k, n in ipairs(names) do row[n] = cells[k] or '' end
+      rows[#rows + 1] = row
+    end
+  end
+  return rows
+end
+
+TASKS = {}
+me = { GetTaskValue = function(self, group, id) return TASKS[group * 100000 + id] or 0 end }
+LevelManager = { CheckLevelState = function() return 2 end }
+CURRENT_LEVEL = 1
+Game = { EquipManagerLocal = {
+  GetLevel = function() return CURRENT_LEVEL end,
+  SetLevel = function(level) CURRENT_LEVEL = level; LEVEL_SET = level end,
+  Instance = { Init = function() end },
+} }
+Game.ItemMgr = { CreateItem = function() return {} end }
+Game.LevelAchieve = setmetatable({}, { __index = function() return function() return 'x' end end })
+TEXT = {}
+for i = 1, 5 do
+  TEXT['ui.activity.GirlTest1.Stage.' .. i] = 'Trial Stage ' .. i
+  TEXT['ui.SP' .. i] = 'Stage ' .. i
+end
+function Text(key, ...)
+  if TEXT[key] then return TEXT[key] end
+  if key:find('^stargolddes%.') then return 'goal ' .. key:sub(13) end
+  return key
+end
+function Sprite(path) return { sprite = path } end
+function GetItemOrder() return 'order.png' end
+function GetSuitName() return 'suit' end
+CS = { Game = { ItemMgr = { GetItemInfo = function(g, d, p, l)
+  return { G = g, D = d, P = p, L = l, ColorFlag = 1, IconId = 'icon' .. g .. d .. p .. l } end } } }
+CardCommon = { IsCard = function() return false end, FullLevel = function() end }
+UIREG, OPENED, CALLS = {}, {}, {}
+UI = {
+  Register = function(name) local t = {}; UIREG[name] = t; return t end,
+  Open = function(name, ...) OPENED[#OPENED + 1] = { name = name, args = { ... } } end,
+  OpenAsChild = function(name, ...) OPENED[#OPENED + 1] = { name = name, child = true, args = { ... } } end,
+  CloseAndOpen = function(name, ...) OPENED[#OPENED + 1] = { name = name, args = { ... } } end,
+  Call = function(name, fn, ...) CALLS[#CALLS + 1] = name .. ':' .. fn end,
+  IsOpen = function(name) return CHILD_OPEN == name end,
+}
+function typeof(x) return x end
+
+-- The scene: a transform that is its own game object, with the components the prefab has.
+local COMPONENTS = {
+  Text = function() return { text = '' } end,
+  Image = function() return { sprite = nil } end,
+  RawImage = function() return {} end,
+  Slider = function() return { value = 0, maxValue = 1 } end,
+  Button = function()
+    local b = { listeners = {} }
+    b.onClick = {
+      RemoveAllListeners = function() b.listeners = {} end,
+      AddListener = function(_, fn) b.listeners[#b.listeners + 1] = fn end,
+    }
+    return b
+  end,
+}
+NODES = {}
+local function node(path, comps, active)
+  local n = { path = path, active = active, comp = {} }
+  for _, c in ipairs(comps) do if COMPONENTS[c] then n.comp[c] = COMPONENTS[c]() end end
+  n.gameObject = { SetActive = function(_, v) n.active = v end }
+  n.transform = n
+  function n:Find(rel)
+    if rel == '' then return self end
+    return NODES[(self.path == '' and '' or self.path .. '/') .. rel]
+  end
+  function n:GetComponent(kind) return self.comp[kind] end
+  function n:SetActive(v) self.active = v end
+  NODES[path] = n
+  return n
+end
+function buildScene(lines)
+  NODES = {}
+  local root = node('', {}, true)
+  for line in lines:gmatch('[^\n]+') do
+    local path, comps, active = line:match('^(.-)|(.-)|(%d)$')
+    local list = {}
+    for c in comps:gmatch('[^,]+') do list[#list + 1] = c end
+    node(path, list, active == '1')
+  end
+  return root
+end
+
+function newUi(class, root)
+  local ui = setmetatable({ pRoot = root }, { __index = class })
+  function ui:GetComponent(kind, path, from)
+    local trans = from or self.pRoot.transform
+    if path and #path > 0 then trans = trans:Find(path) end
+    if not trans then return nil end
+    return trans:GetComponent(kind)
+  end
+  function ui:Find(path, from) return (from or self.pRoot.transform):Find(path) end
+  function ui:OnClickAndClear(path, fn, from)
+    local btn = self:GetComponent('Button', path, from)
+    if not btn then return end
+    btn.onClick:RemoveAllListeners(); btn.onClick:AddListener(fn)
+    return btn
+  end
+  function ui:ClearChildCache() end
+  return ui
+end
+'''
+
+SCENARIO = r'''
+local script_source = src
+local root = buildScene(PREFAB)
+load(script_source, 'UI_GirlTest')()
+local class = UIREG.UI_GirlTest
+local ui = newUi(class, root)
+local out = {}
+local function try(label, fn)
+  local ok, err = pcall(fn)
+  out[label] = ok and 'ok' or tostring(err)
+  return ok
+end
+local function text(path) local c = NODES[path] and NODES[path].comp.Text; return c and c.text or nil end
+local function active(path) return NODES[path].active end
+
+GirlTestLogic:OnReceive_GirlTest_OpenQi_Now({ Result = 1 })
+try('init', function() ui:OnInit() end)
+try('open', function() ui:OnOpen() end)
+local B = 'Node/List/Below/'
+out.titleAfterOpen = text(B .. 'TitleBg/Text') or ''
+out.startListeners = #NODES[B .. 'Btn'].comp.Button.listeners
+out.stageListeners = #NODES['Node/List/Top/BtnGo'].comp.Button.listeners
+if out.init ~= 'ok' or out.open ~= 'ok' then return out end
+
+out.stage1 = { title = text(B .. 'TitleBg/Text'), short = text(B .. 'Levelinfo/Name'), button = text('Node/List/Top/BtnGo/Text'),
+  slider = NODES[B .. 'Levelinfo/Slider'].comp.Slider.value, sliderMax = NODES[B .. 'Levelinfo/Slider'].comp.Slider.maxValue,
+  sliderText = text(B .. 'Levelinfo/Slider/Num'), goalsShown = active(B .. 'Levelinfo/ItemList'),
+  goal1 = text(B .. 'Levelinfo/ItemList/Grid/Item1/Text'), goal6 = text(B .. 'Levelinfo/ItemList/Grid/Item6/Text'),
+  full1 = active(B .. 'Levelinfo/ItemList/Grid/Item1/Star/Full'), full3 = active(B .. 'Levelinfo/ItemList/Grid/Item3/Star/Full'),
+  complete = active(B .. 'Levelinfo/Name/Complete'), boss = active('Node/List/Top/BtnGo/Boss'),
+  rewardShown = active('Node/List/RewardItem'), rewardNum = text('Node/List/RewardItem/TxtNum'),
+  rewardIcon = NODES['Node/List/RewardItem/Icon'].comp.Image.sprite and NODES['Node/List/RewardItem/Icon'].comp.Image.sprite.sprite,
+  got = active('Node/List/RewardItem/Get'), stars = text('Right/Container/Time/Text'),
+  secondNode = active('Node/SecondNode'), bossNode = active('Node/Boss') }
+
+local tap = NODES['Node/List/Top/BtnGo'].comp.Button.listeners[1]
+local arrow = NODES['Right/BtnNext'].comp.Button.listeners[1]
+tap()
+out.afterTap = { title = text(B .. 'TitleBg/Text'), complete = active(B .. 'Levelinfo/Name/Complete'),
+  slider = NODES[B .. 'Levelinfo/Slider'].comp.Slider.value }
+arrow(); arrow(); arrow()
+out.stage5 = { title = text(B .. 'TitleBg/Text'), boss = active('Node/List/Top/BtnGo/Boss'),
+  normal = active('Node/List/Top/BtnGo/Normal') }
+arrow()
+out.wrapped = text(B .. 'TitleBg/Text')
+tap()
+-- stage 2: start
+NODES[B .. 'Btn'].comp.Button.listeners[1]()
+local child = OPENED[#OPENED]
+out.start = { level = LEVEL_SET, name = child.name, child = child.child, type = child.args[1], row = child.args[2].LevelId,
+  hidden = not root.active }
+CHILD_OPEN = 'UI_LevelInfoNew'
+local back = ui:TryReturn()
+out.back = { result = back, shown = root.active, call = CALLS[#CALLS] }
+CHILD_OPEN = nil
+out.backAgain = ui:TryReturn()
+-- the two other buttons
+NODES['Right/Container/BtnReward'].comp.Button.listeners[1]()
+out.rewardPage = OPENED[#OPENED].name
+return out
+'''
+
+
+def lua_table(rt, value):
+    """A Python dict as a Lua table of strings."""
+    return rt.eval('(function(t) return t end)')(value)
+
+
+def to_python(table):
+    if hasattr(table, 'items'):
+        return {k: to_python(v) for k, v in table.items()}
+    return table
+
+
+def table_texts(setting):
+    """The five Girl Trial tables of a release setting.u, read once: {lower-case Lua path: text}."""
+    import asset_tools as w
+    _, _, _, plain = w.unity.decode(setting)
+    env = w.unity.UnityPy.load(plain)
+    out = {}
+    for path in TABLES.values():
+        text = env.container['assets/_game/settinggen/' + path].deref().read_typetree()['m_Script']
+        out['activities/' + path.split('activities/')[1]] = text
+    return out
+
+
+def make_runtime(texts, scripts):
+    rt = LuaRuntime(unpack_returned_tuples=False)
+    rt.globals().TABLE_TEXT = rt.table_from(texts)
+    rt.globals().PREFAB = '\n'.join(line.strip() for line in PREFAB.strip().split('\n'))
+    rt.execute(HARNESS)
+    for name in ('GirlTestConfig.lua', 'GirlTestLogic.lua'):
+        rt.execute('(assert(load(...)))()', scripts[name].decode('utf8'))
+    return rt
+
+
+def replay(texts, scripts, ui_script):
+    rt = make_runtime(texts, scripts)
+    # Stage 1 cleared (digit 1 of task 3 = 1), goals 1 and 2 of stage 1 won (task 11 digits 1, 2: 1 | 2 << 2).
+    rt.execute('TASKS[33 * 100000 + 3] = 1; TASKS[33 * 100000 + 11] = 1 | (2 << 2)')
+    return to_python(rt.eval('function(src) ' + SCENARIO + ' end')(ui_script.decode('utf8')))
+
+
+def run_tile(event_list_lua):
+    rt = LuaRuntime(unpack_returned_tuples=False)
+    rt.execute(r'''
+local stub
+stub = setmetatable({}, { __index = function() return stub end, __newindex = function() end,
+  __call = function() return stub end, __concat = function() return '' end })
+setmetatable(_G, { __index = function(_, k) return stub end })
+EventList = {}
+GirlTestConfig = { tb_GirlTest = { [1] = { tb_begintime = { '2019', '01', '01', '00', '00' } } } }
+''')
+    rt.execute('(assert(load(...)))()', event_list_lua)
+    row = rt.eval(r'''function()
+  for _, family in ipairs(EventList.FAMILIES) do
+    if family.key == 'girltest' then return family.rows()[1] end
+  end
+end''')()
+    return to_python(row)
+
+
+def check_all(texts, scripts, stock_script, patched_script, event_list_lua):
+    stock = replay(texts, scripts, stock_script)
+    assert stock['init'] != 'ok' and stock['open'] != 'ok', stock
+    assert stock['titleAfterOpen'] == '' and stock['startListeners'] == 0, stock
+    got = replay(texts, scripts, patched_script)
+    assert got['init'] == 'ok' and got['open'] == 'ok', got
+    s1 = got['stage1']
+    assert s1['title'] == 'Trial Stage 1' and s1['short'] == 'Stage 1', s1
+    assert s1['button'] == 'Stage 1  >' and s1['boss'] is False, s1
+    assert s1['slider'] == 2 and s1['sliderMax'] == 6 and s1['sliderText'] == '2/6', s1
+    assert s1['goalsShown'] is True and s1['goal1'] == 'goal 2' and s1['goal6'] == 'goal 35', s1
+    assert s1['full1'] is True and s1['full3'] is False, s1
+    assert s1['complete'] is True and s1['rewardShown'] is True and s1['rewardNum'] == '10', s1
+    assert s1['rewardIcon'] == 'icon15211' and s1['got'] is True and s1['stars'] == 'Stars 2', s1
+    assert s1['secondNode'] is False and s1['bossNode'] is False, s1
+    assert got['afterTap']['title'] == 'Trial Stage 2' and got['afterTap']['slider'] == 0, got
+    assert got['afterTap']['complete'] is False, got
+    assert got['stage5'] == {'title': 'Trial Stage 5', 'boss': True, 'normal': False}, got
+    assert got['wrapped'] == 'Trial Stage 1', got
+    assert got['start'] == {'level': 2, 'name': 'UI_LevelInfoNew', 'child': True, 'type': 5, 'row': 2,
+                            'hidden': True}, got
+    assert got['back'] == {'result': False, 'shown': True, 'call': 'UI_LevelInfoNew:OnClickClose'}, got
+    assert got['backAgain'] is True and got['rewardPage'] == 'UI_Challenge', got
+    row = run_tile(event_list_lua)
+    icon = row.get('Icon') or ''
+    assert icon.startswith('UI/UI_GirlTest/') and icon.endswith('.png'), row
+    assert icon[len('UI/UI_GirlTest/'):-4] in ATLAS, icon
+    return {'stockInit': stock['init'][:60], 'stage1': s1['title'], 'tileIcon': icon}
+
+
+def run_bundle(built, stock_bundle, setting):
+    """The same checks on the scripts of a built lua.u (UI_GirlTest.lua; the tile's row sits in UI_FightMode.lua)."""
+    from test_event_list import scripts_from_bundle
+    names = {'UI_GirlTest.lua', 'GirlTestConfig.lua', 'GirlTestLogic.lua', 'UI_FightMode.lua'}
+    stock = scripts_from_bundle(stock_bundle, names)
+    patched = scripts_from_bundle(built, names)
+    assert g.PATCHED_MARKER.encode() in patched['UI_GirlTest.lua']
+    fight = patched['UI_FightMode.lua'].decode('utf8')
+    start = fight.index('EventList = EventList or {}')
+    return check_all(table_texts(setting), stock, stock['UI_GirlTest.lua'], patched['UI_GirlTest.lua'],
+                     fight[start:])
+
+
+def main(argv):
+    from test_event_list import scripts_from_bundle
+    with zipfile.ZipFile(argv[1]) as z:
+        bundle, setting = z.read('assets/lua.u'), z.read('assets/setting.u')
+    scripts = scripts_from_bundle(bundle, g.LUA_NAMES | {'GirlTestConfig.lua', 'GirlTestLogic.lua'})
+    stock = scripts['UI_GirlTest.lua']
+    patched = g.lua_script('UI_GirlTest.lua', stock)
+    try:
+        g.lua_script('UI_GirlTest.lua', patched)
+    except AssertionError as error:
+        assert 'already patched' in str(error), error
+    else:
+        raise AssertionError('a second run was accepted')
+    event_list = (Path(__file__).with_name('event_list.lua')).read_text(encoding='utf8')
+    print(check_all(table_texts(setting), scripts, stock, patched, event_list))
+
+
+if __name__ == '__main__':
+    main(sys.argv)
