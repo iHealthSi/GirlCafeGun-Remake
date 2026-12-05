@@ -993,6 +993,8 @@ def main():
     pa.set_defaults(fn=lambda a: __import__("gcg1_patch").cmd_patch(a))
     ck = sub.add_parser("check", help="re-read a patched APK: Lua and DLL parse, port stub, Chinese left")
     ck.add_argument("--apk", default=os.path.join(d, "apk", "GCG1-1.12.1-en.apk"))
+    ck.add_argument("--text", default=os.path.join(d, "gcg1-text.json"),
+                    help="text file of the 2017 APK: the translated table cells must hold no '\"'")
     ck.add_argument("--no-ui", action="store_true")
     ck.add_argument("--out", default="", help="also write the text file of the patched APK here")
     ck.set_defaults(fn=lambda a: __import__("gcg1_patch").cmd_check(a))

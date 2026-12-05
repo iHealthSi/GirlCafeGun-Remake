@@ -73,9 +73,23 @@ def english(a, data):
     return out, st
 
 
+def curly_quotes(s):
+    """Straight double quotes -> “ ” in turns. GameConfig.ReadTabFile drops every cell that holds a '"' (it logs
+    "erro !!!" and leaves the field null); a null RulesTip Content throws in RulesTipProxy and stops the login."""
+    out, open_ = [], True
+    for ch in s:
+        if ch == '"':
+            out.append("\u201c" if open_ else "\u201d")
+            open_ = not open_
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def table_cell(s):
-    """A table cell holds no tab and no line break: the game reads "\\n" (two characters) as a line break."""
-    return s.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\n").replace("\t", " ")
+    """A table cell holds no tab, no line break and no '"': the game reads "\\n" (two characters) as a line break."""
+    s = s.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\n").replace("\t", " ")
+    return curly_quotes(s)
 
 
 def by_source(data, en, src):
@@ -366,6 +380,22 @@ def cmd_check(a):
                 bad += 1
     log("Lua: %d dumps that do not parse" % bad)
     ok &= bad == 0
+    if a.text and os.path.exists(a.text):
+        env, _ = gb.load(a.apk, gb.SETTING)
+        files = gb.text_assets(env, gb.SETTING_PREFIX)
+        rows = {}
+        quoted = 0
+        for u in g.load_json(a.text)["units"].values():
+            if u["src"] not in ("table", "lang") or not u.get("at") or '"' in u["zh"]:
+                continue
+            rel, li, ci = u["at"]
+            if rel not in rows and rel in files:
+                rows[rel] = [l.split("\t") for l, _ in g.table_lines(g.decode_table(files[rel])[0])]
+            r = rows.get(rel, [])
+            if li < len(r) and ci < len(r[li]) and '"' in r[li][ci]:
+                quoted += 1
+        log("tables: %d translated cells with a '\"' (the game drops them)" % quoted)
+        ok &= quoted == 0
     data = g.Extract(a.apk).run(ui=not a.no_ui)
     used = {o for _, o in asm.ldstr_sites()}       # old #US strings stay in the heap; count only the ones code loads
     left = collections.Counter()
