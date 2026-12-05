@@ -147,6 +147,7 @@ import {
   CustomGirlOutfitUnavailableError,
   makeLevelId,
   MONEY_VIGOUR,
+  promiseFightRoster,
   type FormationState,
   type GirlState,
   type Player,
@@ -277,21 +278,6 @@ interface ConnectionContext {
 interface HexPreview {
   hex: string;
   truncated: boolean;
-}
-
-/** Snapshot the owned combat roster before a run, so later team changes and
- * duplicate settlement retries cannot manufacture oath progress. */
-function promiseFightRoster(player: Player, formationId: number): number[] | null {
-  const formation = player.formations.find((entry) => entry.id === formationId);
-  if (!formation) return null;
-  const owned = new Set(
-    player.inventory.filter(isCharacterCard).map((card) => card.guid),
-  );
-  const guids = formation.fightCards
-    .map((card) => card.mainCardGuid)
-    .filter((guid) => guid > 0);
-  if (guids.length === 0 || guids.some((guid) => !owned.has(guid))) return null;
-  return [...new Set(guids)];
 }
 
 function peerName(socket: Socket): string {

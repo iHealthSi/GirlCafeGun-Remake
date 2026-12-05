@@ -35,6 +35,13 @@ Errors: 1 unknown stage (or Type other than 1, 2), 2 difficulty locked,
   code. Daily missions count the clear (101) and the vigour (109), as chapter
   and bounty clears do. CardExp is only reported (addCardExperience is not wired);
   every row has 0. [INFER]
+- Oath: Enter also stores the main cards of team `nFormationId` and a run id
+  (`promiseFightRoster`, as chapter and bounty entries do). Pass counts one
+  Coordinated Attack clear (`kind: "pvp"`, `activityId` = Id, `difficulty` =
+  Diff) for the Oath tasks of type PvpFight (`resources/pledge/tasks.txt` 232,
+  831-833, 632, 1132, 332, 1032: her Oath outfit, `infight` 2, in a main slot;
+  `lvpara` -1|-1). A run saved without these fields, or a team card gone by the
+  pass, still pays and counts nothing for the Oath (`oathSkipped` in the log).
 - A pass that finds too little vigour is refused with error 3 and keeps the run.
 - The next difficulty opens: task 38/1+Id becomes
   `max(old, min(Diff + 1, last Diff of the stage))`.
@@ -51,4 +58,4 @@ runs used, `1000+key` pass flag with `key = Id | (Diff << 9)`.
 - `src/persistence/player-repository.ts`: `enterCoopSolo`, `passCoopSolo`,
   `failCoopSolo`; save field `coopSolo` (optional, old saves have none).
 - `src/servers/gateway-server.ts`: the three commands.
-- `test/coop-solo.test.ts`.
+- `test/coop-solo.test.ts`; Oath clears: `test/coop-solo-oath.test.ts`.
