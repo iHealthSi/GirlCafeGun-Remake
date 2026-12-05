@@ -410,6 +410,46 @@ local function SkillButton(nSkillId)
 	return ok and k or nil;
 end
 
+-- Alex 2026-12-06: "it damages all girls when only a single one is supposed to be on screen". A benched girl is
+-- hidden (GameObject off), but her DamageCompent stays in DamageCompentList, which area and stage damage walk; she
+-- stood where the girl on the field stands and took the same hits. A benched girl is now invincible
+-- (DamageCompent.Invincible, the flag AI_AddOrRemoveInvincible and KNpcAttribModifyFunc.SetInvincible set), and the
+-- tick gives back any HP she still loses (SchoolBaseController.CurrHitPoint / SetCurrHitPoint, as
+-- WarChessTower:SetBossHp sets a boss's HP). Names: libil2cpp of 0.1.3 (DamageCompent.set_Invincible 0x1609ff8,
+-- SchoolBaseController.SetCurrHitPoint 0x1662c14).
+
+-- The DamageCompent of a girl: the entry of DamageCompentList whose controller is hers. Cached on g.
+local function DamageOf(g)
+	if g.dmg then return g.dmg end
+	local m = g.m;
+	local ok, found = pcall(function()
+		local list = CS.Game.DamageCompentList.Instance.ComList;
+		for i = 0, list.Count - 1 do
+			local d = list[i];
+			local tc = d.TransController;
+			if tc ~= nil then
+				if tc == m.transform or tc == m.gameObject then return d end
+				local okC, con = pcall(function() return tc:GetComponent('SchoolBaseController') end);
+				if okC and con ~= nil and con == m.playerController then return d end
+			end
+		end
+	end);
+	if ok and found then g.dmg = found end
+	return g.dmg;
+end
+
+local function CurrHp(m)
+	local ok, hp = pcall(function() return m.playerController.CurrHitPoint end);
+	return ok and type(hp) == 'number' and hp or nil;
+end
+
+-- Benched: invincible, her HP kept. On the field: the flag off again.
+local function GuardBenched(g, bBenched)
+	local d = DamageOf(g);
+	if d then pcall(function() d.Invincible = bBenched end) end
+	g.benchHp = bBenched and CurrHp(g.m) or nil;
+end
+
 -- Show or bench a member (g = { m, idx }). A benched girl:
 -- - still counts as alive (the team falls when AliveGirlCount reaches 0; SetMemberEnabled moves it by one, and the
 --   count is put back even when the call throws);
@@ -420,12 +460,16 @@ end
 --   HP bar goes, as the stock Game_SwitchGirl.Switch does (HUD_Hp.ImmediatelyHideHp).
 local function SetShown(team, g, bShow)
 	local m = g.m;
-	if bShow then pcall(function() m.data.ForceAutoFight = false end) end
+	if bShow then
+		pcall(function() m.data.ForceAutoFight = false end);
+		GuardBenched(g, false);
+	end
 	local nAlive = team.AliveGirlCount;
 	local ok, err = pcall(function() team:SetMemberEnabled(m, bShow, false) end);
 	team.AliveGirlCount = nAlive;
 	if not ok then error(err, 0) end
 	if not bShow then
+		GuardBenched(g, true);
 		pcall(function() m.data.ForceAutoFight = true end);
 		pcall(function() CS.Game.HUD_Hp.ins:ImmediatelyHideHp(g.idx) end);
 		pcall(function() Game.UI_Fight.Ins:HideGirl(g.idx, true) end);
@@ -452,6 +496,21 @@ local function KeepBenched(tag)
 				if not ok2 then Report('rebench', err) end
 			end
 			if pos then pcall(function() g.m.transform.position = pos end) end
+			local d = DamageOf(g);
+			if d then pcall(function() if not d.Invincible then d.Invincible = true end end) end
+			local hp = CurrHp(g.m);
+			if g.benchHp and hp and hp < g.benchHp then
+				local nLost = g.benchHp - hp;
+				pcall(function() g.m.playerController:SetCurrHitPoint(g.benchHp) end);
+				tag.benchLost = (tag.benchLost or 0) + nLost;
+				if not tag.benchLostLogged then
+					tag.benchLostLogged = true;
+					pcall(function()
+						LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = 'bench damage', nGirl = k,
+							nLost = nLost, bDamage = d ~= nil, nHp = CurrHp(g.m) });
+					end);
+				end
+			end
 		end
 	end
 end
@@ -561,7 +620,7 @@ local function Arrive(tag, k, fromMember)
 	pcall(function()
 		LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = 'swap', nSwap = tag.swaps, nGirl = k,
 			sLeaderBy = tag.leaderBy, bLeader = team.leader == g.m, bCamera = bCamera, bForce = nForce,
-			nAlive = team.AliveGirlCount });
+			nAlive = team.AliveGirlCount, nBenchLost = tag.benchLost or 0, nDrift = tag.drifts or 0 });
 	end);
 	-- Her skill on arrival, a moment after she is on the field (in the frame she is switched on, FireSkill did not
 	-- cast). The arrival cast is free: she gets a charge if she has none (the swap has its own timer).
@@ -643,6 +702,24 @@ local function TagTick(tag)
 				end
 			end
 		end
+		-- Alex 2026-12-06: "a girl get stuck or lose control and run up". When something else makes a benched girl
+		-- the leader while the girl on the field lives (a stock death or switch path, a stage script), the stick
+		-- drives the hidden girl and the girl on screen runs on her own AI. The girl on the field leads again.
+		cur = tag.girls[tag.active];
+		if not IsDead(cur.m) and team.leader ~= cur.m then
+			local nWas = nil;
+			for k, g in ipairs(tag.girls) do if g.m == team.leader then nWas = k end end
+			SetLeader(tag, cur.m);
+			pcall(function() cur.m.autoController:SetAutoMoveDirty() end);
+			pcall(function() Game.GameMode.instance.fightCamera.playerTrans = cur.m.transform end);
+			tag.drifts = (tag.drifts or 0) + 1;
+			if tag.drifts <= 3 then
+				pcall(function()
+					LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = 'leader drift',
+						nGirl = tag.active, nWas = nWas, nDrift = tag.drifts, bFixed = team.leader == cur.m });
+				end);
+			end
+		end
 		KeepBenched(tag);
 		local nSkills = nil;
 		pcall(function() nSkills = Game.UI_Fight.GetSkills().Count end);
@@ -716,8 +793,10 @@ function CoopSolo.TagStart(nTry)
 			error(errBench, 0);
 		end
 		pcall(function()
+			local nDmg = 0;
+			for _, g in ipairs(girls) do if DamageOf(g) then nDmg = nDmg + 1 end end
 			LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = 'tag on',
-				nGirls = #girls, nSkills = nSkills, nAlive = team.AliveGirlCount });
+				nGirls = #girls, nSkills = nSkills, nAlive = team.AliveGirlCount, nDmg = nDmg });
 		end);
 	end);
 	if not ok then Report('start', err) end
