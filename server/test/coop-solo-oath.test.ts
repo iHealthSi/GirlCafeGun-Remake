@@ -199,6 +199,13 @@ describe("solo Coordinated Attack clears count for the Oath (PvpFight)", () => {
     },
   );
 
+  it("counts every run, also two runs of the same stage", async () => {
+    const { task, clear } = await fixture(8, 831, [900100]);
+    expect((await clear(NOW)).error).toBe(0);
+    expect((await clear(NOW + 120_000)).error).toBe(0);
+    expect(task().count).toBe(2);
+  });
+
   it("makes the task ready on the last clear it needs", async () => {
     const { store, task, clear } = await fixture(10, 1032, [900100]);
     await store.update((state) => {

@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import {
   PromiseCatalog,
   parsePromiseRequest,
@@ -7531,7 +7529,7 @@ export class PlayerRepository {
         diff,
         formationId,
         startedAt: now,
-        ...(cardGuids ? { promiseRunId: randomUUID(), cardGuids } : {}),
+        ...(cardGuids ? { cardGuids } : {}),
       };
     });
     if (!player) throw new Error(`Failed to enter co-op stage: ${account}`);
@@ -7618,13 +7616,14 @@ export class PlayerRepository {
       // Oath outfit in a main slot" (resources/pledge/tasks.txt 232, 831-833,
       // 632, 1132, 332, 1032; lvpara = [Id|Diff] of Pvp/Levels.txt, all -1|-1).
       // A solo clear is the only Coordinated Attack win this server settles.
-      if (run.promiseRunId && run.cardGuids?.length) {
+      // The pass spends the run, so its start time names it once.
+      if (run.cardGuids?.length) {
         try {
           promiseFightProgress(
             player,
             {
               kind: "pvp",
-              runId: run.promiseRunId,
+              runId: `coop-solo:${run.startedAt}:${run.id}:${run.diff}`,
               formationId: run.formationId,
               cardGuids: run.cardGuids,
               activityId: id,
