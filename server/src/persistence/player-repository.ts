@@ -348,6 +348,16 @@ import {
   type CoopSoloState,
 } from "../game-data/coop-solo-data.js";
 import {
+  COOP_EVENT_GROUP,
+  coopEventGoalReward,
+  coopEventStory,
+  ONLINE_TYPE_3P9C,
+  ONLINE_TYPE_RESCUE,
+  OnlineEventCatalog,
+  onlineEventPass,
+  RESCUE_GROUP,
+} from "../game-data/online-events-data.js";
+import {
   chapterStarAward,
   chapterStarClaimedMask,
   chapterStarTaskProgress,
@@ -3828,6 +3838,60 @@ function namedState(player: Player): NamedTowerState {
   return (player.namedTower ??= {});
 }
 
+/** The online events (online-events-data.ts); a 3P9C node of rising difficulty goes up to the solo table's top. */
+function onlineEventCatalog(): OnlineEventCatalog {
+  return OnlineEventCatalog.loadDefault((levelId) =>
+    CoopSoloCatalog.loadDefault().highestDifficulty(levelId),
+  );
+}
+
+/**
+ * Task 1 of the 3P9C (65) or Rescue Operation (97) group names the event of
+ * this week: the client reads the group's progress only for that event, so
+ * the last event's progress does not show in the next one. -> true when a
+ * task changed.
+ */
+export function reconcileOnlineEvents(player: Player, now = Date.now()): boolean {
+  const event = onlineEventCatalog().current(now);
+  if (!event) return false;
+  const group =
+    event.type === ONLINE_TYPE_3P9C
+      ? COOP_EVENT_GROUP
+      : event.type === ONLINE_TYPE_RESCUE
+        ? RESCUE_GROUP
+        : 0;
+  if (group === 0) return false;
+  const key = String((group << 16) | 1);
+  if (player.taskValues[key] === event.id) return false;
+  player.taskValues[key] = event.id;
+  return true;
+}
+
+/**
+ * A story file is paid once per save, by the mixed online cartoon node or by
+ * the online 3P9C story node that plays it (the Darwin opening is in both).
+ * Saves from before the online events hold the mix payment only as the node's
+ * record bit.
+ */
+function storyPaid(player: Player, catalog: NamedTowerCatalog, story: string): boolean {
+  if (story === "") return false;
+  if (namedState(player).stories?.includes(story)) return true;
+  const family = NAMED_FAMILIES.mix;
+  for (const [key, file] of catalog.mixCartoonStory) {
+    if (file !== story) continue;
+    const [activity, node] = key.split(":").map(Number);
+    const level = catalog.level("mix", activity!, node!, 0);
+    if (level && !namedRecordFirst(player, family, level).first) return true;
+  }
+  return false;
+}
+
+function markStoryPaid(player: Player, story: string): void {
+  if (story === "") return;
+  const list = (namedState(player).stories ??= []);
+  if (!list.includes(story)) list.push(story);
+}
+
 /** The mixed online event the server serves: task 68/1001, or the first one. */
 function mixActivityId(player: Player, catalog: NamedTowerCatalog): number {
   const stored = towerTask(player, 68, MIX_TASK.currentId);
@@ -4541,6 +4605,7 @@ function applyNamedTowerRequest(
   request: NamedTowerRequest,
   catalog: NamedTowerCatalog,
   random: (maxExclusive: number) => number,
+  now = Date.now(),
 ): TowerOutcome {
   const outcome: TowerOutcome = {
     response: {},
@@ -4567,9 +4632,40 @@ function applyNamedTowerRequest(
       return outcome;
 
     case "secondBarrage":
-    case "coopEventReward":
       outcome.response = [];
       return outcome;
+
+    case "coopEventReward": {
+      // UI_CoopEventAward: the score goals of this week's 3P9C event reached and not paid.
+      const event = onlineEventCatalog().current(now);
+      const awards = event ? coopEventGoalReward(player, event) : [];
+      grantTowerAwards(player, awards, outcome);
+      finishAwards();
+      outcome.response = namedAwardRows(awards);
+      return outcome;
+    }
+
+    case "onlineStory": {
+      // UI_CoopEventInfo played the current story node of this week's 3P9C event.
+      const event = onlineEventCatalog().current(now);
+      let paidStory = "";
+      const awards = event
+        ? coopEventStory(player, event, request.node, (story) => {
+            if (storyPaid(player, catalog, story)) return false;
+            paidStory = story;
+            return true;
+          })
+        : null;
+      if (!awards) {
+        outcome.response = [];
+        return outcome;
+      }
+      markStoryPaid(player, paidStory);
+      grantTowerAwards(player, awards, outcome);
+      finishAwards();
+      outcome.response = namedAwardRows(awards);
+      return outcome;
+    }
 
     case "mixBarrage": {
       const sizes = catalog.barrageSizes;
@@ -4603,13 +4699,20 @@ function applyNamedTowerRequest(
         outcome.response = [];
         return outcome;
       }
-      grantTowerAwards(player, level.firstAwards, outcome);
       setTowerTask(
         player,
         family.group,
         family.recordKey(level),
         (before | (1 << family.recordBit(level))) >>> 0,
       );
+      // The online 3P9C event may have paid this story already (storyPaid).
+      const story = catalog.mixCartoonStory.get(`${activity}:${request.node}`) ?? "";
+      if (namedState(player).stories?.includes(story)) {
+        outcome.response = [];
+        return outcome;
+      }
+      markStoryPaid(player, story);
+      grantTowerAwards(player, level.firstAwards, outcome);
       finishAwards();
       outcome.response = namedAwardRows(level.firstAwards);
       return outcome;
@@ -8043,6 +8146,7 @@ export class PlayerRepository {
         reconcileEightDaySignUp(player, now);
         reconcileBounty(player, now);
         reconcileCoopSoloDay(player, now);
+        reconcileOnlineEvents(player, now);
         reconcileChapterStarTaskValues(player);
         reconcileRikiCodex(player);
         reconcileMaximumFightPower(player);
@@ -8111,6 +8215,7 @@ export class PlayerRepository {
       reconcileGirlFetterUnlocks(player);
       reconcileBounty(player, now);
       reconcileCoopSoloDay(player, now);
+      reconcileOnlineEvents(player, now);
       reconcileChapterStarTaskValues(player);
       reconcileRikiCodex(player);
       reconcileMaximumFightPower(player);
@@ -8195,6 +8300,7 @@ export class PlayerRepository {
       reconcileRecruitPlans(player, now);
       reconcileBounty(player, now);
       reconcileCoopSoloDay(player, now);
+      reconcileOnlineEvents(player, now);
       reconcileChapterStarTaskValues(player);
       reconcileRikiCodex(player);
       reconcileMaximumFightPower(player);
@@ -13174,6 +13280,10 @@ export class PlayerRepository {
       const awards = mergeAwards(roll.awards);
       grantAwards(player, awards, updatedItemGuids, updatedMoneyIds);
       if (roll.firstClear) player.taskValues[coopPassTaskId(id, diff)] = 1;
+      // A stage of this week's online event also moves the event on (online-events-data.ts).
+      reconcileOnlineEvents(player, now);
+      const onlineEvent = onlineEventCatalog().current(now);
+      if (onlineEvent) onlineEventPass(player, onlineEvent, id, diff, awards);
       const bonusKey = coopBonusTaskId(id);
       if (roll.dailyApplied) {
         player.taskValues[bonusKey] = (player.taskValues[bonusKey] ?? 0) + 1;
@@ -13524,9 +13634,10 @@ export class PlayerRepository {
   async handleNamedTowerRequest(
     account: string,
     request: NamedTowerRequest,
-    options: { random?: (maxExclusive: number) => number } = {},
+    options: { random?: (maxExclusive: number) => number; now?: number } = {},
   ): Promise<EventTowerResult> {
     const catalog = NamedTowerCatalog.loadDefault();
+    const now = options.now ?? Date.now();
     const random = options.random ?? ((max: number) => randomInt(max));
     const readOnly = namedTowerReadOnly(request);
     let player: Player | undefined;
@@ -13535,12 +13646,12 @@ export class PlayerRepository {
       if (readOnly) {
         player = this.#store.snapshot().players[account];
         if (!player) throw new Error(`Unknown player account: ${account}`);
-        outcome = applyNamedTowerRequest(player, request, catalog, random);
+        outcome = applyNamedTowerRequest(player, request, catalog, random, now);
       } else {
         await this.#store.update((state) => {
           const draft = state.players[account];
           if (!draft) throw new Error(`Unknown player account: ${account}`);
-          outcome = applyNamedTowerRequest(draft, request, catalog, random);
+          outcome = applyNamedTowerRequest(draft, request, catalog, random, now);
           if (outcome.events?.length)
             this.#activities.dispatch(draft, outcome.events, Date.now());
           player = draft;

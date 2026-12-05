@@ -1,0 +1,8 @@
+INT	STR	STR	STR	INT	STR	INTARR
+节点id	备注	名字	内容	节点类型(1剧情，2单个关卡，3多个关卡）	剧情id或者联机关卡id	剧情奖励
+Id	Nul	Name	Content	Type	ContentId	Award
+1		UI_Raid.level101_2.Name	UI_Raid.level101_2.Name	1	activity3p9c/3p9c2019_opening.txt	[15-2-1-1-20]
+2		UI_Raid.level101_2.Name	UI_Raid.level101_2.Name	2	12_1	[15-2-1-1-20]
+3		UI_Raid.level101_2.Name	UI_Raid.level101_2.Name	2	12_2	[15-2-1-1-20]
+4		UI_Raid.level101_2.Name	UI_Raid.level101_2.Name	2	12_3	[15-2-1-1-20]
+5		UI_Raid.level101_2.Name	UI_Raid.level101_2.Name	2	13_1	[15-2-1-1-20]

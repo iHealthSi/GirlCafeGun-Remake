@@ -1,0 +1,24 @@
+INT	STR	INT	STR	STR	STR	INTARR	STR	STR	STR	STR	INTARR	INTARR	INTARR
+活动ID	活动名	活动类型(1-3P9C 2吃鸡 3小队战斗 4 3p3c)	开启时间	结束时间	结束领奖时间	开启时间段	活动背景图	活动小图	换皮界面	配置文件	参数(活动Id(ActivityList), 介绍Id(HelpText))	成就列表	积分道具
+Id	Name	Type	BeginTime	EndTime	RealEndTime	Time	BG	SmallBG	PrefabName	ConfigTxt	Param	Achievements	ScoreItem
+1	UI_Activities.Coin	1	{201901011200}	{201901012400}	{201901012400}	0000,1200;1400,2400;	Poster/event_coop_02_Mul.png	Poster/fightmode_coopevent1_normal_Mul.png		WZKC_Levels.txt	[42,101]		
+2	UI_Activities.Body	2	{202003301200}	{202004150400}	{202004150400}	1000,2200;	Poster/event_coop_01_Mul.png	Poster/fightmode_coopevent2_normal_Mul.png					
+3	UI_Activities.Coin	1	{201901241200}	{202001030400}	{202001030400}	0000,2400;	Poster/event_coop_03_Mul.png	Poster/fightmode_coopevent3_normal_Mul.png	UI_CoopEventWhite	WhiteHoliday_Levels.txt	[51,103]	[920,921,922,923,924,925,926,927,928,929,930,931,932,933,934,935,936,937]	
+4	UI_Activities.Coin	1	{202005211200}	{202006040400}	{202006040400}	0000,2400;	Poster/event_coop_02_Mul.png	Poster/fightmode_coopevent4_normal_Mul.png	UI_CoopEventInfo2	WZKC2_Levels.txt	[77,105]	[1420,1421,1422,1423,1424,1425,1426,1427,1428,1429,1431,1432,1433,1434,1435,1436,1437,1438,1439]	[15-45-1-1]
+5	UI_Activities.Body	3	{202004300800}	{202005130400}	{202005200400}	1200,1400;1800,2400;	Poster/event_coop_01_Mul.png	Poster/fightmode_coopevent5_normal_Mul.png				[2701,2702,2703,2704,2705,2706,2707,2708,2709,2710,2711,2712,2713,2714,2715,2716,2717,2718,2719,2720]	
+6	UI_Activities.Body	3	{202104300800}	{202105130400}	{202105200400}	1200,1400;1800,2400;	Poster/event_coop_01_Mul.png	Poster/fightmode_coopevent5_normal_Mul.png				[2701,2702,2703,2704,2705,2706,2707,2708,2709,2710,2711,2712,2713,2714,2715,2716,2717,2718,2719,2720]	
+7	UI_Activities.Body	2	{202107240400}	{202108030400}	{202108100400}	1000,1800;	Poster/event_coop_01_Mul.png	Poster/fightmode_coopevent2_normal_Mul.png					
+8	UI_Activities.Body	3	{202107240400}	{202108030400}	{202108100400}	1800,2400;	Poster/event_coop_01_Mul.png	Poster/fightmode_coopevent5_normal_Mul.png				[4010,4011,4012,4013,4014,4015,4016,4017,4018,4019]	
+9	UI_Activities.Body	4	{202109180400}	{202110030400}	{202110030400}	1200,1400;1800,2000;	Poster/event_coop_04_Mul.png	Poster/fightmode_coopevent6_normal_Mul.png			[228,116]		
+10	UI_Activities.Body	3	{202112070400}	{202112170400}	{202112240400}	1200,1400;1800,2400;	Poster/event_coop_01_Mul.png	Poster/fightmode_coopevent5_normal_Mul.png				[2701,2702,2703,2704,2705,2706,2707,2708,2709,2710,2711,2712,2713,2714,2715,2716,2717,2718,2719,2720]	
+11	UI_Activities.Body	4	{202201110400}	{202201260400}	{202201260400}	1200,1400;1800,2000;	Poster/event_coop_04_Mul.png	Poster/fightmode_coopevent6_normal_Mul.png			[265,116]		
+12	UI_Activities.Body	3	{202204060800}	{202204210400}	{202204280400}	1200,1400;1800,2400;	Poster/event_coop_01_Mul.png	Poster/fightmode_coopevent5_normal_Mul.png				[2701,2702,2703,2704,2705,2706,2707,2708,2709,2710,2711,2712,2713,2714,2715,2716,2717,2718,2719,2720]	
+													
+													
+													
+													
+													
+													
+													
+													
+													
