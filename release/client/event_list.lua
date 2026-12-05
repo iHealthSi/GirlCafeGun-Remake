@@ -168,7 +168,10 @@ M.FAMILIES = {
 			if not period then return nil end
 			if not M.girlTestRows then
 				local d = period.tb_begintime or {}
+				-- Icon: the trial has no poster of its own; the map picture of its own screen (sprite of the atlas
+				-- ui_tx/ui_girltest.u, the same UI/<atlas>/<sprite>.png path form as the Lua of the other screens).
 				M.girlTestRows = { [1] = { Id = 1, Name = 'Girl Trial', EndTime = 0, ClearTime = 0,
+					Icon = 'UI/UI_GirlTest/bg_girltesta1.png',
 					BeginTime = os.time({ year = tonumber(d[1]) or 2019, month = tonumber(d[2]) or 1,
 						day = tonumber(d[3]) or 1, hour = 0 }) } }
 			end

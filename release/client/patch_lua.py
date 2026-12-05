@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib, re, struct, sys
 import patch_club_boss
 import patch_event_list
+import patch_girl_trial
 import patch_gacha
 import patch_gamepad
 import patch_offline_links
@@ -72,6 +73,7 @@ def patch_script(name, data):
     if name in patch_gacha_skip.LUA_NAMES:result=patch_gacha_skip.lua_script(name,result)
     if name in patch_club_boss.LUA_NAMES:result=patch_club_boss.lua_script(name,result)
     if name in patch_event_list.LUA_NAMES:result=patch_event_list.lua_script(name,result)
+    if name in patch_girl_trial.LUA_NAMES:result=patch_girl_trial.lua_script(name,result)
     if name in patch_gameplay_fixes.LUA_NAMES:result=patch_gameplay_fixes.lua_script(name,result)
     if name in patch_cosmetic_shop.LUA_NAMES:result=patch_cosmetic_shop.lua_script(name,result)
     if name in patch_bounty_multi.LUA_NAMES:result=patch_bounty_multi.lua_script(name,result)
@@ -89,6 +91,7 @@ NAMES |= patch_offline_links.LUA_NAMES
 NAMES |= patch_gacha_skip.LUA_NAMES
 NAMES |= patch_club_boss.LUA_NAMES
 NAMES |= patch_event_list.LUA_NAMES
+NAMES |= patch_girl_trial.LUA_NAMES
 NAMES |= patch_gameplay_fixes.LUA_NAMES
 NAMES |= patch_cosmetic_shop.LUA_NAMES
 NAMES |= patch_bounty_multi.LUA_NAMES
