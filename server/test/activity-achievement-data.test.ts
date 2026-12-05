@@ -16,6 +16,7 @@ import {
   hasClaimedAchievement,
   makeAchievementTaskId,
   makeAchievementTaskValue,
+  OPEN_EVENT_PAGES,
   parseActivityDate,
   projectAchievementProgress,
   reconcileActivityAchievements,
@@ -68,14 +69,36 @@ describe("activity achievement tables", () => {
 
   it("lists exactly the achievement pages the restored client shows", () => {
     // ActivityList rows with Sort != 0 and no end date that have an achievement
-    // list: Template2 pages, the Soduku board and the eight-day sign-up.
-    expect(catalog.shownActivityIds(now, Math.floor(now / 1_000))).toEqual([
-      2, 3, 14, 15, 16, 20, 29, 108, 242,
-    ]);
+    // list: Template2 pages, the Soduku board and the eight-day sign-up; plus the
+    // past events' pages that have a mission list (OPEN_EVENT_PAGES).
+    const eventPages = [...OPEN_EVENT_PAGES].filter(
+      (id) => catalog.activityAchievementIds(id).length > 0,
+    );
+    expect(eventPages.length).toBeGreaterThan(20);
+    expect(catalog.shownActivityIds(now, Math.floor(now / 1_000))).toEqual(
+      [2, 3, 14, 15, 16, 20, 29, 108, 242, ...eventPages].sort((a, b) => a - b),
+    );
     // 242 is girl 12's birthday board, open in its yearly window (2026-11-13).
     expect(catalog.activity(2)?.template).toBe(2);
     expect(catalog.activity(20)?.template).toBe(6);
     expect(catalog.activity(29)?.template).toBe(12);
+  });
+
+  it("counts the mission pages of the past events at any date, as the event list keeps them open", () => {
+    // The event list opens an event's page with the event (event_list.lua pages), so its
+    // missions must count although ActivityList.txt dates the page in 2020-2022: 61 Micro
+    // Tower, 94 and 260 armed surveys 1 and 8, 27 and 262 towers 1 and 21, 230 rerun tower
+    // 303, 160 and 175 the joint events, 276 War Chess 1.
+    const shown = catalog.shownActivityIds(now, Math.floor(now / 1_000));
+    for (const id of [27, 61, 94, 160, 175, 230, 260, 262, 276]) {
+      expect(catalog.activity(id)?.endTime, String(id)).toBeLessThan(now / 1_000);
+      expect(catalog.activityAchievementIds(id).length, String(id)).toBeGreaterThan(0);
+      expect(shown, String(id)).toContain(id);
+    }
+    expect([...OPEN_EVENT_PAGES].every((id) => catalog.activity(id) !== null)).toBe(true);
+    // Tower.txt 201 reruns tower 1 and is not on the event list: its page 91 stays dated.
+    expect(OPEN_EVENT_PAGES.has(91)).toBe(false);
+    expect(shown).not.toContain(91);
   });
 
   it("hides a dated page after its end and keeps account-day pages open", () => {

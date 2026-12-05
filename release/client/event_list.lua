@@ -49,31 +49,45 @@ local function concertExtras()
 		challengeRow(1) }
 end
 
+-- Event pages (NormalActivity/ActivityList.txt): an event screen's Mission button opens the event's own page
+-- (UI_MiniTower and the tower screens: DropWay 'UI_NormalActivity;<id>', which refuses with "The event has
+-- ended" while NormalActivityConfig:CheckActivityOpening fails; UI_CoopEventInfo: UI_NormalActivity <id>, which
+-- falls back to the first open page). A page shows only inside its own dates (NormalActivityConfig:CheckTime),
+-- so it opens with its event. Ids: the row's own column (Tower.txt and BuffTower.txt NormalActivityId,
+-- MicroTower.txt ActivityId, CoopClientActivities.txt Param[1], WarChessTower.txt NormalActivityId -> ActId),
+-- or the ids the hub screens name in their code (ui_concertmain.lua 109, ui_anniversarymain.lua 144,
+-- ui_2ndanniversarymain.lua 241 and 251, ui_railgunmain.lua 270, ui_xmasevent.lua 160, ui_coopeventinfosp.lua
+-- 175: the second joint event's UIPrefab). The server counts the same pages' missions at any date
+-- (server/src/game-data/activity-achievement-data.ts OPEN_EVENT_PAGES).
+local function pageField(field) return function(tb) return { tb[field] } end end
+
 -- The event families of the stock tile (UI_FightMode:CheckEventOpen), with the same entry call each.
 -- rows: the family's config rows (each has BeginTime, EndTime, ClearTime as seconds); accept: rows that
 -- belong on the page; enter: the stock entry call; label: name when the row has none; together: the hub
 -- shows every open row of the family at once, so the page lists the family once and opens all its rows;
--- extras: sub-tables to open with it.
+-- extras: sub-tables to open with it; pages: the event page ids of a row (a function of the row, or a list
+-- by row Id).
 M.FAMILIES = {
-	{ key = 'tower', label = 'Event',
+	{ key = 'tower', label = 'Event', pages = pageField('NormalActivityId'),
 		rows = function() return ActivitiesConfig and ActivitiesConfig.tbSmallTowerConfig end,
 		accept = function(tb) return M.TOWER_CLASSES[tb.ClassName] end,
 		enter = function(tb) ActivitiesLogic:GetTower(tb.Id) end },
-	{ key = 'micro', label = 'Micro Tower',
+	{ key = 'micro', label = 'Micro Tower', pages = pageField('ActivityId'),
 		rows = function() return MicroClimbTower and MicroClimbTower.tbClimbTowerConfig end,
 		accept = function(tb) return tb.InFightMode == 1 end,
 		enter = function(tb) MicroClimbTower:GetTower(tb.Id) end },
 	{ key = 'coop', label = 'Armed Survey',
+		pages = function(tb) return { type(tb.param) == 'table' and tb.param[1] or nil } end,
 		rows = function() return CoopClientLogic and CoopClientLogic.tbConfig end,
 		enter = function(tb) CoopClientLogic:GetTower(tb.Id) end },
-	{ key = 'music', label = 'Concert', together = true, extras = concertExtras,
+	{ key = 'music', label = 'Concert', together = true, extras = concertExtras, pages = { 109 },
 		rows = function() return MusicActivityLogic and MusicActivityLogic.tbMusicTowerTotalConfig end,
 		enter = function() MusicActivityLogic:GetTower() end },
-	{ key = 'anniversary', label = 'Anniversary', together = true,
+	{ key = 'anniversary', label = 'Anniversary', together = true, pages = { 144 },
 		extras = anniversaryExtras,
 		rows = function() return AnniversaryMainLogic and AnniversaryMainLogic.tbTowerTotalConfig end,
 		enter = function() UI.CloseAndOpen('UI_AnniversaryMain') end },
-	{ key = 'mix', label = 'Joint Event',
+	{ key = 'mix', label = 'Joint Event', pages = { [1] = { 160 }, [2] = { 175 } },
 		rows = function() return MixOnlineLogic and MixOnlineLogic.tbActivityConfig end,
 		-- The server reads the running joint event from task 68/1001 (MixOnlineLogic.nTask_Id).
 		enter = function(tb)
@@ -82,19 +96,19 @@ M.FAMILIES = {
 			end
 			MixOnlineLogic:GetTower()
 		end },
-	{ key = 'buff', label = 'Challenge',
+	{ key = 'buff', label = 'Challenge', pages = pageField('activityId'),
 		rows = function() return BuffTowerLogic and BuffTowerLogic.tbChallengeTowerConfig end,
 		accept = function(tb) return not tb.noEntry and not tb.NoEntry end,
 		enter = function() BuffTowerLogic:GetTower() end },
-	{ key = 'linkage', label = 'Collab',
+	{ key = 'linkage', label = 'Collab', pages = { [1] = { 270 } },
 		extras = function() return { challengeRow(7) } end,
 		rows = function() return LinkageActivityLogic and LinkageActivityLogic.tbTowerConfig end,
 		enter = function() UI.CloseAndOpen('UI_RailgunMain') end },
-	{ key = 'anniversary2', label = '2nd Anniversary', together = true,
+	{ key = 'anniversary2', label = '2nd Anniversary', together = true, pages = { 241, 251 },
 		extras = function() return { missionRows(MonthMission, MonthMission and MonthMission.EVENT_TYPE_2YEAR or 2), challengeRow(5) } end,
 		rows = function() return SecondAnniversaryTower and SecondAnniversaryTower.tbTotalConfig end,
 		enter = function() SecondAnniversaryTower:GetTower() end },
-	{ key = 'warchess', label = 'War Chess',
+	{ key = 'warchess', label = 'War Chess', pages = pageField('ActId'),
 		rows = function() return WarChessTower and WarChessTower.tbTotalConfig end,
 		enter = function() WarChessTower:GetTower() end },
 	-- Girl Trial (UI_GirlTest, runbook L-02): five trial stages of period 1. The stock way in is a gacha
@@ -430,6 +444,33 @@ function M.OpenShop(shopId, now, untilSec)
 	return true
 end
 
+-- The event page ids of one row of a family (see the pages field of M.FAMILIES).
+function M.PagesOf(family, tb, key)
+	local pages = family.pages
+	if type(pages) == 'function' then
+		local ok, ids = pcall(pages, tb)
+		return ok and type(ids) == 'table' and ids or {}
+	end
+	if type(pages) ~= 'table' then return {} end
+	local byRow = pages[tb.Id or key]
+	if type(byRow) == 'table' then return byRow end
+	if family.together then return pages end
+	return {}
+end
+
+-- An event page (NormalActivityConfig.tbActivityListConfig row) keeps its dates as seconds: nShowBeginTime,
+-- nBeginTime, nEndTime (TimeMode 0; TimeMode 1 rows count days from the account start and are left alone).
+function M.OpenPage(id, now, untilSec)
+	local list = NormalActivityConfig and NormalActivityConfig.tbActivityListConfig
+	local tb = type(list) == 'table' and list[id]
+	if type(tb) ~= 'table' or (tb.nTimeMode or 0) ~= 0 then return false end
+	if type(tb.nEndTime) == 'number' and tb.nEndTime ~= 0 and tb.nEndTime < untilSec then set(tb, 'nEndTime', untilSec) end
+	for _, key in ipairs({ 'nShowBeginTime', 'nBeginTime' }) do
+		if type(tb[key]) == 'number' and tb[key] > now then set(tb, key, now - DAY) end
+	end
+	return true
+end
+
 function M.Activate(entry)
 	local rows = familyRows(entry.Family)
 	if not rows then return false end
@@ -438,17 +479,23 @@ function M.Activate(entry)
 	local untilSec = now + M.OPEN_DAYS * DAY
 	local opened = 0
 	local shopsOf = M.SHOPS[entry.Family.key] or {}
-	local shops = {}
+	local shops, pages = {}, {}
 	for key, tb in pairs(rows) do
 		if (entry.Key == ALL and accepted(entry.Family, tb)) or (key == entry.Key and type(tb) == 'table') then
 			extend(tb, 'EndTime', untilSec)
 			extend(tb, 'ClearTime', untilSec + 3 * DAY)
 			opened = opened + 1
 			for _, shopId in ipairs(shopsOf[tb.Id or key] or {}) do shops[shopId] = true end
+			for _, pageId in ipairs(M.PagesOf(entry.Family, tb, key)) do
+				if type(pageId) == 'number' and pageId > 0 then pages[pageId] = true end
+			end
 		end
 	end
 	for shopId in pairs(shops) do
 		if not M.OpenShop(shopId, now, untilSec) then log('no shop tab ' .. tostring(shopId)) end
+	end
+	for pageId in pairs(pages) do
+		if not M.OpenPage(pageId, now, untilSec) then log('no event page ' .. tostring(pageId)) end
 	end
 	if entry.Family.extras then
 		local ok, specs = pcall(entry.Family.extras)

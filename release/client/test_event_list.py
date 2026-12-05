@@ -651,6 +651,159 @@ def run_shops(module_source, scripts, texts, rows):
     return {'eventShopsOpenWithTheirEvent': len(opened), 'concertShopsOpen': True, 'shopDatesRestored': True}
 
 
+PAGE_SCRIPTS = ('Lib.lua', 'NormalActivityConfig.lua')
+PAGE_TABLES = {
+    'NormalActivity/ActivityList.txt': 'normalactivity/activitylist.txt',
+    'tower': 'activities/smalltower/tower.txt',
+    'coop': 'activities/coopclient/coopclientactivities.txt',
+    'micro': 'activities/microtower/microtower.txt',
+    'warchess': 'activities/warchesstower/warchesstower.txt',
+}
+
+# The event page of a tapped event opens with it (the Mission / Special Service button), as the real
+# NormalActivityConfig reads the release's ActivityList.txt; the next tap closes it again. ROWS holds every row
+# of the families with a page column, PAGES what EventList.PagesOf gives for each.
+PAGE_SCENARIO = r'''
+local function family(key) for _, f in ipairs(EventList.FAMILIES) do if f.key == key then return f end end end
+-- An account made a year ago that has no task values (TimeMode 1 pages count days from registerTime).
+me = { registerTime = NOW - 365 * 86400, GetTaskValue = function() return 0 end, SetTaskValue = function() end }
+local function opening(id) return NormalActivityConfig:CheckActivityOpening(id) == true end
+local function row(id, extra)
+  -- Own start per row: the page leaves out a row that repeats another's class, name and start.
+  local r = { Id = id, BeginTime = NOW - 900 * 86400 + id * 3600, EndTime = NOW - 800 * 86400, ClearTime = NOW - 797 * 86400 }
+  for k, v in pairs(extra or {}) do r[k] = v end
+  return r
+end
+MicroClimbTower = { tbClimbTowerConfig = { [1] = row(1, { InFightMode = 1, ActivityId = PAGE_COLUMNS.micro[1] }) } }
+CoopClientLogic = { tbConfig = {} }
+for id, page in pairs(PAGE_COLUMNS.coop) do CoopClientLogic.tbConfig[id] = row(id, { param = { page, 0, 0 } }) end
+WarChessTower = { tbTotalConfig = {} }
+for id, page in pairs(PAGE_COLUMNS.warchess) do WarChessTower.tbTotalConfig[id] = row(id, { ActId = page }) end
+for id, page in pairs(PAGE_COLUMNS.tower) do
+  local tb = ActivitiesConfig.tbSmallTowerConfig[id]
+  if tb then tb.NormalActivityId = page end
+end
+MixOnlineLogic = { tbActivityConfig = { [1] = row(1), [2] = row(2) } }
+MusicActivityLogic = { tbMusicTowerTotalConfig = { [1] = row(1), [2] = row(2) } }
+AnniversaryMainLogic = { tbTowerTotalConfig = { [1] = row(1), [2] = row(2) } }
+SecondAnniversaryTower = { tbTotalConfig = { [1] = row(1), [2] = row(2) } }
+LinkageActivityLogic = { tbTowerConfig = { [1] = row(1) } }
+local out, pages = {}, {}
+local list = NormalActivityConfig.tbActivityListConfig
+local before = {}
+for id in pairs(list) do before[id] = opening(id) end
+for _, entry in ipairs(EventList.Entries()) do
+  local rows = entry.Family.rows()
+  local opened = {}
+  for key, tb in pairs(rows) do
+    if (entry.Key == 'all') or key == entry.Key then
+      for _, id in ipairs(EventList.PagesOf(entry.Family, tb, key)) do opened[id] = true end
+    end
+  end
+  EventList.Activate(entry)
+  local ids = {}
+  for id in pairs(opened) do ids[#ids + 1] = id end
+  table.sort(ids)
+  local shown, others = {}, 0
+  for _, id in ipairs(ids) do shown[#shown + 1] = id .. (opening(id) and '+' or '-') end
+  for id in pairs(list) do if not opened[id] and opening(id) ~= before[id] then others = others + 1 end end
+  out[#out + 1] = entry.Kind .. ':' .. tostring(entry.Key) .. '=' .. table.concat(shown, '/') .. '/others' .. others
+end
+local endBefore = list[61].nEndTime
+EventList.Activate({ Family = family('micro'), Key = 1 })
+local moved = list[61].nEndTime > NOW and list[61].nShowBeginTime < NOW
+EventList.Restore()
+local restored = 0
+for id in pairs(list) do if opening(id) ~= before[id] then restored = restored + 1 end end
+out[#out + 1] = 'restore=' .. tostring(moved) .. ',' .. restored .. ',' .. tostring(list[61].nEndTime == endBefore)
+return table.concat(out, '\n')
+'''
+
+
+def page_columns(texts):
+    """{family: {row id: page id}} from the tables' own columns (armed survey: first value of Param)."""
+    import re
+    out = {}
+    for key, column in (('tower', 'NormalActivityId'), ('coop', 'Param'), ('micro', 'ActivityId'),
+                        ('warchess', 'NormalActivityId')):
+        lines = texts[key].replace('\r\n', '\n').split('\n')
+        header = lines[2].split('\t')
+        rows = {}
+        for line in lines[3:]:
+            cells = dict(zip(header, line.split('\t')))
+            if not cells.get('Id', '').strip().isdigit():
+                continue
+            numbers = re.findall(r'\d+', cells.get(column, ''))
+            if numbers:
+                rows[int(cells['Id'])] = int(numbers[0])
+        out[key] = rows
+    return out
+
+
+def server_open_pages():
+    """OPEN_EVENT_PAGES of the server (the pages whose missions it counts at any date), when the server is here."""
+    import re
+    path = Path(__file__).resolve().parents[2] / 'server/src/game-data/activity-achievement-data.ts'
+    if not path.exists():
+        return None
+    text = path.read_text(encoding='utf8')
+    start = text.index('export const OPEN_EVENT_PAGES')
+    body = text[text.index('new Set([', start):text.index(']);', start)]
+    body = re.sub(r'//[^\n]*', '', body)
+    return {int(x) for x in re.findall(r'\d+', body)}
+
+
+def run_pages(module_source, scripts, texts, rows):
+    """The event page (ActivityList.txt row) of each event on the page opens with it and only with it."""
+    lua = LuaRuntime()
+    lua.execute(SHOP_HARNESS.replace('GetIsLogin = true,', 'GetIsLogin = true, NormalActivityConfig = true, '
+                                     'PAGE_COLUMNS = true,'))
+    tables = lua.eval('{}')
+    tables['NormalActivity/ActivityList.txt'] = texts['NormalActivity/ActivityList.txt']
+    lua.globals().TABLES = tables
+    columns = page_columns(texts)
+    lua.execute('PAGE_COLUMNS = { tower = {}, coop = {}, micro = {}, warchess = {} }')
+    for key, rows_ in columns.items():
+        for row_id, page in rows_.items():
+            lua.execute('PAGE_COLUMNS.%s[%d] = %d' % (key, row_id, page))
+    for name in PAGE_SCRIPTS:
+        source = scripts[name]
+        source = source.decode('utf8') if isinstance(source, bytes) else source
+        if name == 'NormalActivityConfig.lua':
+            # Init loads some twenty tables that this test does not hold; the page list loads first.
+            source = source.replace('\nNormalActivityConfig:Init();', '\npcall(NormalActivityConfig.Init, NormalActivityConfig);')
+        lua.execute(source)
+    assert len(lua.eval('NormalActivityConfig.tbActivityListConfig')) > 200
+    lua.execute(towers_lua(rows))
+    text = module_source.decode('utf8') if isinstance(module_source, bytes) else module_source
+    lua.execute(text[text.index('-- Event list page (release recipe'):])
+    lua.execute("EventList.SERVED.girltest = nil")
+    lines = lua.execute(PAGE_SCENARIO).split('\n')
+    result = dict(line.split('=', 1) for line in lines)
+    restore = result.pop('restore')
+    assert restore == 'true,0,true', restore
+    listed = set(g_ids for g_ids in (int(x[:-1]) for v in result.values() for x in v.split('/')[:-1] if x))
+    missing = {page for value in result.values() for page in
+               (int(x[:-1]) for x in value.split('/')[:-1] if x.endswith('-'))}
+    known = {int(x) for x in lua.eval('(function() local t = {} for id in pairs(NormalActivityConfig.tbActivityListConfig) '
+                                      'do t[#t + 1] = id end return table.concat(t, ",") end)()').split(',')}
+    # A page that does not open is one ActivityList.txt lacks (armed survey 2 names page 104).
+    assert all(page not in known for page in missing), (missing, result)
+    for entry, value in result.items():
+        assert value.endswith('/others0'), ('only its own pages open', entry, value)
+    want = {'micro:1': [columns['micro'][1]], 'coop:1': [columns['coop'][1]], 'mix:1': [160], 'mix:2': [175],
+            'music:all': [109], 'anniversary:all': [144], 'anniversary2:all': [241, 251], 'linkage:1': [270],
+            'warchess:1': [columns['warchess'][1]], 'tower:1': [columns['tower'][1]], 'tower:303': [columns['tower'][303]]}
+    for entry, pages in want.items():
+        assert result[entry].startswith('/'.join('%d+' % p for p in pages)), (entry, result[entry])
+    server = server_open_pages()
+    if server is not None:
+        assert server == listed - missing, ('server OPEN_EVENT_PAGES must equal the client pages',
+                                            sorted(server - listed), sorted((listed - missing) - server))
+    return {'eventPagesOpenWithTheirEvent': len(listed - missing), 'pagesMissingFromActivityList': sorted(missing),
+            'serverCountsTheSamePages': server is not None, 'pagesRestored': True}
+
+
 def scripts_from_bundle(bundle, names=None):
     import asset_tools
     _, raw = asset_tools.unityfs(asset_tools.transform(bundle))
@@ -673,7 +826,7 @@ def tower_text(setting):
 
 def run_bundle(built, stock_bundle, rows, setting=None):
     """rows: tower_rows(tower_text(setting.u bytes)); setting: the setting.u bytes for the shop test."""
-    names = g.LUA_NAMES | {'LuaCall.lua'} | set(SHOP_SCRIPTS)
+    names = g.LUA_NAMES | {'LuaCall.lua'} | set(SHOP_SCRIPTS) | set(PAGE_SCRIPTS)
     stock = scripts_from_bundle(stock_bundle, names)
     patched = scripts_from_bundle(built, names)
     for name in g.LUA_NAMES:
@@ -687,6 +840,8 @@ def run_bundle(built, stock_bundle, rows, setting=None):
     if setting is not None:
         texts = {key: table_text(setting, path) for key, path in SHOP_TABLES.items()}
         result.update(run_shops(patched['UI_FightMode.lua'], patched, texts, rows))
+        page_texts = {key: table_text(setting, path) for key, path in PAGE_TABLES.items()}
+        result.update(run_pages(patched['UI_FightMode.lua'], patched, page_texts, rows))
     return result
 
 
@@ -714,7 +869,7 @@ def main(argv):
     else:
         bundle = source.read_bytes()
         rows = tower_rows(Path(argv[2]).read_text(encoding='utf8'))
-    scripts = scripts_from_bundle(bundle, g.LUA_NAMES | {'LuaCall.lua'} | set(SHOP_SCRIPTS))
+    scripts = scripts_from_bundle(bundle, g.LUA_NAMES | {'LuaCall.lua'} | set(SHOP_SCRIPTS) | set(PAGE_SCRIPTS))
     print(run_script(scripts['UI_FightMode.lua'], scripts['UI_CoopChoose.lua'], rows))
     print(check_second_run(scripts))
     patched = {name: g.lua_script(name, scripts[name]) for name in g.FAIL_TOWER}
@@ -724,6 +879,8 @@ def main(argv):
     if setting is not None:
         texts = {key: table_text(setting, path) for key, path in SHOP_TABLES.items()}
         print(run_shops(g.MODULE.read_text(encoding='utf8'), scripts, texts, rows))
+        page_texts = {key: table_text(setting, path) for key, path in PAGE_TABLES.items()}
+        print(run_pages(g.MODULE.read_text(encoding='utf8'), scripts, page_texts, rows))
 
 
 if __name__ == '__main__':
