@@ -1,0 +1,15 @@
+INT	INT	STR	STR	STR	INT	INT	STR	INTARR
+期数ID(同OnlineActivities表)	节点id	备注	名字	内容	节点类型(1剧情，2普通关卡，3困难关卡）	前置关卡	剧情id或者联机关卡id	剧情奖励
+Id	NodeId	Nul	Name	Content	Type	PreLevel	ContentId	Award
+9	1		3P3C.Alpha.STO_1.Name		2	[0]	19_1	
+9	2		3P3C.Alpha.STO_2.Name		2	[1]	20_1	
+9	3		3P3C.Alpha.STO_3.Name		2	[2]	21_1	
+9	4		3P3C.Alpha.TSTO_1.Name		3	[1]	19_2	
+9	5		3P3C.Alpha.TSTO_2.Name		3	[2]	20_2	
+9	6		3P3C.Alpha.TSTO_3.Name		3	[3]	21_2	
+11	1		3P3C.Alpha.STO_1.Name		2	[0]	22_1	
+11	2		3P3C.Alpha.STO_2.Name		2	[1]	23_1	
+11	3		3P3C.Alpha.STO_3.Name		2	[2]	24_1	
+11	4		3P3C.Alpha.TSTO_1.Name		3	[1]	22_2	
+11	5		3P3C.Alpha.TSTO_2.Name		3	[2]	23_2	
+11	6		3P3C.Alpha.TSTO_3.Name		3	[3]	24_2	

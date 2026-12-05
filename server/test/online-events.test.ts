@@ -1,0 +1,236 @@
+import { rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { expect, it } from "vitest";
+
+import {
+  CoopSoloCatalog,
+  type CoopSoloPlayer,
+} from "../src/game-data/coop-solo-data.js";
+import {
+  NamedTowerCatalog,
+  parseNamedTowerCall,
+} from "../src/game-data/named-tower-data.js";
+import {
+  COOP_EVENT_GROUP,
+  COOP_EVENT_TASK,
+  coopEventGoalReward,
+  eventTask,
+  ONLINE_EVENT_FIRST_WEEK,
+  OnlineEventCatalog,
+  onlineEventOf,
+  onlineEventPass,
+  onlineEventWeek,
+  onlineEventWeekStart,
+  RESCUE_GROUP,
+  RESCUE_TASK,
+  setEventTask,
+} from "../src/game-data/online-events-data.js";
+import type { Logger } from "../src/logger.js";
+import { JsonStore } from "../src/persistence/json-store.js";
+import {
+  makeInitialState,
+  PlayerRepository,
+  reconcileOnlineEvents,
+} from "../src/persistence/player-repository.js";
+import { mkdtemp } from "./helpers/temp.js";
+
+const logger: Logger = {
+  debug() {},
+  info() {},
+  warn() {},
+  error() {},
+  async close() {},
+};
+
+/** Monday 2026-11-30 04:00 UTC+8, the first week of the rotation (row 1). */
+const MONDAY = 1_795_982_400;
+const WEEK = 7 * 86_400;
+/** A time (ms) one hour into the week `k` weeks after MONDAY. */
+const inWeek = (k: number): number => (MONDAY + k * WEEK + 3_600) * 1000;
+
+const catalog = OnlineEventCatalog.loadDefault((id) =>
+  CoopSoloCatalog.loadDefault().highestDifficulty(id),
+);
+
+async function withRepository(
+  run: (context: {
+    repository: PlayerRepository;
+    edit: (change: (player: CoopSoloPlayer) => void) => Promise<unknown>;
+    account: string;
+  }) => Promise<void>,
+): Promise<void> {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "gcg2-online-events-"));
+  try {
+    const store = new JsonStore({
+      filePath: path.join(directory, "state.json"),
+      initialState: makeInitialState(),
+      logger,
+    });
+    await store.initialize();
+    const repository = new PlayerRepository({
+      store,
+      defaults: {
+        name: "",
+        level: 34,
+        exp: 0,
+        fightPower: 0,
+        serverZone: 8,
+        firstLevelComplete: false,
+      },
+      logger,
+    });
+    const account = "online";
+    await repository.getOrCreate(account);
+    const edit = (change: (player: CoopSoloPlayer) => void) =>
+      store.update((state) => change(state.players[account] as never));
+    await edit((player) => {
+      const vigour = player.money.find(({ id }) => id === 1);
+      if (vigour) vigour.count = 1000;
+      else player.money.push({ id: 1, count: 1000 });
+    });
+    await run({ repository, edit, account });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+const story = (node: number) =>
+  parseNamedTowerCall({ sCmd: 260, tbParam: { idx: node, bOnline: 1 } })!.request;
+const mixStory = (node: number) =>
+  parseNamedTowerCall({ sCmd: 260, tbParam: { idx: node } })!.request;
+
+/** Task 68/1001: the mixed online event the client opens is 3P9C1 (row 2), the one with the Darwin story. */
+const mixDarwin = (player: CoopSoloPlayer) => {
+  player.taskValues[String((68 << 16) | 1001)] = 2;
+};
+
+it("rotates the co-op events weekly from Monday 04:00 UTC+8", () => {
+  expect(onlineEventWeek(MONDAY)).toBe(ONLINE_EVENT_FIRST_WEEK);
+  expect(onlineEventWeekStart(ONLINE_EVENT_FIRST_WEEK)).toBe(MONDAY);
+  expect(onlineEventWeek(MONDAY - 1)).toBe(ONLINE_EVENT_FIRST_WEEK - 1);
+  const ids = [-1, 0, 1, 2, 3, 4, 5].map((k) => onlineEventOf(inWeek(k)).id);
+  expect(ids).toEqual([11, 1, 3, 4, 9, 11, 1]);
+  expect(onlineEventOf((MONDAY + WEEK - 1) * 1000).id).toBe(1);
+});
+
+it("loads the five co-op events of OnlineActivities.txt", () => {
+  const wzkc = catalog.events.get(1)!;
+  expect(wzkc.type).toBe(1);
+  expect(wzkc.coopNodes[0]).toMatchObject({
+    id: 1,
+    type: 1,
+    story: "activity3p9c/darwin_opening.txt",
+    award: [[15, 2, 1, 1, 20]],
+  });
+  expect(wzkc.coopNodes[1]!.level).toMatchObject({ id: 8, diff: 1 });
+  expect(catalog.events.get(4)!.scoreItem).toEqual([15, 45, 1, 1]);
+  expect(catalog.events.get(4)!.goals[0]).toMatchObject({ index: 1, point: 150 });
+  expect(catalog.events.get(9)!.rescueNodes[0]).toMatchObject({
+    node: 1,
+    levelId: 19,
+    diff: 1,
+  });
+  expect(catalog.events.get(2)!.type).toBe(2);
+});
+
+it("parses LuaCall 260 with bOnline as the online story and without it as the mix cartoon", () => {
+  expect(story(1)).toMatchObject({ kind: "onlineStory", node: 1 });
+  expect(mixStory(1)).toMatchObject({ kind: "mixCartoon", node: 1 });
+  expect(parseNamedTowerCall({ sCmd: 261, tbParam: { id: 4 } })!.request.kind).toBe(
+    "coopEventReward",
+  );
+});
+
+it("names this week's event in task 1 of its group", () => {
+  const player = { taskValues: {} as Record<string, number> };
+  expect(reconcileOnlineEvents(player as never, inWeek(0))).toBe(true);
+  expect(player.taskValues[String((COOP_EVENT_GROUP << 16) | 1)]).toBe(1);
+  expect(reconcileOnlineEvents(player as never, inWeek(0))).toBe(false);
+  reconcileOnlineEvents(player as never, inWeek(3));
+  expect(player.taskValues[String((RESCUE_GROUP << 16) | 1)]).toBe(9);
+  // Week 2 (3P9C row 4): the progress of row 1 no longer counts.
+  setEventTask(player, COOP_EVENT_GROUP, 1, COOP_EVENT_TASK.node, 3);
+  reconcileOnlineEvents(player as never, inWeek(2));
+  expect(eventTask(player, COOP_EVENT_GROUP, 1, COOP_EVENT_TASK.node)).toBe(0);
+});
+
+it("plays the story node once, opens the next node and pays the shared Darwin story once", async () => {
+  await withRepository(async ({ repository, edit, account }) => {
+    await edit(mixDarwin);
+    const now = inWeek(0);
+    const first = await repository.handleNamedTowerRequest(account, story(1), { now });
+    expect(first.response).toEqual([[15, 2, 1, 1, 20]]);
+    const tasks = first.player.taskValues;
+    expect(
+      eventTask({ taskValues: tasks }, COOP_EVENT_GROUP, 1, COOP_EVENT_TASK.node),
+    ).toBe(2);
+    const again = await repository.handleNamedTowerRequest(account, story(1), { now });
+    expect(again.response).toEqual([]);
+    // The mixed online event plays the same story file: no second payment.
+    const mixCatalog = NamedTowerCatalog.loadDefault();
+    expect(mixCatalog.mixCartoonStory.get("2:1")).toBe(
+      "activity3p9c/darwin_opening.txt",
+    );
+    const mix = await repository.handleNamedTowerRequest(account, mixStory(1), { now });
+    expect(mix.response).toEqual([]);
+  });
+});
+
+it("pays the online story nothing when the mix cartoon paid it first", async () => {
+  await withRepository(async ({ repository, edit, account }) => {
+    await edit(mixDarwin);
+    const now = inWeek(0);
+    const mix = await repository.handleNamedTowerRequest(account, mixStory(1), { now });
+    expect((mix.response as unknown[]).length).toBeGreaterThan(0);
+    const online = await repository.handleNamedTowerRequest(account, story(1), { now });
+    expect(online.response).toEqual([]);
+    // The node still opens the next one.
+    expect(eventTask(online.player, COOP_EVENT_GROUP, 1, COOP_EVENT_TASK.node)).toBe(2);
+  });
+});
+
+it("moves the 3P9C event on with a solo pass of the current node's stage", async () => {
+  await withRepository(async ({ repository, account }) => {
+    const now = inWeek(0);
+    await repository.handleNamedTowerRequest(account, story(1), { now });
+    await repository.enterCoopSolo(account, 8, 1, 1, now);
+    const passed = await repository.passCoopSolo(account, 8, 1, 1, () => 0.5, now);
+    expect(passed.error).toBe(0);
+    const node = eventTask(passed.player, COOP_EVENT_GROUP, 1, COOP_EVENT_TASK.node);
+    expect(node).toBe(3);
+    const passKey = COOP_EVENT_TASK.pass + (8 | (1 << 9));
+    expect(eventTask(passed.player, COOP_EVENT_GROUP, 1, passKey)).toBe(1);
+  });
+});
+
+it("counts a Rescue Operation node pass in its week only", async () => {
+  await withRepository(async ({ repository, account }) => {
+    const rescueWeek = inWeek(3);
+    await repository.enterCoopSolo(account, 19, 1, 1, rescueWeek);
+    const passed = await repository.passCoopSolo(
+      account,
+      19,
+      1,
+      1,
+      () => 0.5,
+      rescueWeek,
+    );
+    expect(passed.error).toBe(0);
+    const key = RESCUE_TASK.level + 1;
+    expect(eventTask(passed.player, RESCUE_GROUP, 9, key)).toBe(1);
+  });
+});
+
+it("adds the ScoreItem of the stage awards and pays each score goal once", () => {
+  const event = catalog.events.get(4)!;
+  const player = { taskValues: {} as Record<string, number> };
+  const level = event.coopNodes.find((node) => node.level)!.level!;
+  onlineEventPass(player, event, level.id, level.diff, [[15, 45, 1, 1, 160]]);
+  expect(eventTask(player, COOP_EVENT_GROUP, 4, COOP_EVENT_TASK.score)).toBe(160);
+  const paid = coopEventGoalReward(player, event);
+  expect(paid).toEqual(
+    event.goals.filter((goal) => goal.point <= 160).flatMap((g) => g.awards),
+  );
+  expect(coopEventGoalReward(player, event)).toEqual([]);
+});

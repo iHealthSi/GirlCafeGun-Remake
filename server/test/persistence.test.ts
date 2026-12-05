@@ -72,7 +72,10 @@ it("persists player and task changes atomically", async () => {
         Object.entries(player.taskValues).filter(
           ([key]) =>
             Number(key) >>> 16 !== 25 &&
-            !(Number(key) >>> 16 === 18 && boardCells.has(Number(key) & 0xffff)),
+            !(Number(key) >>> 16 === 18 && boardCells.has(Number(key) & 0xffff)) &&
+            // This week's online event (65/1 or 97/1, online-events.test.ts) depends on the date.
+            key !== String((65 << 16) | 1) &&
+            key !== String((97 << 16) | 1),
         ),
       ),
     ).toEqual({
