@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
   PromiseCatalog,
   parsePromiseRequest,
@@ -6571,6 +6573,23 @@ function promiseIncrement(
     }
   return completed;
 }
+/** Snapshot the owned combat roster before a run, so later team changes and
+ * duplicate settlement retries cannot manufacture oath progress. */
+export function promiseFightRoster(
+  player: Player,
+  formationId: number,
+): number[] | null {
+  const formation = player.formations.find((entry) => entry.id === formationId);
+  if (!formation) return null;
+  const owned = new Set(
+    player.inventory.filter(isCharacterCard).map((card) => card.guid),
+  );
+  const guids = formation.fightCards
+    .map((card) => card.mainCardGuid)
+    .filter((guid) => guid > 0);
+  if (guids.length === 0 || guids.some((guid) => !owned.has(guid))) return null;
+  return [...new Set(guids)];
+}
 function promiseFightProgress(
   player: Player,
   event: PromiseFightEvent,
@@ -13073,7 +13092,16 @@ export class PlayerRepository {
         error = checked.error;
         return;
       }
-      player.coopSolo!.run = { id, diff, formationId, startedAt: now };
+      // The team's main cards now, as chapter and bounty entries capture them
+      // (gateway-server.ts): the pass counts them for the Oath.
+      const cardGuids = promiseFightRoster(player, formationId);
+      player.coopSolo!.run = {
+        id,
+        diff,
+        formationId,
+        startedAt: now,
+        ...(cardGuids ? { promiseRunId: randomUUID(), cardGuids } : {}),
+      };
     });
     if (!player) throw new Error(`Failed to enter co-op stage: ${account}`);
     return { error, player: structuredClone(player), tasksChanged };
@@ -13104,6 +13132,7 @@ export class PlayerRepository {
     let error = 0;
     let tasksChanged = false;
     let settlement: CoopSoloPassSettlement | undefined;
+    let oathSkipped: string | undefined;
     const updatedItemGuids = new Set<number>();
     const updatedMoneyIds = new Set<number>();
     const updatedGirlIds = new Set<number>();
@@ -13156,6 +13185,32 @@ export class PlayerRepository {
         player.taskValues[nextKey] ?? 0,
         Math.min(diff + 1, catalog.highestDifficulty(id)),
       );
+      // Oath tasks of type PvpFight: "clear Coordinated Attack N times with her
+      // Oath outfit in a main slot" (resources/pledge/tasks.txt 232, 831-833,
+      // 632, 1132, 332, 1032; lvpara = [Id|Diff] of Pvp/Levels.txt, all -1|-1).
+      // A solo clear is the only Coordinated Attack win this server settles.
+      if (run.promiseRunId && run.cardGuids?.length) {
+        try {
+          promiseFightProgress(
+            player,
+            {
+              kind: "pvp",
+              runId: run.promiseRunId,
+              formationId: run.formationId,
+              cardGuids: run.cardGuids,
+              activityId: id,
+              difficulty: diff,
+            },
+            now,
+            PromiseCatalog.loadDefault(),
+          );
+        } catch (oathError) {
+          // A card of the team left the inventory during the run: the clear
+          // still pays, it does not count for the Oath.
+          if (!(oathError instanceof PromiseOperationError)) throw oathError;
+          oathSkipped = oathError.reason;
+        }
+      }
 
       const experienceUpdate = applyPlayerExperience(player, level.masterExp);
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
@@ -13205,6 +13260,7 @@ export class PlayerRepository {
       formationId,
       energyCost: settlement.energyCost,
       awards: settlement.awards,
+      ...(oathSkipped ? { oathSkipped } : {}),
     });
     return { error: 0, player: snapshot, tasksChanged: true, settlement };
   }

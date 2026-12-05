@@ -39,6 +39,13 @@ export interface CoopSoloRun {
   diff: number;
   formationId: number;
   startedAt: number;
+  /**
+   * Main cards of the team at Enter and a server run id: the pass counts as one
+   * Coordinated Attack clear for the Oath (PvpFight tasks). Runs saved before
+   * these fields existed count for nothing there.
+   */
+  promiseRunId?: string;
+  cardGuids?: number[];
 }
 
 export interface CoopSoloState {
