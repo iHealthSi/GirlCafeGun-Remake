@@ -16,6 +16,7 @@ import patch_no_friend_prompt
 import patch_birthday_boards
 import patch_escort_plan
 import patch_coop_solo
+import patch_online_events
 import patch_dress_labels
 import patch_data_drill
 import patch_team_duplicate_guard
@@ -90,6 +91,7 @@ def patch_script(name, data):
     if name in patch_birthday_boards.LUA_NAMES:result=patch_birthday_boards.lua_script(name,result)
     if name in patch_escort_plan.LUA_NAMES:result=patch_escort_plan.lua_script(name,result)
     if name in patch_coop_solo.LUA_NAMES:result=patch_coop_solo.lua_script(name,result)
+    if name in patch_online_events.LUA_NAMES:result=patch_online_events.lua_script(name,result)
     if name in patch_dress_labels.LUA_NAMES:result=patch_dress_labels.lua_script(name,result)
     if name in patch_data_drill.LUA_NAMES:result=patch_data_drill.lua_script(name,result)
     return result
@@ -111,6 +113,7 @@ NAMES |= patch_event_list.LUA_NAMES
 NAMES |= patch_birthday_boards.LUA_NAMES
 NAMES |= patch_escort_plan.LUA_NAMES
 NAMES |= patch_coop_solo.LUA_NAMES
+NAMES |= patch_online_events.LUA_NAMES
 NAMES |= patch_dress_labels.LUA_NAMES
 NAMES |= patch_data_drill.LUA_NAMES
 NAMES |= patch_team_duplicate_guard.LUA_NAMES

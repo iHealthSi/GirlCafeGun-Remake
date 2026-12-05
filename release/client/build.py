@@ -38,6 +38,7 @@ import test_birthday_boards
 import patch_escort_plan
 import test_escort_plan
 import test_coop_solo
+import test_online_events
 import test_dress_labels
 import test_data_drill
 import test_team_duplicate_guard
@@ -88,9 +89,10 @@ def main():
         proofs['birthdayBoardsBehavior']=test_birthday_boards.run_bundle(changed['lua.u'])
         proofs['escortPlanBehavior']=test_escort_plan.run_bundle(changed['lua.u'])
         proofs['coopSoloBehavior']=test_coop_solo.run_bundle(changed['lua.u'])
+        proofs['onlineEventsBehavior']=test_online_events.run_bundle(changed['lua.u'])
         proofs['dressLabelsBehavior']=test_dress_labels.run_bundle(changed['lua.u'])
         proofs['dataDrillBehavior']=test_data_drill.run_bundle(changed['lua.u'])
-        print('Verified release login, title screens, controller layers (fight, menus), offline web, dead links, event list, co-op solo, Data Drill and removed developer Lua',flush=True)
+        print('Verified release login, title screens, controller layers (fight, menus), offline web, dead links, event list, co-op solo, online events, Data Drill and removed developer Lua',flush=True)
         proofs['teamDuplicateGuardBehavior']=test_team_duplicate_guard.run_bundle(changed['lua.u'])
         changed['setting.u'],plain,proofs['settings']=patch_settings.build(apk.read('assets/setting.u'))
         proofs['coopSoloSettings']=test_coop_solo.check_settings(apk.read('assets/setting.u'),changed['setting.u'])
