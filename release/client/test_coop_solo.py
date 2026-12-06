@@ -186,8 +186,21 @@ CS.emSpecialState = setmetatable({}, { __index = function(_, k) return k end })
 CS.Game.AimArea = { CanCast = function(bDrag, idx, kb) return not bDrag end }
 for i = 1, 3 do
   local pc = TM[i].playerController
-  pc.CanControllerPlayer = function(_, a, b, c) return i ~= 2 or (a and b and c) end
-  pc.IsCanMove = function() return i ~= 2 end
+  -- Girl 2 is stunned (stick dead until her skill and evade checks are ignored); girl 3 holds a stuck skill flag
+  -- (isSkill) and girl 1 a stuck can-move delegate, both set by the test where it needs them.
+  pc.CanControllerPlayer = function(_, a, b, c)
+    if a and b and c then return true end
+    if i == 2 then return false end
+    if i == 1 and pc.callCanMoves ~= nil then return false end
+    return not pc.isSkill
+  end
+  pc.IsCanMove = function() return i ~= 2 and not pc.isSkill and pc.callCanMoves == nil end
+  pc.ResetMoveSkillState = function() end
+  pc.ResetState = function() end
+  pc.isSkill = false
+  pc.isCanMove = true
+  pc.isCanRotate = true
+  pc.isGJCanMove = true
   pc.IsCanRotate = function() return true end
   pc.GetIsInControlState = function() return false end
   pc.GetIsInEvadeState = function() return false end
@@ -350,13 +363,23 @@ assert(TF.AliveGirlCount == 3 and UIF.BgName.text == 'name:itemsort.girl12', 'ne
 -- Arrival state report (progress / 'arrival state', after the cast tries): girl 2 is stunned, her stick reads dead.
 local st = nil
 for _, s in ipairs(log.sent) do
-  if s.cmd == 9604 and s.tb.sStep == 'arrival state' then st = s.tb end
+  if s.cmd == 9604 and s.tb.sStep == 'arrival state' and s.tb.nPhase == 1 and s.tb.nGirl == 2 then st = s.tb end
 end
 assert(st and st.nGirl == 2 and st.nSwap == 1 and st.nGirlId == 7, 'arrival state of girl 2 reported')
 assert(st.bLeader == true and st.bForce == false and st.bShown == true and st.bInv == false, 'her flags')
 assert(st.bCtl == false and st.bCtlAll == true and st.bMove == false and st.bRot == true, 'what the stick reads')
 assert(st.sSpecial == 'Stun' and st.bAim == true and st.bAimDrag == false and st.nUse == 0, 'special state, aim, skill')
 assert(st.bAnim == 'E' and st.nBuffs == 0, 'a value that cannot be read is E')
+-- Later reports (4 s, 9 s) only while she still cannot move. Girl 2 is stunned: a real crowd-control state is left alone.
+local nLate, nUnstick = 0, 0
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'arrival state' and s.tb.nGirl == 2 and s.tb.nPhase > 1 then nLate = nLate + 1 end
+  if s.cmd == 9604 and s.tb.sStep == 'unstick' and s.tb.nGirl == 2 then nUnstick = nUnstick + 1 end
+end
+assert(nLate == 2, 'state reports at the second and third time while she cannot move')
+assert(nUnstick == 0, 'a stunned girl is not unstuck')
+-- The private flags of the controller are in the report: the mock has none set (isSkill nil) and all three free flags.
+assert(st.sOn == '' and st.bFldMove == true and st.bFldRot == true and st.bFldGJ == true, 'private flags in the report')
 if TF.noFunc then assert(SK.moveInfo == TM[2].data.tacticalSkill2, 'dash of the new leader (by hand)') end
 T = T + 4
 tick()
@@ -366,11 +389,32 @@ assert(TF.leader == TM[2], 'no swap while it cools down')
 T = T + 4.1
 tick()
 assert(UIF.BgTime.active == false, 'cooldown over')
+-- Girl 3 comes in with a skill flag that never cleared (isSkill) and a can-move flag that is off: her stick is dead.
+TM[3].playerController.isSkill = true
+TM[3].playerController.isCanMove = false
 BTN.listener()
 tick()
 assert(TF.leader == TM[3] and TM[3].transform.position == 'pos1' and not TM[2].shown and SK.fired[#SK.fired] == 2,
        'girl 3 in')
+-- Release 107: still stuck at the second report (4 s), the stuck flags are cleared and the stick works; the report
+-- says which flags and which step did it.
+local first, un = nil, nil
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'arrival state' and s.tb.nGirl == 3 and s.tb.nPhase == 1 then first = s.tb end
+  if s.cmd == 9604 and s.tb.sStep == 'unstick' and s.tb.nGirl == 3 then un = s.tb end
+end
+assert(first and first.bCtl == false and first.sOn == 'isSkill' and first.bFldMove == false, 'girl 3 stuck flags seen')
+assert(un and un.sFixed == 'flags' and un.bBefore == false and un.bAfter == true, 'girl 3 unstuck by the flags step')
+assert(un.sTried == 'flags' and un.sFlags == 'isSkill,isCanMove=false' and un.nSwap == 2, 'what was cleared')
+assert(TM[3].playerController.isSkill == false and TM[3].playerController.isCanMove == true, 'her flags are clear')
+local nLate3 = 0
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'arrival state' and s.tb.nGirl == 3 and s.tb.nPhase == 3 then nLate3 = nLate3 + 1 end
+end
+assert(nLate3 == 0, 'no third report once she moves')
 -- Girl 3 falls: the stock OnGirlDeath makes girl 1 (benched) the leader; she comes in where girl 3 fell.
+-- Girl 1 holds a can-move delegate that blocks the stick (no flag is set): the delegates step clears it.
+TM[1].playerController.callCanMoves = function() return false end
 TM[3].playerController.IsDead = true
 TF:OnGirlDeath(TM[3])
 tick()
@@ -378,10 +422,30 @@ tick()
 assert(TF.leader == TM[1] and TM[1].shown and TM[1].transform.position == 'pos1' and SK.fired[#SK.fired] == 0,
        'girl 1 rotates in')
 assert(TF.AliveGirlCount == 2, 'two girls alive')
+local un1 = nil
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'unstick' and s.tb.nGirl == 1 then un1 = s.tb end
+end
+assert(un1 and un1.sFixed == 'delegates' and un1.sTried == 'delegates' and un1.sFlags == 'callCanMoves', 'girl 1 delegate')
+assert(un1.bAfter == true and TM[1].playerController.callCanMoves == nil, 'girl 1 can move again')
 -- The fallen girl stays out: swaps go girl 1 -> 2 -> 1.
 T = T + 30
 BTN.listener()
 assert(TF.leader == TM[2], 'girl 2')
+-- Nothing frees her (no stun, no flag, no delegate): the move-skill and state resets are tried, the report says none
+-- helped and the stick stays dead.
+TM[2].playerController.CanControllerPlayer = function(_, a, b, c) return a and b and c end
+TM[2].playerController.HasSpecialState = function() return false end
+local nUn = 0
+for _, s in ipairs(log.sent) do if s.cmd == 9604 and s.tb.sStep == 'unstick' then nUn = nUn + 1 end end
+CoopSolo.ArrivalState(CoopSolo.tag, 2, 2)
+local un2 = nil
+local nUn2 = 0
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'unstick' then nUn2 = nUn2 + 1; un2 = s.tb end
+end
+assert(nUn2 == nUn + 1 and un2.nGirl == 2 and un2.sFixed == '' and un2.sTried == 'moveskill>reset' and un2.bAfter == false,
+       'nothing helped: reported')
 T = T + 30
 BTN.listener()
 assert(TF.leader == TM[1], 'girl 3 skipped')

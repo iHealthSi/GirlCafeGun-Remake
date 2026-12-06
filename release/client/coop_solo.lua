@@ -369,8 +369,11 @@ end
 CoopSolo.TAG_TICK = 0.1;
 CoopSolo.TAG_WAIT_TICKS = 30;
 CoopSolo.SWAP_MIN_CD = 5;   -- seconds, when the arriving girl's skill has no cooldown [INFER]
-CoopSolo.STATE_DELAY = 1.6; -- seconds after an arrival: the cast tries (0.2 s + 5 x 0.25 s) are over
-CoopSolo.STATE_MAX = 20;    -- arrival state reports per run
+-- Seconds after an arrival: the state reports. The first one is after the cast tries (0.2 s + 5 x 0.25 s); a girl who
+-- still cannot move at the second one is unstuck (CoopSolo.Unstick); the third one tells whether that held.
+CoopSolo.STATE_TIMES = { 1.6, 4.0, 9.0 };
+CoopSolo.STATE_MAX = 40;    -- arrival state reports per run
+CoopSolo.UNSTICK_MAX = 12;  -- unstick reports per run
 
 local function Now()
 	local ok, t = pcall(function() return U3D.Time.time end);
@@ -627,7 +630,9 @@ local function Arrive(tag, k, fromMember)
 	-- Her skill on arrival, a moment after she is on the field (in the frame she is switched on, FireSkill did not
 	-- cast). The arrival cast is free: she gets a charge if she has none (the swap has its own timer).
 	Game.Timer.Add(0.2, function() CoopSolo.CastOnArrival(tag, k, 0) end);
-	Game.Timer.Add(CoopSolo.STATE_DELAY, function() CoopSolo.ArrivalState(tag, k) end);
+	for nPhase, nDelay in ipairs(CoopSolo.STATE_TIMES) do
+		Game.Timer.Add(nDelay, function() CoopSolo.ArrivalState(tag, k, nPhase) end);
+	end
 end
 
 -- FightSkillAim.FireSkill (UI_Fight.OnUseSkillByIdx) returns false while the button is pressed or dragged;
@@ -705,14 +710,47 @@ local function Probe(t, sKey, fn)
 	end
 end
 
-function CoopSolo.ArrivalState(tag, k)
-	if CoopSolo.tag ~= tag or tag.active ~= k then return end
-	tag.states = (tag.states or 0) + 1;
-	if tag.states > CoopSolo.STATE_MAX then return end
+-- Alex 2026-12-06 (release 106 reports): the stuck girls are Lida (every swap-in), then Su Xiaozhen and Eksistere, in the
+-- end all three. The stick reads dead (bCtl, bMove, bRot false) while CanControllerPlayer(true, true, true) is true: the
+-- block is a skill, evade or tactical-skill check, not a crowd-control state (sSpecial empty). Alex's held stick moved
+-- Su Xiaozhen not at all while the boss hit her (-159): the block is permanent, not the cast animation. The animator
+-- hash of the first Animator in her children (it is a weapon or prop controller: 'Base Layer.attack' / 'stand' /
+-- 'New State', or a state outside the controllers of the client) says little. The private flags of
+-- SchoolPlayerController (AssetRipper export of 0.1.3: isSkill, isTacticalSkill, isHurt, bQTE, isCanMove, isCanRotate,
+-- isGJCanMove, the delegates callCanMoves / callCanRotate / callCanEvades) are read now, and a girl who still cannot
+-- move at the second report is unstuck step by step (CoopSolo.Unstick) with the report saying what was set.
+local BLOCK_FLAGS = { 'isSkill', 'isTacticalSkill', 'isHurt', 'isStun', 'isFrozen', 'isParalysis', 'isChaos', 'bQTE',
+	'isMerge', 'isRevive', 'isTransformers', 'isDieing', 'isEndGame' };
+local CLEAR_FLAGS = { 'isSkill', 'isTacticalSkill', 'isHurt', 'bQTE' };  -- set back to false by the unstick
+local CC_FLAGS = { 'isStun', 'isFrozen', 'isParalysis', 'isChaos', 'isDieing', 'isRevive', 'isEndGame' }; -- left alone
+local FREE_FLAGS = { 'isCanMove', 'isCanRotate', 'isGJCanMove' };       -- normally true; set back to true
+local DELEGATES = { 'callCanMoves', 'callCanRotate', 'callCanEvades' };  -- normally nil in a fight; set to nil
+
+local function PrivateOpen()
+	if CoopSolo.privOpen then return end
+	CoopSolo.privOpen = true;
+	pcall(function() xlua.private_accessible(CS.SchoolPlayerController) end);
+end
+
+-- The names of the blocking flags that are true, comma separated; 'E' when none could be read.
+local function PrivateOn(pc)
+	local aOn, nRead = {}, 0;
+	for _, s in ipairs(BLOCK_FLAGS) do
+		local ok, v = pcall(function() return pc[s] end);
+		if ok and v ~= nil then
+			nRead = nRead + 1;
+			if v == true then aOn[#aOn + 1] = s end
+		end
+	end
+	return nRead > 0 and table.concat(aOn, ',') or 'E';
+end
+
+local function StateTable(tag, k, nPhase)
+	PrivateOpen();
 	local g = tag.girls[k];
 	local m = g.m;
 	local function pc() return m.playerController end
-	local t = { sWhere = 'progress', sStep = 'arrival state', nGirl = k, nSwap = tag.swaps };
+	local t = { sWhere = 'progress', sStep = 'arrival state', nGirl = k, nSwap = tag.swaps, nPhase = nPhase };
 	Probe(t, 'nGirlId', function() return m.data.card.MainCharacterCard.D end);
 	Probe(t, 'bLeader', function() return tag.team.leader == m end);
 	Probe(t, 'bForce', function() return m.data.ForceAutoFight end);
@@ -759,7 +797,92 @@ function CoopSolo.ArrivalState(tag, k)
 	Probe(t, 'nX', function() return m.transform.position.x end);
 	Probe(t, 'nY', function() return m.transform.position.y end);
 	Probe(t, 'nZ', function() return m.transform.position.z end);
-	pcall(function() LuaCall:CallServer(CoopSolo.CMD_REPORT, t) end);
+	-- The private flags and delegates the stick may be blocked by.
+	Probe(t, 'sOn', function() return PrivateOn(pc()) end);
+	Probe(t, 'bFldMove', function() return pc().isCanMove end);
+	Probe(t, 'bFldRot', function() return pc().isCanRotate end);
+	Probe(t, 'bFldGJ', function() return pc().isGJCanMove end);
+	Probe(t, 'bDeleg', function()
+		local c = pc();
+		return c.callCanMoves ~= nil or c.callCanRotate ~= nil or c.callCanEvades ~= nil
+	end);
+	return t;
+end
+
+-- Second report (4 s) and the girl still cannot move, no crowd-control state on her: try, in order, until
+-- CanControllerPlayer says yes: the stuck private flags back to normal ('flags'), the can-move / rotate / evade
+-- delegates removed ('delegates'), ResetMoveSkillState ('moveskill'), ResetState ('reset'). The report says which
+-- steps did something (sTried), what they set (sFlags), which one freed the stick (sFixed, '' when none).
+function CoopSolo.Unstick(tag, k)
+	local g = tag.girls[k];
+	local pc = g.m.playerController;
+	for _, s in ipairs(CC_FLAGS) do
+		local ok, v = pcall(function() return pc[s] end);
+		if ok and v == true then return end
+	end
+	tag.unsticks = (tag.unsticks or 0) + 1;
+	local function can()
+		local ok, v = pcall(function() return pc:CanControllerPlayer(false, false, false) end);
+		return ok and v == true;
+	end
+	local aSet, aTried, sFixed = {}, {}, '';
+	local rungs = {
+		{ 'flags', function()
+			local n = 0;
+			for _, s in ipairs(CLEAR_FLAGS) do
+				local ok, v = pcall(function() return pc[s] end);
+				if ok and v == true then pc[s] = false; n = n + 1; aSet[#aSet + 1] = s end
+			end
+			for _, s in ipairs(FREE_FLAGS) do
+				local ok, v = pcall(function() return pc[s] end);
+				if ok and v == false then pc[s] = true; n = n + 1; aSet[#aSet + 1] = s .. '=false' end
+			end
+			return n > 0;
+		end },
+		{ 'delegates', function()
+			local n = 0;
+			for _, s in ipairs(DELEGATES) do
+				local ok, v = pcall(function() return pc[s] end);
+				if ok and v ~= nil then pc[s] = nil; n = n + 1; aSet[#aSet + 1] = s end
+			end
+			return n > 0;
+		end },
+		{ 'moveskill', function() pc:ResetMoveSkillState(); return true end },
+		{ 'reset', function() pc:ResetState(); return true end },
+	};
+	for _, r in ipairs(rungs) do
+		local ok, did = pcall(r[2]);
+		if not ok then
+			aTried[#aTried + 1] = r[1] .. '!';
+		elseif did then
+			aTried[#aTried + 1] = r[1];
+			if can() then sFixed = r[1]; break end
+		end
+	end
+	if tag.unsticks > CoopSolo.UNSTICK_MAX then return end
+	pcall(function()
+		LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = 'unstick', nGirl = k, nSwap = tag.swaps,
+			sTried = table.concat(aTried, '>'), sFlags = table.concat(aSet, ','), sFixed = sFixed,
+			bBefore = false, bAfter = can() });
+	end);
+end
+
+-- The state of the girl who came in, nPhase = 1, 2, 3 (CoopSolo.STATE_TIMES after her arrival). Reports after the
+-- first one only while her stick is dead; the second one unsticks her (not on a crowd-control state).
+function CoopSolo.ArrivalState(tag, k, nPhase)
+	nPhase = nPhase or 1;
+	if CoopSolo.tag ~= tag or tag.active ~= k then return end
+	local g = tag.girls[k];
+	if IsDead(g.m) then return end
+	local t = StateTable(tag, k, nPhase);
+	if nPhase > 1 and t.bCtl == true then return end
+	tag.states = (tag.states or 0) + 1;
+	if tag.states <= CoopSolo.STATE_MAX then
+		pcall(function() LuaCall:CallServer(CoopSolo.CMD_REPORT, t) end);
+	end
+	if nPhase == 2 and t.bCtl == false and t.sSpecial == '' then
+		pcall(function() CoopSolo.Unstick(tag, k) end);
+	end
 end
 
 -- Support button tap: the next living girl comes in (not while the swap cools down).
