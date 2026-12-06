@@ -5,8 +5,8 @@ line > machine translation; a unit with none stays Chinese. Units marked noPatch
 name parts, Lua table keys) stay as they are. The same Chinese text gets the same English everywhere, so a Lua or table
 lookup by text still finds its row.
 
-Parts: tables (setting.u), lua (lua.u), cs (Assembly-CSharp.dll string literals), ui (assets/bin/Data prefabs and
-scenes). The DLL patch also closes the DebugEditor LAN port (12345): DebugEditor.GetMyIPAddress returns null, and
+Parts: tables (setting.u), lua (lua.u), cs (Assembly-CSharp.dll string literals), server (LocalServer.dll: gold at login
+x10), ui (assets/bin/Data prefabs and scenes). The DLL patch also closes the DebugEditor LAN port (12345): DebugEditor.GetMyIPAddress returns null, and
 DebugEditor.Start leaves before it opens a listener.
 """
 import collections
@@ -28,10 +28,11 @@ import gcg1_ui_art as gua
 import luajit_strings as lj
 
 DLL = "assets/bin/Data/Managed/Assembly-CSharp.dll"
+SERVER_DLL = "assets/bin/Data/Managed/LocalServer.dll"
 DATA = "assets/bin/Data/"
 STUBS = [("DebugEditor", "GetMyIPAddress")]
 SIGNATURE = re.compile(r"META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))$", re.I)
-PARTS = ("tables", "lua", "cs", "ui", "art")
+PARTS = ("tables", "lua", "cs", "server", "ui", "art")
 
 
 def log(*a):
@@ -347,6 +348,10 @@ def cmd_patch(a):
         if "cs" in parts:
             src_env, _ = gb.load(a.apk, gb.SETTING)
             new[DLL] = patch_cs(z.read(DLL), data, en, st, gb.text_assets(src_env, gb.SETTING_PREFIX))
+        if "server" in parts:
+            new[SERVER_DLL], sites = gh.boost_gold(z.read(SERVER_DLL))
+            st["server: gold at login %d (sites)" % gh.GOLD_AT_LOGIN] = sites
+            log("server done, %.0fs" % (time.time() - t0))
         if "ui" in parts:
             new.update(patch_ui(z, data, en, st))
             log("ui done, %.0fs" % (time.time() - t0))
@@ -383,6 +388,12 @@ def cmd_check(a):
     stub = dll[h:c + n] == bytes([0x0A, 0x14, 0x2A])
     log("DLL: parses, %d method bodies unreadable, port stub %s" % (asm.bad_bodies, "in place" if stub else "MISSING"))
     ok &= stub and asm.bad_bodies == 0
+    with zipfile.ZipFile(a.apk) as z:
+        server = z.read(SERVER_DLL)
+    gold = (server.count(b"\x20" + struct.pack("<i", gh.GOLD_AT_LOGIN) + b"\x6a"),
+            server.count(b"\x20" + struct.pack("<i", gh.GOLD_OLD) + b"\x6a"))
+    log("LocalServer.dll: gold sites %d at %d, %d at %d" % (gold[0], gh.GOLD_AT_LOGIN, gold[1], gh.GOLD_OLD))
+    ok &= gold == (3, 0)
     env, _ = gb.load(a.apk, gb.LUA)
     bad = 0
     for rel, b in gb.text_assets(env, gb.LUA_PREFIX).items():

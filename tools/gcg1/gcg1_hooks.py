@@ -14,6 +14,7 @@ appends our own fixes to the end of it:
   The mod has no save: its server builds the same bag and currency at every login, so prizes are shown but not kept.
 """
 import re
+import struct
 
 HOOK_HEAD = "-- GM lua visibility hook"
 MARK = "-- [GCG1-EN]"
@@ -217,6 +218,61 @@ end
 """
 
 
+# Draw tickets: the order screen (UI_LuckDraw, Tickets tab, activities/luckdraw/info.txt mode 3) costs 1 ticket for one
+# draw and 10 for ten, and shows "cost / have" through the global GetPlayerItemCount(unpack(COST_ITEM)) (ui_luckdraw.lua
+# prototype 32). The ticket is item 14-4-1-4 of item/itemlist.txt (the one with Item/icon_luckdraw_ticket1.png). The mod's
+# bag holds none, and its server takes none away, so the hook adds a fixed DRAW_TICKETS to the count it reports.
+DRAW_TICKET = (14, 4, 1, 4)
+DRAW_TICKETS = 10
+TICKETS_LUA = r"""
+-- [GCG1-EN] Draw tickets: the mod's bag has none; the Tickets order screen needs 10 for ten draws.
+do
+  local function install()
+    if _G.gmTicketsOn then return true end
+    if type(GetPlayerItemCount) ~= 'function' then return false end
+    local orig = GetPlayerItemCount
+    GetPlayerItemCount = function(g, d, p, l, ...)
+      local n = orig(g, d, p, l, ...)
+      if tonumber(g) == %(g)d and tonumber(d) == %(d)d and tonumber(p) == %(p)d and tonumber(l) == %(l)d then
+        return (tonumber(n) or 0) + %(count)d
+      end
+      return n
+    end
+    _G.gmTicketsOn = true
+    glog('Tickets: GetPlayerItemCount wrapped')
+    return true
+  end
+  if not install() then
+    local tries = 0
+    local function again()
+      tries = tries + 1
+      if not install() and tries < 20 then pcall(function() LuaTimer:Add(3000, again) end) end
+    end
+    pcall(function() LuaTimer:Add(3000, again) end)
+  end
+end
+""" % {"g": DRAW_TICKET[0], "d": DRAW_TICKET[1], "p": DRAW_TICKET[2], "l": DRAW_TICKET[3], "count": DRAW_TICKETS}
+
+# Gold at login: LocalServer.dll (the mod's server) sends 88888 gold in PlayerNtf, ChapChunk and CollectionChunk
+# (decompiled GMServer/Msgs.cs; csc writes the literal as `ldc.i4 88888; conv.i8`). A ten draw for gold costs 90000, so the
+# bag could never pay it. The three literals become GOLD_AT_LOGIN (Alex, 2026-12-06: ten times more).
+GOLD_OLD = 88888
+GOLD_AT_LOGIN = 888880
+
+
+def boost_gold(dll):
+    """LocalServer.dll bytes -> (bytes with the gold literal changed in place, how many sites). Same length: no
+    metadata moves. Stops unless there are exactly three sites (another build of the mod)."""
+    old = b"\x20" + struct.pack("<i", GOLD_OLD) + b"\x6a"      # ldc.i4 N; conv.i8
+    new = b"\x20" + struct.pack("<i", GOLD_AT_LOGIN) + b"\x6a"
+    n = dll.count(old)
+    if n != 3:
+        raise ValueError("expected 3 gold literals in LocalServer.dll, found %d" % n)
+    out = dll.replace(old, new)
+    assert len(out) == len(dll)
+    return out, n
+
+
 def hook_string(asm):
     """-> (#US offset, text) of the mod's boot hook."""
     hits = [(o, s) for o, s in asm.us_strings() if s.startswith(HOOK_HEAD)]
@@ -232,5 +288,5 @@ def extend_hook(asm, setting_files):
         raise ValueError("the hook already holds our Lua")
     pool = luckdraw_pool(setting_files)
     n = sum(len(v) for p in pool.values() for v in p["equip"].values())
-    return ({off: text.rstrip("\n") + "\n" + luckdraw_lua(pool) + STARAWARD_LUA},
-            {"hook: LuckDraw equipment in pools": n, "hook: chapter star reward": 1})
+    return ({off: text.rstrip("\n") + "\n" + luckdraw_lua(pool) + STARAWARD_LUA + TICKETS_LUA},
+            {"hook: LuckDraw equipment in pools": n, "hook: chapter star reward": 1, "hook: draw tickets": 1})

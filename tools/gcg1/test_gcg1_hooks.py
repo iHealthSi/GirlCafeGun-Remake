@@ -1,6 +1,7 @@
 """Tests of gcg1_hooks: the LuckDraw Lua runs in LuaJIT (lupa) against stubs of the game's globals.
 Run: python -I -m unittest test_gcg1_hooks   (from tools/gcg1; needs the lupa package)"""
 import os
+import struct
 import sys
 import unittest
 
@@ -152,6 +153,68 @@ class StarAwardTest(unittest.TestCase):
         self.assertFalse(lua.eval("gmStarAwardHook == true"))
         lua.execute("UIManager = UIM; local t = timers; timers = {}; t[1]()")
         self.assertTrue(lua.eval("gmStarAwardHook"))
+
+
+class TicketsTest(unittest.TestCase):
+    def setUp(self):
+        self.lua = lua = lua_runtime()
+        lua.execute("""
+            logs = {}; timers = {}
+            function glog(m) logs[#logs + 1] = m end
+            LuaTimer = {Add = function(self, ms, fn) timers[#timers + 1] = fn end}
+            function GetPlayerItemCount(g, d, p, l) if g == 12 then return 7 end return 0 end
+        """)
+
+    def test_draw_ticket_count_gets_ten_more(self):
+        lua = self.lua
+        lua.execute(gh.TICKETS_LUA)
+        self.assertEqual(lua.eval("GetPlayerItemCount(14, 4, 1, 4)"), 10)
+        self.assertEqual(lua.eval("GetPlayerItemCount(unpack({14, 4, 1, 4}))"), 10)      # how the screen calls it
+        self.assertTrue(lua.eval("GetPlayerItemCount(14, 4, 1, 4) >= 10"))              # ten draws cost 10
+
+    def test_other_items_are_untouched(self):
+        lua = self.lua
+        lua.execute(gh.TICKETS_LUA)
+        self.assertEqual(lua.eval("GetPlayerItemCount(12, 1, 1, 2)"), 7)
+        self.assertEqual(lua.eval("GetPlayerItemCount(14, 4, 2, 5)"), 0)               # the other ticket
+
+    def test_wraps_once(self):
+        lua = self.lua
+        lua.execute(gh.TICKETS_LUA + gh.TICKETS_LUA)
+        self.assertEqual(lua.eval("GetPlayerItemCount(14, 4, 1, 4)"), 10)
+
+    def test_installs_later_when_the_function_is_missing(self):
+        lua = self.lua
+        lua.execute("F = GetPlayerItemCount; GetPlayerItemCount = nil")
+        lua.execute(gh.TICKETS_LUA)
+        self.assertFalse(lua.eval("gmTicketsOn == true"))
+        lua.execute("GetPlayerItemCount = F; local t = timers; timers = {}; t[1]()")
+        self.assertTrue(lua.eval("gmTicketsOn"))
+        self.assertEqual(lua.eval("GetPlayerItemCount(14, 4, 1, 4)"), 10)
+
+
+class GoldTest(unittest.TestCase):
+    OLD = b"\x20\x38\x5b\x01\x00\x6a"
+    NEW = b"\x20\x30\x90\x0d\x00\x6a"
+
+    def test_three_sites_change_in_place(self):
+        dll = b"MZ" + self.OLD + b"xx" + self.OLD + b"\x20\xb8\x22\x00\x00\x6a" + self.OLD + b"end"
+        out, n = gh.boost_gold(dll)
+        self.assertEqual(n, 3)
+        self.assertEqual(len(out), len(dll))
+        self.assertEqual(out.count(self.NEW), 3)
+        self.assertEqual(out.count(self.OLD), 0)
+        self.assertIn(b"\x20\xb8\x22\x00\x00\x6a", out)                      # the 8888 diamonds stay
+
+    def test_literal_is_ten_times_the_old_one(self):
+        self.assertEqual(gh.GOLD_AT_LOGIN, gh.GOLD_OLD * 10)
+        self.assertEqual(b"\x20" + struct.pack("<i", gh.GOLD_AT_LOGIN) + b"\x6a", self.NEW)
+
+    def test_other_builds_stop_the_patch(self):
+        with self.assertRaises(ValueError):
+            gh.boost_gold(b"MZ" + self.OLD + b"end")
+        with self.assertRaises(ValueError):
+            gh.boost_gold(b"MZ" + self.NEW * 3)                              # already patched
 
 
 class HookTest(unittest.TestCase):
