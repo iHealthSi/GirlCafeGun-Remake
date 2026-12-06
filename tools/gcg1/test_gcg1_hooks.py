@@ -109,6 +109,51 @@ class LuaTest(unittest.TestCase):
         self.assertTrue(lua.eval("gmLuckDrawOn"))
 
 
+class StarAwardTest(unittest.TestCase):
+    def setUp(self):
+        self.lua = lua = lua_runtime()
+        lua.execute("""
+            logs = {}; tasks = {}; opened = {}; timers = {}
+            function glog(m) logs[#logs + 1] = m end
+            LuaTimer = {Add = function(self, ms, fn) timers[#timers + 1] = fn end}
+            Levels = {currentChapterId = 3, nDiffId = 2, awardIndex = 1, sent = 0}
+            function Levels.OnGetStarAward() Levels.sent = Levels.sent + 1 end
+            UIManager = {}
+            function UIManager:GetClass(n) if n == 'UI_LevelsNew' then return Levels end end
+            function UIManager:Open(n) opened[#opened + 1] = n; return 'shown' end
+            LevelManager = {Instance = {}}
+            function LevelManager.Instance:GetStartAwardGroupId() return 41 end
+            function LevelManager.Instance:GetStartAwardTaskId(c, d, p) return c * 100 + d * 10 + p end
+            Player = {Instance = {}}
+            function Player.Instance:SetTask(g, t, v) tasks[#tasks + 1] = {g, t, v} end
+        """)
+
+    def test_claim_marks_the_reward_task(self):
+        lua = self.lua
+        lua.execute(gh.STARAWARD_LUA)
+        self.assertEqual(lua.eval("UIManager:Open('UI_LevelsNew')"), "shown")
+        lua.execute("Levels.OnGetStarAward(Levels)")
+        self.assertEqual(lua.eval("Levels.sent"), 1)                      # the request still goes out
+        self.assertEqual(lua.eval("#tasks"), 1)
+        self.assertEqual([lua.eval("tasks[1][%d]" % i) for i in (1, 2, 3)], [41, 321, 1])
+
+    def test_wraps_once_and_only_for_the_levels_screen(self):
+        lua = self.lua
+        lua.execute(gh.STARAWARD_LUA)
+        lua.execute("UIManager:Open('UI_Main'); Levels.OnGetStarAward()")
+        self.assertEqual(lua.eval("#tasks"), 0)
+        lua.execute("UIManager:Open('UI_LevelsNew'); UIManager:Open('UI_LevelsNew'); Levels.OnGetStarAward()")
+        self.assertEqual(lua.eval("#tasks"), 1)
+
+    def test_installs_later_when_uimanager_is_missing(self):
+        lua = self.lua
+        lua.execute("UIM = UIManager; UIManager = nil")
+        lua.execute(gh.STARAWARD_LUA)
+        self.assertFalse(lua.eval("gmStarAwardHook == true"))
+        lua.execute("UIManager = UIM; local t = timers; timers = {}; t[1]()")
+        self.assertTrue(lua.eval("gmStarAwardHook"))
+
+
 class HookTest(unittest.TestCase):
     def test_extend_hook_appends_once(self):
         class Asm:

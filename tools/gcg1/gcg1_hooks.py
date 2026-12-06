@@ -161,6 +161,62 @@ def luckdraw_lua(pool):
     return LUCKDRAW_LUA % {"pool": lua_value(pool), "weight": lua_value(RARITY_WEIGHT)}
 
 
+# Chapter star reward (the chest of a chapter, "6-star reward"): its Claim button runs UI_LevelsNew.OnGetStarAward,
+# which sends CallServerScript("GetAward", {chapid, difficult, pos}) (ui_levelsnew.lua proto 11). The mod's server
+# answers sFunction calls with an empty reply (ServerCore.Dispatch case 1020) and nothing else. The screen waits for
+# the task "star award taken" (LevelManager:GetStartAwardGroupId / GetStartAwardTaskId(chap, diff, pos)) to change:
+# OnTaskValueChanged (proto 38) then reloads the chest and says the award was received. The hook sets that task
+# with Player:SetTask (the same call ui_fbsuccess.lua makes); the mod's server echoes task values back (case 557),
+# which fires the change. The items themselves are not given (the mod keeps no bag between logins).
+STARAWARD_LUA = r"""
+-- [GCG1-EN] Chapter star reward: the mod's server ignores GetAward; mark the reward as taken here.
+do
+  local function wrapLevels()
+    local ok, cls = pcall(function() return UIManager:GetClass('UI_LevelsNew') end)
+    if not ok or type(cls) ~= 'table' or cls.gmStarAwardOn then return end
+    local orig = cls.OnGetStarAward
+    if type(orig) ~= 'function' then return end
+    cls.OnGetStarAward = function(...)
+      local r = orig(...)
+      local ok2, err = pcall(function()
+        local lm = LevelManager.Instance
+        local g = lm:GetStartAwardGroupId()
+        local t = lm:GetStartAwardTaskId(cls.currentChapterId, cls.nDiffId, cls.awardIndex)
+        Player.Instance:SetTask(g, t, 1)
+        glog('StarAward: chap=' .. tostring(cls.currentChapterId) .. ' diff=' .. tostring(cls.nDiffId) ..
+             ' pos=' .. tostring(cls.awardIndex) .. ' task=' .. tostring(g) .. '/' .. tostring(t))
+      end)
+      if not ok2 then glog('StarAward: failed: ' .. tostring(err)) end
+      return r
+    end
+    cls.gmStarAwardOn = true
+    glog('StarAward: UI_LevelsNew.OnGetStarAward wrapped')
+  end
+  local function install()
+    if _G.gmStarAwardHook then return true end
+    if type(UIManager) ~= 'table' or type(UIManager.Open) ~= 'function' then return false end
+    local open = UIManager.Open
+    UIManager.Open = function(self, name, ...)
+      local r = open(self, name, ...)
+      if name == 'UI_LevelsNew' then pcall(wrapLevels) end
+      return r
+    end
+    _G.gmStarAwardHook = true
+    glog('StarAward: UIManager.Open wrapped')
+    return true
+  end
+  if not install() then
+    local tries = 0
+    local function again()
+      tries = tries + 1
+      if not install() and tries < 20 then pcall(function() LuaTimer:Add(3000, again) end) end
+    end
+    pcall(function() LuaTimer:Add(3000, again) end)
+  end
+end
+"""
+
+
 def hook_string(asm):
     """-> (#US offset, text) of the mod's boot hook."""
     hits = [(o, s) for o, s in asm.us_strings() if s.startswith(HOOK_HEAD)]
@@ -176,4 +232,5 @@ def extend_hook(asm, setting_files):
         raise ValueError("the hook already holds our Lua")
     pool = luckdraw_pool(setting_files)
     n = sum(len(v) for p in pool.values() for v in p["equip"].values())
-    return {off: text.rstrip("\n") + "\n" + luckdraw_lua(pool)}, {"hook: LuckDraw equipment in pools": n}
+    return ({off: text.rstrip("\n") + "\n" + luckdraw_lua(pool) + STARAWARD_LUA},
+            {"hook: LuckDraw equipment in pools": n, "hook: chapter star reward": 1})
