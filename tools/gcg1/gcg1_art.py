@@ -266,6 +266,22 @@ def pptr(v):
     return v[-1]
 
 
+def read_resource(z, member, offset, size):
+    """`size` bytes at `offset` of a .resource member, or None. The APK stores a few big ones in parts
+    (<member>.split0, .split1, ...): the parts are joined, in order, to one file first."""
+    names = set(z.namelist())
+    if member in names:
+        with z.open(member) as fh:
+            fh.seek(offset)
+            raw = fh.read(size)
+    else:
+        parts = []
+        while "%s.split%d" % (member, len(parts)) in names:
+            parts.append(z.read("%s.split%d" % (member, len(parts))))
+        raw = b"".join(parts)[offset:offset + size]
+    return raw if len(raw) == size else None
+
+
 def sound_clip(z, member, path_id):
     """-> (clip name, FSB5 bytes) of the AudioClip that the prefab's AudioSource plays, or None.
     Prefab (GameObject) -> m_Component AudioSource (type 82) -> m_audioClip (often in another data file) ->
@@ -298,11 +314,11 @@ def sound_clip(z, member, path_id):
     t = o.read_typetree()
     r = t.get("m_Resource") or {}
     member2 = DATA + os.path.basename(str(r.get("m_Source", "")).replace("\\", "/"))
-    if not r.get("m_Size") or member2 not in set(z.namelist()):
+    if not r.get("m_Size"):
         return None
-    with z.open(member2) as fh:
-        fh.seek(int(r.get("m_Offset", 0)))
-        raw = fh.read(int(r["m_Size"]))
+    raw = read_resource(z, member2, int(r.get("m_Offset", 0)), int(r["m_Size"]))
+    if raw is None:
+        return None
     return t.get("m_Name", ""), raw
 
 
