@@ -9,6 +9,7 @@ local tbClass = UI.Register('UI_GirlTest');
 
 local STAGES = 5
 local GOALS = 6
+local PLAYER_AREA = '角色试练'
 local LIST = 'Node/List/'
 local BELOW = LIST .. 'Below/'
 
@@ -80,7 +81,8 @@ function tbClass:OnOpen()
 
 	UI.Open('UI_Background')
 	UI.Call('UI_Background', 'Change', 'BG/bg_activity.png')
-	UI.Call('UI_Player', 'ShowOrHide', 'Girl Trial')
+	-- The area key of UI_Player:ShowOrHide, not a text: only this key shows the Back and Home buttons.
+	UI.Call('UI_Player', 'ShowOrHide', PLAYER_AREA)
 	self:ShowStage(self.nIdx or 1)
 end
 
@@ -112,6 +114,9 @@ local function goalText(kind, param)
 		return Text('stargolddes.' .. kind, Game.LevelAchieve.GetKillMonsterBySkill(param[1]), param[1])
 	elseif kind == 33 then
 		return Text('stargolddes.' .. kind, Game.LevelAchieve.CheckSpecialState(param[1]), param[2])
+	elseif kind == 34 and param[2] == nil then
+		-- The trial table gives goal 34 the status only; its text also wants a count: "Receive no <status> status".
+		return Text('stargolddes.34_1', Game.LevelAchieve.CheckSpecialState(param[1]))
 	end
 	return Text('stargolddes.' .. kind, param[1])
 end

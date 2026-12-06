@@ -12,7 +12,13 @@ stage button and on the arrow, the start button and TryReturn.
 - the patched script shows stage 1 (name, slider 2/6, goals, first-clear prize), a tap on the stage button or the
   arrow shows the next stage and the fifth wraps to the first, the start button hides the screen, sets the level and
   opens UI_LevelInfoNew as a child with LevelType 5 and that stage's row, TryReturn closes the stage page and
-  shows the screen again.
+  shows the screen again; OnOpen gives UI_Player the area key that shows the Back and Home buttons.
+The goal texts have the placeholders of the release text table (Text is string.format): goal 4 of stage 1 is
+"34 | 1", a status with no count.
+check_stage_pages runs Update_GirlTest of UI_LevelInfoNew.lua (the stage page) for the five stages: the stock one
+raises on that goal and keeps the placeholder text of goals 4-6; the patched one writes every goal.
+check_settings: the five trial map rows of setting.u get scenes that map/scenepath.txt and bundlescene.txt of the
+same setting.u list (the GirlTest1_N scenes are in neither); nothing else of the map table changes.
 run_tile(event_list_lua) loads event_list.lua and reads the Girl Trial row: it must carry the sprite of an
 existing atlas (ui_tx/ui_girltest.u, path UI/UI_GirlTest/<sprite>.png), else the tile shows the "?" picture.
 Command: python test_girl_trial.py <release APK>
@@ -187,15 +193,29 @@ Game = { EquipManagerLocal = {
   Instance = { Init = function() end },
 } }
 Game.ItemMgr = { CreateItem = function() return {} end }
-Game.LevelAchieve = setmetatable({}, { __index = function() return function() return 'x' end end })
+Game.LevelAchieve = setmetatable({ GetKillMonsterBySkill = function() return 0 end },
+  { __index = function() return function() return 'x' end end })
 TEXT = {}
 for i = 1, 5 do
   TEXT['ui.activity.GirlTest1.Stage.' .. i] = 'Trial Stage ' .. i
   TEXT['ui.SP' .. i] = 'Stage ' .. i
 end
-function Text(key, ...)
+-- The goal texts the trial uses, with the placeholders of the release text table (Text = string.format).
+FMT = {
+  ['stargolddes.2'] = 'goal 2 %d', ['stargolddes.3'] = 'goal 3', ['stargolddes.7'] = 'goal 7 %d',
+  ['stargolddes.12'] = 'goal 12 %d', ['stargolddes.23'] = 'goal 23 %d%%', ['stargolddes.26'] = 'goal 26 %s',
+  ['stargolddes.27'] = 'goal 27 %d %s', ['stargolddes.28'] = 'goal 28 %d/%d', ['stargolddes.29'] = 'goal 29 %d',
+  ['stargolddes.32'] = 'goal 32 %d', ['stargolddes.34'] = 'goal 34 %s %d', ['stargolddes.34_1'] = 'goal 34_1 %s',
+  ['stargolddes.35'] = 'goal 35 %d%%', ['stargolddes.36'] = 'goal 36 %d', ['stargolddes.37'] = 'goal 37 %d',
+  ['stargolddes.38'] = 'goal 38 %d',
+}
+function Text(key, v1, ...)
   if TEXT[key] then return TEXT[key] end
-  if key:find('^stargolddes%.') then return 'goal ' .. key:sub(13) end
+  if FMT[key] then
+    if v1 ~= nil then return string.format(FMT[key], v1, ...) end
+    return FMT[key]
+  end
+  if key:find('^stargolddes%.') then error('no goal text ' .. key) end
   return key
 end
 function Sprite(path) return { sprite = path } end
@@ -210,7 +230,10 @@ UI = {
   Open = function(name, ...) OPENED[#OPENED + 1] = { name = name, args = { ... } } end,
   OpenAsChild = function(name, ...) OPENED[#OPENED + 1] = { name = name, child = true, args = { ... } } end,
   CloseAndOpen = function(name, ...) OPENED[#OPENED + 1] = { name = name, args = { ... } } end,
-  Call = function(name, fn, ...) CALLS[#CALLS + 1] = name .. ':' .. fn end,
+  Call = function(name, fn, ...)
+    CALLS[#CALLS + 1] = name .. ':' .. fn
+    if name == 'UI_Player' and fn == 'ShowOrHide' then PLAYER_AREA = ... end
+  end,
   IsOpen = function(name) return CHILD_OPEN == name end,
 }
 function typeof(x) return x end
@@ -295,6 +318,7 @@ local function active(path) return NODES[path].active end
 GirlTestLogic:OnReceive_GirlTest_OpenQi_Now({ Result = 1 })
 try('init', function() ui:OnInit() end)
 try('open', function() ui:OnOpen() end)
+out.playerArea = PLAYER_AREA
 local B = 'Node/List/Below/'
 out.titleAfterOpen = text(B .. 'TitleBg/Text') or ''
 out.startListeners = #NODES[B .. 'Btn'].comp.Button.listeners
@@ -304,7 +328,8 @@ if out.init ~= 'ok' or out.open ~= 'ok' then return out end
 out.stage1 = { title = text(B .. 'TitleBg/Text'), short = text(B .. 'Levelinfo/Name'), button = text('Node/List/Top/BtnGo/Text'),
   slider = NODES[B .. 'Levelinfo/Slider'].comp.Slider.value, sliderMax = NODES[B .. 'Levelinfo/Slider'].comp.Slider.maxValue,
   sliderText = text(B .. 'Levelinfo/Slider/Num'), goalsShown = active(B .. 'Levelinfo/ItemList'),
-  goal1 = text(B .. 'Levelinfo/ItemList/Grid/Item1/Text'), goal6 = text(B .. 'Levelinfo/ItemList/Grid/Item6/Text'),
+  goal1 = text(B .. 'Levelinfo/ItemList/Grid/Item1/Text'), goal4 = text(B .. 'Levelinfo/ItemList/Grid/Item4/Text'),
+  goal6 = text(B .. 'Levelinfo/ItemList/Grid/Item6/Text'),
   full1 = active(B .. 'Levelinfo/ItemList/Grid/Item1/Star/Full'), full3 = active(B .. 'Levelinfo/ItemList/Grid/Item3/Star/Full'),
   complete = active(B .. 'Levelinfo/Name/Complete'), boss = active('Node/List/Top/BtnGo/Boss'),
   rewardShown = active('Node/List/RewardItem'), rewardNum = text('Node/List/RewardItem/TxtNum'),
@@ -337,6 +362,42 @@ out.backAgain = ui:TryReturn()
 NODES['Right/Container/BtnReward'].comp.Button.listeners[1]()
 out.rewardPage = OPENED[#OPENED].name
 return out
+'''
+
+
+# UI_LevelInfoNew:Update_GirlTest (the stage page) on a page whose nodes all exist, for each of the five stages.
+STAGE_PAGE = r'''
+function runStagePages(src)
+  local body = src:match('(function tbClass:Update_GirlTest%(data%).-\nend\n)')
+  assert(body, 'no Update_GirlTest')
+  local tbClass = {}
+  assert(load('local tbClass = ...\n' .. body))(tbClass)
+  GirlTestLogic:OnReceive_GirlTest_OpenQi_Now({ Result = 1 })
+  local out = {}
+  for stage = 1, 5 do
+    local nodes = {}
+    local function auto(path)
+      local n = nodes[path]
+      if not n then
+        n = { path = path, text = 'placeholder' }
+        n.gameObject = { SetActive = function() end }
+        nodes[path] = n
+      end
+      return n
+    end
+    local page = setmetatable({}, { __index = tbClass })
+    page.obj_Monsters, page.obj_Challenge, page.obj_Target = auto('Monsters'), auto('Challenge'), auto('Target')
+    page.obj_List, page.obj_Bottom = auto('List'), auto('Bottom')
+    function page:Find(path, from) return auto((from and from.path .. '/' or '') .. path) end
+    function page:GetComponent(_, path, from) return auto((from and from.path .. '/' or '') .. path) end
+    function page:ShowMonster() end
+    local ok, err = pcall(page.Update_GirlTest, page, GirlTestLogic:GetGirlTest_Level_Now(stage))
+    local texts = {}
+    for k = 1, 6 do texts[k] = auto('Challenge/Stars/Viewport/Container/Star' .. k .. '/Text').text end
+    out[stage] = { result = ok and 'ok' or tostring(err), texts = texts }
+  end
+  return out
+end
 '''
 
 
@@ -380,6 +441,27 @@ def replay(texts, scripts, ui_script):
     return to_python(rt.eval('function(src) ' + SCENARIO + ' end')(ui_script.decode('utf8')))
 
 
+def stage_pages(texts, scripts, page_script):
+    rt = make_runtime(texts, scripts)
+    rt.execute(STAGE_PAGE)
+    out = to_python(rt.eval('runStagePages')(page_script.decode('utf8').replace('\r\n', '\n')))
+    return {stage: {'result': r['result'], 'texts': [r['texts'][k] for k in range(1, 7)]} for stage, r in out.items()}
+
+
+def check_stage_pages(texts, scripts, stock_page, patched_page):
+    """Stock: goal 4 of stage 1 (34 with no count) raises in string.format, goals 4-6 keep their placeholder.
+    Patched: every goal of the five stages has its text."""
+    stock = stage_pages(texts, scripts, stock_page)
+    assert stock[1]['result'] != 'ok' and 'format' in stock[1]['result'], stock[1]
+    assert stock[1]['texts'][3:] == ['placeholder'] * 3, stock[1]
+    got = stage_pages(texts, scripts, patched_page)
+    for stage, r in got.items():
+        assert r['result'] == 'ok', (stage, r)
+        assert all(t.startswith('goal ') for t in r['texts']), (stage, r)
+    assert got[1]['texts'][3] == 'goal 34_1 x', got[1]
+    return {'stockStage1': stock[1]['result'][:80], 'goals': {s: r['texts'] for s, r in got.items()}}
+
+
 def run_tile(event_list_lua):
     rt = LuaRuntime(unpack_returned_tuples=False)
     rt.execute(r'''
@@ -399,17 +481,20 @@ end''')()
     return to_python(row)
 
 
-def check_all(texts, scripts, stock_script, patched_script, event_list_lua):
+def check_all(texts, scripts, stock_script, patched_script, event_list_lua, stock_page, patched_page):
     stock = replay(texts, scripts, stock_script)
     assert stock['init'] != 'ok' and stock['open'] != 'ok', stock
     assert stock['titleAfterOpen'] == '' and stock['startListeners'] == 0, stock
     got = replay(texts, scripts, patched_script)
     assert got['init'] == 'ok' and got['open'] == 'ok', got
+    # The top bar: only this area key shows the Back and Home buttons (UI_Player:ShowOrHide).
+    assert got['playerArea'] == g.PLAYER_AREA, got['playerArea']
     s1 = got['stage1']
     assert s1['title'] == 'Trial Stage 1' and s1['short'] == 'Stage 1', s1
     assert s1['button'] == 'Stage 1  >' and s1['boss'] is False, s1
     assert s1['slider'] == 2 and s1['sliderMax'] == 6 and s1['sliderText'] == '2/6', s1
-    assert s1['goalsShown'] is True and s1['goal1'] == 'goal 2' and s1['goal6'] == 'goal 35', s1
+    assert s1['goalsShown'] is True and s1['goal1'].startswith('goal 2 ') and s1['goal6'].startswith('goal 35 '), s1
+    assert s1['goal4'] == 'goal 34_1 x', s1
     assert s1['full1'] is True and s1['full3'] is False, s1
     assert s1['complete'] is True and s1['rewardShown'] is True and s1['rewardNum'] == '10', s1
     assert s1['rewardIcon'] == 'icon15211' and s1['got'] is True and s1['stars'] == 'Stars 2', s1
@@ -426,37 +511,91 @@ def check_all(texts, scripts, stock_script, patched_script, event_list_lua):
     icon = row.get('Icon') or ''
     assert icon.startswith('UI/UI_GirlTest/') and icon.endswith('.png'), row
     assert icon[len('UI/UI_GirlTest/'):-4] in ATLAS, icon
-    return {'stockInit': stock['init'][:60], 'stage1': s1['title'], 'tileIcon': icon}
+    pages = check_stage_pages(texts, scripts, stock_page, patched_page)
+    return {'stockInit': stock['init'][:60], 'stage1': s1['title'], 'goals1': [s1['goal%d' % k] for k in (1, 4, 6)],
+            'tileIcon': icon, 'stagePage': pages}
 
 
 def run_bundle(built, stock_bundle, setting):
-    """The same checks on the scripts of a built lua.u (UI_GirlTest.lua; the tile's row sits in UI_FightMode.lua)."""
+    """The same checks on the scripts of a built lua.u (UI_GirlTest.lua, UI_LevelInfoNew.lua; the tile's row sits
+    in UI_FightMode.lua)."""
     from test_event_list import scripts_from_bundle
-    names = {'UI_GirlTest.lua', 'GirlTestConfig.lua', 'GirlTestLogic.lua', 'UI_FightMode.lua'}
+    names = g.LUA_NAMES | {'GirlTestConfig.lua', 'GirlTestLogic.lua', 'UI_FightMode.lua'}
     stock = scripts_from_bundle(stock_bundle, names)
     patched = scripts_from_bundle(built, names)
-    assert g.PATCHED_MARKER.encode() in patched['UI_GirlTest.lua']
+    for name in g.LUA_NAMES:
+        assert g.PATCHED_MARKER.encode() in patched[name], name
     fight = patched['UI_FightMode.lua'].decode('utf8')
     start = fight.index('EventList = EventList or {}')
     return check_all(table_texts(setting), stock, stock['UI_GirlTest.lua'], patched['UI_GirlTest.lua'],
-                     fight[start:])
+                     fight[start:], stock['UI_LevelInfoNew.lua'], patched['UI_LevelInfoNew.lua'])
+
+
+# ---------------------------------------------------------------- setting.u
+
+def setting_text(plain, path):
+    import asset_tools as w
+    env = w.unity.UnityPy.load(plain)
+    text = env.container['assets/_game/settinggen/' + path].deref().read_typetree()['m_Script']
+    return text if isinstance(text, str) else text.decode('utf8')
+
+
+def check_settings(before, after):
+    """Only the scene of the five trial map rows changes; each new scene is in both scene lists of the same
+    setting.u (map/scenepath.txt, bundlescene.txt), the old names are in neither."""
+    import json
+    import asset_tools as w
+    rows = []
+    for data in (before, after):
+        _, raw, _, plain = w.unity.decode(data)
+        rows.append({r['id']: r for r in w.typed_tables(raw, {g.MAP_TABLE})[g.MAP_TABLE]['value']['list']})
+    old_rows, new_rows = rows
+    paths = json.loads(setting_text(plain, 'map/scenepath.txt'))['sceneToPaths']
+    listed = set(json.loads(setting_text(plain, 'bundlescene.txt'))['dicBundleScene'])
+    assert old_rows.keys() == new_rows.keys()
+    for map_id in old_rows:
+        old, new = old_rows[map_id], new_rows[map_id]
+        changed = {k for k in old if old[k] != new[k]}
+        assert changed == ({'scene'} if map_id in g.MAP_SCENES else set()), (map_id, changed)
+    scenes = {}
+    for map_id, (old, new) in sorted(g.MAP_SCENES.items()):
+        assert old_rows[map_id]['scene'] == old and old not in paths, (map_id, old)
+        assert new_rows[map_id]['scene'] == new and paths[new] in listed, (map_id, new)
+        assert new_rows[map_id]['prefab'] == old + '.prefab', new_rows[map_id]
+        scenes[map_id] = new
+    return scenes
+
+
+def run_settings(encoded):
+    """Build on a setting.u (after the other settings recipes) and check it -> (encoded, proof).
+    asset_tools.configure(apk) must have run."""
+    output, proof = g.build_settings(encoded)
+    scenes = check_settings(encoded, output)
+    again, proof2 = g.build_settings(output)
+    assert again == output and proof2['changes'] == []  # a second run changes nothing
+    return output, {**proof, 'scenes': scenes, 'secondRunByteEqual': True}
 
 
 def main(argv):
     from test_event_list import scripts_from_bundle
+    import asset_tools as w
     with zipfile.ZipFile(argv[1]) as z:
         bundle, setting = z.read('assets/lua.u'), z.read('assets/setting.u')
     scripts = scripts_from_bundle(bundle, g.LUA_NAMES | {'GirlTestConfig.lua', 'GirlTestLogic.lua'})
-    stock = scripts['UI_GirlTest.lua']
-    patched = g.lua_script('UI_GirlTest.lua', stock)
-    try:
-        g.lua_script('UI_GirlTest.lua', patched)
-    except AssertionError as error:
-        assert 'already patched' in str(error), error
-    else:
-        raise AssertionError('a second run was accepted')
+    patched = {name: g.lua_script(name, scripts[name]) for name in g.LUA_NAMES}
+    for name in g.LUA_NAMES:
+        try:
+            g.lua_script(name, patched[name])
+        except AssertionError as error:
+            assert 'already patched' in str(error), error
+        else:
+            raise AssertionError('a second run was accepted: ' + name)
     event_list = (Path(__file__).with_name('event_list.lua')).read_text(encoding='utf8')
-    print(check_all(table_texts(setting), scripts, stock, patched, event_list))
+    print(check_all(table_texts(setting), scripts, scripts['UI_GirlTest.lua'], patched['UI_GirlTest.lua'],
+                    event_list, scripts['UI_LevelInfoNew.lua'], patched['UI_LevelInfoNew.lua']))
+    w.configure(Path(argv[1]))
+    _, proof = run_settings(setting)
+    print(proof)
 
 
 if __name__ == '__main__':
