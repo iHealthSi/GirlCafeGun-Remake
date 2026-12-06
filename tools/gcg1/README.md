@@ -18,7 +18,7 @@ pictures, music and Live2D characters. Without the APK the editor hides everythi
 | `extract --apk A` | every text of the APK -> `gcg1-text.json` (scenes, tables, UI; about 30 s) |
 | `match --zh Z --en E...` | English of the same Chinese line in the later game -> `official-en.json`. `Z`: a Chinese lang table (the Remake APK); `E`: English lang tables |
 | `translate` | Chinese -> English with a local model (OpenAI API, resumable) -> `translation-en.json` |
-| `patch --apk A` | an English copy of the APK: tables, Lua, UI prefabs, C# strings, from the files above and the story editor's edits; the LAN debug port of the mod (12345) is closed; signed with your own key (`--jdk`, `--build-tools`; `--no-sign`) |
+| `patch --apk A` | an English copy of the APK: tables, Lua, UI prefabs, C# strings, from the files above and the story editor's edits; the LAN debug port of the mod (12345) is closed; the mod server's gold at login is 888880 (ten times 88888) and the Tickets order screen counts 10 tickets more (`--skip server` keeps the gold); signed with your own key (`--jdk`, `--build-tools`; `--no-sign`) |
 | `check --apk P` | reads a patched APK again: what is still Chinese |
 | `art --apk A` | talk backgrounds and CGs, music and event sounds (FSB5) and Live2D character poses -> `art/`. The poses need the .NET SDK 10 (`dotnet`): the helper in `l2d_dump/` runs the APK's own Live2D runtime |
 
