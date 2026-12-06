@@ -34,6 +34,15 @@ GOLD = {"face": (255, 244, 196), "face_bottom": (246, 186, 84), "stroke": (92, 6
 # tabs with a Chinese word and a small English word right of the icon: both cleared, the English drawn large
 TAB = {"clear": "all", "after_icon": True, "stroke": None, "max_h": 0.6}
 CAPTION = dict(TILE, bottom=0.3)
+# grey-blue caption with a white outline on a light button: found as the darker pixels, erased with the outline
+LIGHTBTN = dict(TILE, dark_max=150, grow=3)
+# caption under a picture in a speech bubble: not taller than a fifth of the picture
+BUBBLE = {"bottom": 0.3, "max_h": 0.2}
+# white words on a coloured flag or plate
+FLAG = {"clear": "light", "light_min": 200, "face": (255, 255, 255), "stroke": None}
+# room furniture tabs: beige words with a dark outline right of the icon
+ROOMTAB = {"clear": "all", "after_icon": True, "icon_w": 0.85, "face": (244, 238, 218), "stroke": (98, 86, 64),
+           "stroke_px": 1.5, "max_h": 0.75}
 
 # (where, sprite name, English, options). where: atlas name (texture in SHARED) or "self" (own texture).
 # box = (left, top, right, bottom) in sprite pixels, top row first; no box = whole sprite.
@@ -107,6 +116,94 @@ LABELS = [
     ("Common2", "win_490", "In Progress", {"clear": "all"}),
     ("Common2", "win_500", "Success!", {"clear": "all"}),
     ("Common2", "win_500L", "Great Success!", {"clear": "all"}),
+    # Room atlas: editor buttons (outlined caption under the icon)
+    ("Room", "win1400", "Info", dict(LIGHTBTN, bottom=0.39)),
+    ("Room", "win1402", "Rotate", dict(LIGHTBTN, bottom=0.39)),
+    ("Room", "win1403", "Save", dict(LIGHTBTN, bottom=0.39)),
+    ("Room", "win1404", "Recycle", dict(LIGHTBTN, bottom=0.39)),
+    ("Room", "win1406", "Decorate", dict(BUBBLE)),
+    ("Room", "win1414", "Reset", dict(LIGHTBTN, bottom=0.41)),
+    ("Room", "win1415", "Save", dict(LIGHTBTN, bottom=0.41)),
+    ("Room", "win1416", "Cancel", dict(LIGHTBTN, bottom=0.41)),
+    ("Room", "win1496", "Rules", {"clear": "all", "bottom": 0.42}),
+] + [("Room", n, t, dict(TAB, icon_w=0.55)) for n, t in (
+    ("win1432", "Decor"), ("win1432L", "Decor"), ("win1433", "Furniture"), ("win1433L", "Furniture"))
+] + [("Room", n, t, dict(TAB)) for n, t in (
+    ("win1453", "Personal"), ("win1453L", "Personal"), ("win1454", "World"), ("win1454L", "World"),
+    ("win1462", "Events"), ("win1462L", "Events"), ("win1463", "Ranking"), ("win1463L", "Ranking"))
+] + [("Room", n, t, {"clear": "all"}) for n, t in (
+    ("win1443L", "Split"), ("win1444L", "Craft"), ("win1493", "Decor"), ("win1493L", "Decor"),
+    ("win1494", "Sets"), ("win1494L", "Sets"), ("win1495", "Blueprints"), ("win1495L", "Blueprints"))
+] + [
+    # room furniture tabs (own textures): icon, then the word
+] + [("self", n, t, dict(ROOMTAB)) for n, t in (
+    ("win1421", "Ornaments"), ("win1421L", "Ornaments"), ("win1422", "Furniture"), ("win1422L", "Furniture"),
+    ("win1423", "Wall Decor"), ("win1423L", "Wall Decor"), ("win1424", "Rugs"), ("win1424L", "Rugs"),
+    ("win1425", "Ceilings"), ("win1425L", "Ceilings"), ("win1426", "Lights"), ("win1426L", "Lights"),
+    ("win1427", "Doors"), ("win1427L", "Doors"), ("win1428", "Windows"), ("win1428L", "Windows"),
+    ("win1429", "Floors"), ("win1429L", "Floors"), ("win1430", "Wallpaper"), ("win1430L", "Wallpaper"),
+    ("win1431", "Scenery"), ("win1431L", "Scenery"), ("win1501", "Small Items"), ("win1501L", "Small Items"))
+] + [
+    # seats of the team (own textures and CommonUI)
+    ("self", "win1323", "Leader Set", {"clear": "all"}),
+    ("self", "win1323S", "2nd Set", {"clear": "all"}),
+    ("self", "win1323T", "3rd Set", {"clear": "all"}),
+    ("self", "win1566", "Edit Leader", {"clear": "all"}),
+    ("self", "win1567", "Edit 2nd", {"clear": "all"}),
+    ("self", "win1568", "Edit 3rd", {"clear": "all"}),
+    ("CommonUI", "win1569", "1st Seat", {"clear": "all"}),
+    ("CommonUI", "win1570", "2nd Seat", {"clear": "all"}),
+    ("CommonUI", "win1571", "3rd Seat", {"clear": "all"}),
+    # hide / show buttons (hex, dark caption)
+    ("self", "win1129", "Hide", dict(LIGHTBTN, bottom=0.47)),
+    ("self", "win1129L", "Show", dict(LIGHTBTN, bottom=0.47)),
+    # profile and event pictures with a caption
+    ("self", "win_63", "Profile", dict(BUBBLE, max_h=0.24)),
+    ("self", "win_64", "Story", dict(BUBBLE, max_h=0.24)),
+    # flags and badges: light words on a coloured plate
+    ("self", "win_195", "Top", dict(FLAG)),
+    ("self", "win_196", "New", dict(FLAG)),
+    ("self", "win1519", "Top", dict(FLAG)),
+    ("self", "win1520", "Limited", dict(FLAG)),
+    ("self", "win_409", "1st Top-up", dict(FLAG, light_min=170)),
+    ("self", "win_409L", "Limited", dict(FLAG, light_min=170)),
+    # CoffeeUI: wardrobe and cafe
+    ("CoffeeUI", "win1283", "Decor", dict(BUBBLE)),
+    ("CoffeeUI", "win1312", "Trying On", {"clear": "light", "after_icon": True, "light_min": 200}),
+    ("CoffeeUI", "win1316", "Change Girl", {"bottom": 0.28}),
+    ("CoffeeUI", "win1317", "Outfits", {"bottom": 0.28}),
+    ("CoffeeUI", "win1323", "Wardrobe", dict(BUBBLE)),
+    ("CoffeeUI", "win_156", "Done", {"clear": "all"}),
+    ("CoffeeUI", "win_160", "Build", dict(BUBBLE)),
+    ("CoffeeUI", "win_170", "Camera", dict(BUBBLE)),
+    ("CoffeeUI", "win_65", "Training", dict(BUBBLE)),
+    # FightingUI: battle banners
+    ("FightingUI", "no1_kill", "Clean Sweep", {"clear": "all"}),
+    ("FightingUI", "win1208", "DANGER AHEAD", {"clear": "all"}),
+    ("FightingUI", "win1208F", "Event Failed", {"clear": "all"}),
+    ("FightingUI", "win1208S", "Event Cleared", {"clear": "all"}),
+    ("FightingUI", "win1208W", "Warning! Special event", {"clear": "all"}),
+    # Synthesis
+    ("Synthesis", "win1535", "Quantum Synth", dict(TAB)),
+    ("Synthesis", "win1535L", "Quantum Synth", dict(TAB)),
+    ("Synthesis", "win1536", "Quantum Converter", dict(TAB)),
+    ("Synthesis", "win1536L", "Quantum Converter", dict(TAB)),
+    ("Synthesis", "win1539", "Quantum Convert", {"clear": "all"}),
+    ("Synthesis", "win1544", "Rules", {"clear": "all", "bottom": 0.45}),
+    # CommonUI words
+    ("CommonUI", "win1162", "Club", dict(BUBBLE, bottom=0.33, max_h=0.22)),
+    ("CommonUI", "win1339", "Otaku Rating", {"clear": "all"}),
+    ("CommonUI", "win1340", "Otaku Rating", {"clear": "all"}),
+    ("CommonUI", "win1516", "Express", {"clear": "all"}),
+    ("CommonUI", "win1516L", "Express", {"clear": "all"}),
+    ("CommonUI", "win1517", "Gem Refine", {"clear": "all"}),
+    ("CommonUI", "win1517L", "Gem Refine", {"clear": "all"}),
+    ("CommonUI", "win_259", "Done!", {"clear": "all"}),
+    ("CommonUI", "win_426", "Done", dict(FLAG)),
+    ("CommonUI", "win_441", "Event Scan", {"clear": "all"}),
+    ("CommonUI", "win_455", "Radio", dict(BUBBLE, bottom=0.33, max_h=0.22)),
+    ("CommonUI", "win_538", "Photo Share", dict(BUBBLE)),
+    ("CommonUI", "win_605", "In Use", {"clear": "all"}),
 ]
 
 
@@ -189,7 +286,7 @@ def redraw(img, text, opt):
     reg = a[y0:y1, x0:x1].astype(float)
     alpha = reg[..., 3]
     vis = alpha > 40
-    dark = vis & (_lum(reg) < 100)
+    dark = vis & (_lum(reg) < opt.get("dark_max", 100))
     if opt.get("clear") == "all":
         mask = alpha > 0
         glyph = vis
@@ -200,7 +297,7 @@ def redraw(img, text, opt):
         glyph = ndimage.binary_fill_holes(dark)
         if "clear_from" in opt:                     # rows above this (sprite rows) belong to the icon
             glyph[:max(0, opt["clear_from"] - y0)] = False
-        mask = ndimage.binary_dilation(glyph, iterations=1)
+        mask = ndimage.binary_dilation(glyph, iterations=opt.get("grow", 1))
     ys, xs = np.nonzero(glyph)
     if len(ys) == 0:
         raise ValueError("no glyph pixels in the box")
@@ -227,7 +324,7 @@ def redraw(img, text, opt):
     else:
         st = tuple(int(v) for v in np.median(reg[dark][:, :3], axis=0))
     gh = gy1 - gy0
-    stroke_px = opt.get("stroke_px", max(1.0, gh * (0.12 if opt.get("clear") == "all" else 0.08))) if st is not None else 0
+    stroke_px = opt.get("stroke_px", min(4.0, max(1.0, gh * (0.12 if opt.get("clear") == "all" else 0.08)))) if st is not None else 0
     # erase
     region = a[y0:y1, x0:x1].copy()
     if opt.get("clear") == "all":
@@ -307,17 +404,33 @@ def patch(z, new, st, preview_dir=None):
     index = _sprite_index(z, [n for w, n, _, _ in LABELS if n])
     jobs = {}                                       # member -> {texture path id: [(box, text, opt, name)]}
     shared_file = SHARED.rsplit("/", 1)[1]
+    sf0 = _serialized(UnityPy.load(new.get(SHARED) or z.read(SHARED)), SHARED)
+    atlas_of = {pid: o.peek_name().split("-")[1].split(" (")[0] for pid, o in sf0.objects.items()
+                if o.type.name == "Texture2D" and o.peek_name().startswith("SpriteAtlasTexture-")}
+    claimed = {(w, n) for w, n, _, _ in LABELS}
     for where, name, text, opt in LABELS:
         if "rect" in opt:                           # a box of an atlas itself (no sprite of its own)
             atlas = "SpriteAtlasTexture-%s-" % where
             jobs.setdefault(SHARED, {}).setdefault(atlas, []).append((None, text, opt, name or where))
             continue
-        # every copy of the sprite: its own texture and the atlas copies (the game may show any of them)
+        # the copies of the sprite this entry owns. Two sprites of different pictures may share a name, so:
+        # an atlas entry takes the copies in that atlas; a "self" entry takes its own textures and the atlas copies of
+        # the same size that no atlas entry of that name claims (the game may show either copy).
+        hits = index.get(name, [])
+        own_sizes = {tuple(round(v) for v in h[4][2:]) for h in hits if h[2] == "self"}
         seen = set()
-        for m, _, tex, tpid, rect in index.get(name, []):
+        for m, _, tex, tpid, rect in hits:
             if tex == "self":
+                if where != "self":
+                    continue
                 key = (m, tpid)
             elif tex.endswith(shared_file):
+                atlas = atlas_of.get(tpid)
+                if where == "self":
+                    if (atlas, name) in claimed or tuple(round(v) for v in rect[2:]) not in own_sizes:
+                        continue
+                elif atlas != where:
+                    continue
                 key = (SHARED, tpid)
             else:
                 raise ValueError("sprite %s: texture in %s" % (name, tex))
