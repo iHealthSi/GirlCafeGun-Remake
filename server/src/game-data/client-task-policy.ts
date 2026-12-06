@@ -33,6 +33,29 @@ const isGirlClientOffset = (taskId: number): boolean =>
 
 const anyTask = (): boolean => true;
 
+const only =
+  (...ids: number[]) =>
+  (taskId: number): boolean =>
+    ids.includes(taskId);
+
+/**
+ * Event tower groups (the server pays from them since the event towers came,
+ * so only the values the 0.1.3 client writes itself are open):
+ * - 34: AnimalizeLogic / EighthTowerLogic auto fight (offset + 499) and the
+ *   round award flag (offset + 10), offsets 1000 and 3000;
+ * - 64: MercenaryLogic Task_NewBuff 61 and Task_BuffTips 1999,
+ *   MusicActivityLogic relay choices 6000-6998 and relay enter 6999,
+ *   UI_ConcertMain first-get marks 8000-8099; BuffTower and the 10th, 11th,
+ *   12th, 15th and 16th tower records in this group are the server's;
+ * - 96: SeventeenthTowerLogic nTaskNewUnlock 600; the other towers of group
+ *   96 are the server's.
+ */
+const isEventTowerGroup64ClientTask = (taskId: number): boolean =>
+  taskId === 61 ||
+  taskId === 1999 ||
+  (taskId >= 6000 && taskId <= 6999) ||
+  (taskId >= 8000 && taskId <= 8099);
+
 const CLIENT_GROUPS: ReadonlyMap<number, (taskId: number) => boolean> = new Map([
   // PlayerLogic 15 and 37, ClubCommon 35, 43, 550, 553, MusicActivityLogic 3301,
   // NormalActivityConfig.NewFlagBase 1000 + id. Id 36 is the month-card end time;
@@ -70,7 +93,7 @@ const CLIENT_GROUPS: ReadonlyMap<number, (taskId: number) => boolean> = new Map(
   [30, anyTask], // PetLogic.groupID
   [31, anyTask], // GirlCommon.task_group login time, CoffeeCommon, UI_BusinessReport
   [32, anyTask], // UI_User userdefineGroupId
-  [34, anyTask], // AnimalizeLogic and EighthTowerLogic nTaskGroupAnimalize
+  [34, only(1010, 1499, 3010, 3499)], // AnimalizeLogic, EighthTowerLogic (see above)
   [38, (taskId: number) => taskId === 0], // PvpCommon.SetIsOnline (TaskIsOnline); pass flags and counters are the server's
   [39, anyTask], // CartoonData.TaskGroup read marks (the server only reads them)
   [44, anyTask], // GirlPromise.taskGroup UI flags (UI_PromiseMain)
@@ -78,9 +101,12 @@ const CLIENT_GROUPS: ReadonlyMap<number, (taskId: number) => boolean> = new Map(
   [48, anyTask], // CafeTalk.GID
   [50, anyTask], // IBLogic.FLAG_GROUP
   [52, anyTask], // EatingChicken.GID
-  [59, anyTask], // MicroClimbTower.nGroupId
+  [59, only(403)], // FirstTowerLogic.nTaskId_PlayStore (MicroClimbTower.nGroupId)
   [63, anyTask], // ReturnActivityLogic, ReturnActivityLogic2
-  [64, anyTask], // UI_ConcertMain GID, MercenaryLogic.Group, MusicActivityLogic.nGroup
+  [64, isEventTowerGroup64ClientTask], // see isEventTowerGroup64ClientTask
+  // MixOnlineLogic.nTask_Id: the event list page writes the joint event it opens.
+  // 68/10+ (armed survey) and 68/1002+ (joint event records) are the server's.
+  [68, only(1001)],
   [65, anyTask], // Online_CoopEvent.TaskGroup
   [72, anyTask], // OriginalLogic.TASK_GID
   // FundActivityLogic 104, WeaponWeeklyCardLogic 224 and RecruitKRLogic red flags
@@ -89,10 +115,10 @@ const CLIENT_GROUPS: ReadonlyMap<number, (taskId: number) => boolean> = new Map(
   // (recruit-plan-data.ts); RecruitKRLogic:SetBuyFlag has no client caller.
   [73, (taskId: number) => taskId < 600 || taskId > 999],
   [75, anyTask], // GameManager.ADJUST_TASK_GROUP
-  [81, anyTask], // UI_2ndAnniversaryBoard.TaskGroup
+  [81, only(30301)], // UI_2ndAnniversaryBoard.HasReadOpenCartoon; the anniversary records are the server's
   [82, anyTask], // OnlineTeamBattle.GID
   [84, anyTask], // GeminiBirthdayLogic.nTaskGroup
-  [96, anyTask], // SeventeenthTowerLogic.nTaskGroup
+  [96, only(600)], // SeventeenthTowerLogic.nTaskNewUnlock (see above)
   [97, anyTask], // Online_RescueOperation.nTask_Group
   [98, anyTask], // ChatCommon.EmojiTaskGroup (UI_User.lua:2503)
   [301, anyTask], // DiyCommon.GID: DiyCommon:OnEnterRoom

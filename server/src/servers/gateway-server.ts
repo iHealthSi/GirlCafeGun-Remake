@@ -3,17 +3,17 @@ import { createServer, type Server, type Socket } from "node:net";
 
 import type { AppConfig } from "../config.js";
 import {
-  DEFAULT_HEAD_FRAME_ID,
-  HEAD_FRAME_TASK_GROUP,
-  LUA_COMMAND_SET_HEAD_FRAME,
-} from "../game-data/auto-use-item-data.js";
-import {
   LUA_COMMAND_ASSIST_LIST,
   LUA_COMMAND_FRIEND_ADD,
   makeAssistCandidates,
   parseAssistRequest,
   type AssistCandidate,
 } from "../game-data/assist-data.js";
+import {
+  DEFAULT_HEAD_FRAME_ID,
+  HEAD_FRAME_TASK_GROUP,
+  LUA_COMMAND_SET_HEAD_FRAME,
+} from "../game-data/auto-use-item-data.js";
 import {
   LUA_COMMAND_RANDOM_EVENT,
   makeBackgroundLuaResponse,
@@ -33,14 +33,6 @@ import {
   profileLookReply,
 } from "../game-data/look-data.js";
 import {
-  isProfilePageCommand,
-  LUA_COMMAND_GET_EXHIBITION_ITEM,
-  LUA_COMMAND_GET_SIGN,
-  LUA_COMMAND_SET_EXHIBITION_ITEM,
-  LUA_COMMAND_SET_EXHIBITION_WEAPON,
-  LUA_COMMAND_SET_SIGN,
-} from "../game-data/user-page-data.js";
-import {
   CLUB_BOSS_COMMANDS,
   LUA_COMMAND_CLUB_BOSS_END,
 } from "../game-data/club-boss-data.js";
@@ -58,6 +50,14 @@ import {
   LUA_COMMAND_ITEM_BOX_OPEN,
   LUA_COMMAND_REQUEST_PLAYER_INFO,
 } from "../game-data/club-data.js";
+import {
+  isProfilePageCommand,
+  LUA_COMMAND_GET_EXHIBITION_ITEM,
+  LUA_COMMAND_GET_SIGN,
+  LUA_COMMAND_SET_EXHIBITION_ITEM,
+  LUA_COMMAND_SET_EXHIBITION_WEAPON,
+  LUA_COMMAND_SET_SIGN,
+} from "../game-data/user-page-data.js";
 import { dailySignUpOperationalDate } from "../game-data/daily-sign-up-data.js";
 import {
   LUA_COMMAND_COOP_ENTER,
@@ -1149,6 +1149,41 @@ export function createGatewayServer({
     // whether a bag or task update went out since the last codex check.
     let rikiSent: Set<number> | null = null;
     let rikiCheckPending = false;
+    // Task values this client holds: what the TASK_VALUE_RSP packets of this
+    // socket sent (runbook P-01). The client's handler (native
+    // Game.Player.OnTaskValueSyncRsp) merges key by key and never clears its
+    // table (C# build notes, GameNotify.cs:22,268; TASK_CHANGE_RSP below already
+    // sends only the changed ids), so a push needs only the keys that changed.
+    // null until the first list of the socket, which is always full.
+    let sentTaskValues: Map<string, number> | null = null;
+    /**
+     * Sends task values. The first list of a socket, the login list (the phone
+     * logs in twice per socket), an answer to a request (serial other than 0)
+     * and a `full` list carry every value; any other push
+     * carries only the values that differ from what this socket sent before, and
+     * nothing when none differ. A key the server dropped stays on the client, as
+     * it did with full lists: the client never removes a key.
+     */
+    function sendTaskValues(
+      serial: number,
+      values: Readonly<Record<string, number>>,
+      full = false,
+    ): void {
+      if (full || serial !== 0 || sentTaskValues === null) {
+        sentTaskValues = new Map(Object.entries(values));
+        send(COMMAND.TASK_VALUE_RSP, serial, makeTaskValueSync(values));
+        return;
+      }
+      const changed: Record<string, number> = {};
+      let count = 0;
+      for (const [key, value] of Object.entries(values)) {
+        if (sentTaskValues.get(key) === value) continue;
+        changed[key] = value;
+        sentTaskValues.set(key, value);
+        count += 1;
+      }
+      if (count > 0) send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(changed));
+    }
     let mailDate: string | null = null;
     let mailResetTimer: ReturnType<typeof setTimeout> | undefined;
     // Pushes that PVP_APPLY_BEGIN_MATCH_REQ schedules for this socket. END_MATCH,
@@ -1218,8 +1253,7 @@ export function createGatewayServer({
       const result = await updateMailbox({ kind: "list" }, now);
       context.player = result.player;
       if (socket.destroyed) return;
-      if (result.taskValuesChanged)
-        send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+      if (result.taskValuesChanged) sendTaskValues(0, result.player.taskValues);
       const messages = result.player.mail?.messages ?? [];
       if (!mailDate) {
         send(COMMAND.GET_MAIL_RSP, 0, makeMailListResponse(messages));
@@ -1289,7 +1323,7 @@ export function createGatewayServer({
       );
       if (!player) return;
       context.player = player;
-      send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(player.taskValues));
+      sendTaskValues(0, player.taskValues);
     }
 
     async function claimAchievementAward(
@@ -1310,7 +1344,7 @@ export function createGatewayServer({
         context.player = result.player;
         // The client callback takes no data and redraws from the task values,
         // so they go out before MissionMgrMsg.
-        send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+        sendTaskValues(0, result.player.taskValues);
         if (result.updatedItems.length > 0) {
           send(
             COMMAND.ITEM_UPDATE_NTF,
@@ -1372,8 +1406,7 @@ export function createGatewayServer({
         send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
       }
       sendGirlUpdates(result.updatedGirls);
-      if (syncTaskValues)
-        send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+      if (syncTaskValues) sendTaskValues(0, result.player.taskValues);
       for (const taskId of result.completedTaskIds) {
         send(
           COMMAND.NTF_S2C_CALL,
@@ -1491,7 +1524,7 @@ export function createGatewayServer({
         send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
       }
       if (result.taskChanged) {
-        send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+        sendTaskValues(0, result.player.taskValues);
       }
     }
 
@@ -1532,6 +1565,8 @@ export function createGatewayServer({
 
       if (packet.command === COMMAND.VERIFY_REQ) {
         loggedIn = false;
+        // A new VERIFY starts a new session on this socket: its login list is full.
+        sentTaskValues = null;
         mailDate = null;
         clearTimeout(mailResetTimer);
         context.verifiedAccount = null;
@@ -1578,7 +1613,7 @@ export function createGatewayServer({
           clientUserState: firstNumber(fields, 9),
         });
 
-        send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(context.player.taskValues));
+        sendTaskValues(0, context.player.taskValues, true);
         await new Promise((resolve) => setTimeout(resolve, 20));
         send(
           COMMAND.LIVE2D_ENABLE_LEVEL_NTF,
@@ -1651,12 +1686,7 @@ export function createGatewayServer({
             mailDate = dailySignUpOperationalDate(now);
             // The list may start a new day (girl mission, signature changes,
             // roster, energy activity); the 04:00 refresh then skips, so sync here.
-            if (result.taskValuesChanged)
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+            if (result.taskValuesChanged) sendTaskValues(0, result.player.taskValues);
             send(
               mailResponse,
               packet.serial,
@@ -1674,12 +1704,7 @@ export function createGatewayServer({
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
             }
             sendGirlUpdates(result.updatedGirls);
-            if (result.taskValuesChanged)
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+            if (result.taskValuesChanged) sendTaskValues(0, result.player.taskValues);
             send(
               mailResponse,
               packet.serial,
@@ -1714,7 +1739,7 @@ export function createGatewayServer({
           context.player = await players.rename(context.account, name);
           // UI_ChangeName reads the rename count (task 1/14) the next time it
           // opens, and the Diamond counters show the cost of this one.
-          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(context.player.taskValues));
+          sendTaskValues(0, context.player.taskValues);
           for (const money of context.player.money)
             if (
               money.count !== before.find((previous) => previous.id === money.id)?.count
@@ -1737,11 +1762,7 @@ export function createGatewayServer({
 
       if (packet.command === COMMAND.TASK_VALUE_REQ) {
         const player = context.player ?? (await players.getOrCreate(context.account));
-        send(
-          COMMAND.TASK_VALUE_RSP,
-          packet.serial,
-          makeTaskValueSync(player.taskValues),
-        );
+        sendTaskValues(packet.serial, player.taskValues);
         return;
       }
 
@@ -1760,13 +1781,14 @@ export function createGatewayServer({
         if (refusedIds.length > 0) {
           // The client already holds the refused value locally. Send the true
           // value back before the reply; an id with no stored value goes as 0.
-          send(
-            COMMAND.TASK_VALUE_RSP,
+          // A full list: the client's copy differs from what was sent before.
+          sendTaskValues(
             0,
-            makeTaskValueSync({
+            {
               ...player.taskValues,
               ...Object.fromEntries(refusedIds.map((id) => [String(id), stored(id)])),
-            }),
+            },
+            true,
           );
         }
         // Like the C# build: the reply carries the stored values, not the request.
@@ -1777,6 +1799,8 @@ export function createGatewayServer({
             Object.fromEntries(changes.map(({ id }) => [String(id), stored(id)])),
           ),
         );
+        // The client now holds these values: later pushes leave them out.
+        for (const { id } of changes) sentTaskValues?.set(String(id), stored(id));
         return;
       }
 
@@ -2088,7 +2112,10 @@ export function createGatewayServer({
                     : ({ kind: "claim" } as const);
           const result = await players.handleDataDrill(context.account, request);
           // Items, money and task values first: the result screen reads them.
-          sendPromiseUpdates(result, true);
+          // A full task sync, not a delta: the Data Drill screens read every
+          // group-9 value after a weekly or daily reset.
+          sendPromiseUpdates(result, false);
+          sendTaskValues(0, result.player.taskValues, true);
           if (request.kind === "get") {
             reply({ ActivityType: DATA_DRILL_ACTIVITY_TYPE });
           } else if (request.kind === "exit") {
@@ -2146,11 +2173,7 @@ export function createGatewayServer({
             context.player = result.player;
             // OnReward reads the girl (GirlCommon:IsMaxLevel) and redraws from
             // the task values, so both go out before the reply.
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
             if (result.updatedItems.length > 0)
               send(
                 COMMAND.ITEM_UPDATE_NTF,
@@ -2182,8 +2205,7 @@ export function createGatewayServer({
             // A stale client (a new day, a claimed mission) redraws from the
             // stored values; OnReward then returns at once without `reward`.
             const stored = players.get(context.account);
-            if (stored)
-              send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(stored.taskValues));
+            if (stored) sendTaskValues(0, stored.taskValues);
             send(
               COMMAND.NTF_S2C_CALL,
               0,
@@ -2216,7 +2238,7 @@ export function createGatewayServer({
             info,
           });
           context.player = result.player;
-          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+          sendTaskValues(0, result.player.taskValues);
           if (result.updatedItems.length > 0)
             send(
               COMMAND.ITEM_UPDATE_NTF,
@@ -2254,7 +2276,7 @@ export function createGatewayServer({
             rewardId,
           ]);
           context.player = result.player;
-          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+          sendTaskValues(0, result.player.taskValues);
           if (result.updatedItems.length > 0)
             send(
               COMMAND.ITEM_UPDATE_NTF,
@@ -2295,7 +2317,7 @@ export function createGatewayServer({
             : [];
           const result = await players.claimGirlTestRewards(context.account, rewardIds);
           context.player = result.player;
-          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+          sendTaskValues(0, result.player.taskValues);
           if (result.updatedItems.length > 0)
             send(
               COMMAND.ITEM_UPDATE_NTF,
@@ -2420,11 +2442,7 @@ export function createGatewayServer({
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
             sendGirlUpdates(result.updatedGirls);
             // Awards can write task values (head frames, list marks: auto-use-item-data.ts).
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
             send(
               COMMAND.NTF_S2C_CALL,
               0,
@@ -2461,11 +2479,7 @@ export function createGatewayServer({
               makeItemUpdateNotification(result.updatedItems),
             );
             sendGirlUpdates(result.updatedGirls);
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
             send(
               COMMAND.NTF_S2C_CALL,
               0,
@@ -2525,11 +2539,8 @@ export function createGatewayServer({
             for (const money of result.updatedMoney) {
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
             }
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            // Full list, recorded by the socket's delta tracker.
+            sendTaskValues(0, result.player.taskValues, true);
             reply({ nId: activityId, nIdx: day, tbAward: result.awards });
             logger.info("recruit_plan.claimed", {
               peer,
@@ -2588,11 +2599,7 @@ export function createGatewayServer({
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
             }
             if (result.taskChanged) {
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
             }
             if (result.error === 0) {
               send(
@@ -2688,11 +2695,7 @@ export function createGatewayServer({
             send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
           }
           if (result.taskChanged) {
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
           }
           send(
             COMMAND.NTF_S2C_CALL,
@@ -2805,7 +2808,7 @@ export function createGatewayServer({
 
           const result = await players.signUpDaily(context.account);
           context.player = result.player;
-          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+          sendTaskValues(0, result.player.taskValues);
           if (result.updatedItems.length > 0) {
             send(
               COMMAND.ITEM_UPDATE_NTF,
@@ -2866,11 +2869,7 @@ export function createGatewayServer({
             });
             context.player = result.player;
             if (result.changedTaskIds.length > 0)
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
             if (result.updatedItems.length > 0) {
               send(
                 COMMAND.ITEM_UPDATE_NTF,
@@ -2935,11 +2934,7 @@ export function createGatewayServer({
                 achievementId,
               );
               context.player = result.player;
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
               if (result.updatedItems.length > 0) {
                 send(
                   COMMAND.ITEM_UPDATE_NTF,
@@ -3029,11 +3024,7 @@ export function createGatewayServer({
                 ? await players.claimDailyMissionAwards(context.account, id, claimAll)
                 : await players.claimDailyMissionActiveAward(context.account, id);
             context.player = result.player;
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
             if (result.updatedItems.length > 0) {
               send(
                 COMMAND.ITEM_UPDATE_NTF,
@@ -3119,11 +3110,7 @@ export function createGatewayServer({
                 ? await players.claimGuideMissionAward(context.account, id)
                 : await players.claimGuideProgressAward(context.account, id);
             context.player = result.player;
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
             if (result.updatedItems.length > 0) {
               send(
                 COMMAND.ITEM_UPDATE_NTF,
@@ -3194,11 +3181,7 @@ export function createGatewayServer({
             context.player = result.player;
             // Claimed bit, tier bits and money first: the client re-reads them
             // (and asks for the club again) as soon as MissionMgrMsg arrives.
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
             if (result.updatedItems.length > 0) {
               send(
                 COMMAND.ITEM_UPDATE_NTF,
@@ -3233,11 +3216,7 @@ export function createGatewayServer({
             const current = players.get(context.account);
             if (current) {
               context.player = current;
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(clubTaskSyncValues(current.taskValues)),
-              );
+              sendTaskValues(0, clubTaskSyncValues(current.taskValues));
             }
             send(
               COMMAND.NTF_S2C_CALL,
@@ -3386,11 +3365,7 @@ export function createGatewayServer({
             for (const money of result.updatedMoney) {
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
             }
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
             send(
               COMMAND.NTF_S2C_CALL,
               0,
@@ -3475,11 +3450,7 @@ export function createGatewayServer({
               for (const money of result.updatedMoney) {
                 send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
               }
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
@@ -3554,11 +3525,7 @@ export function createGatewayServer({
               for (const money of result.updatedMoney) {
                 send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
               }
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
@@ -3610,11 +3577,7 @@ export function createGatewayServer({
               );
               for (const money of result.updatedMoney)
                 send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
@@ -3722,11 +3685,7 @@ export function createGatewayServer({
               for (const money of result.updatedMoney) {
                 send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
               }
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
               const weapons = result.updatedItems
                 .filter(({ genre }) => genre === 2)
                 .map(({ guid }) => ({ nGuid: guid }));
@@ -3796,7 +3755,7 @@ export function createGatewayServer({
             poolId,
             itemIds,
           );
-          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(context.player.taskValues));
+          sendTaskValues(0, context.player.taskValues);
           send(
             COMMAND.NTF_S2C_CALL,
             0,
@@ -3875,11 +3834,7 @@ export function createGatewayServer({
             for (const money of result.updatedMoney) {
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
             }
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
             send(
               COMMAND.NTF_S2C_CALL,
               0,
@@ -3942,7 +3897,7 @@ export function createGatewayServer({
             return;
           }
           context.player = customUpPlayer;
-          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(context.player.taskValues));
+          sendTaskValues(0, context.player.taskValues);
           send(
             COMMAND.NTF_S2C_CALL,
             0,
@@ -4001,11 +3956,7 @@ export function createGatewayServer({
               context.player = result.player;
               if (result.updatedGirl) {
                 sendGirlUpdates([result.updatedGirl]);
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                sendTaskValues(0, result.player.taskValues);
               }
               const gain = result.affection;
               send(
@@ -4106,11 +4057,7 @@ export function createGatewayServer({
               context.player = result.player;
               if (result.girl) {
                 sendGirlUpdates([result.girl]);
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                sendTaskValues(0, result.player.taskValues);
               }
               const gain = result.affection;
               emitLetter({
@@ -4193,11 +4140,7 @@ export function createGatewayServer({
                 makeItemUpdateNotification(result.updatedItems),
               );
             }
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
           }
           if (result) await syncPhoneEvents();
           // UI_Cartoon waits for this callback even when there are no replay awards.
@@ -4335,7 +4278,7 @@ export function createGatewayServer({
               ordinal,
             );
             context.player = player;
-            send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(player.taskValues));
+            sendTaskValues(0, player.taskValues);
             send(
               COMMAND.NTF_S2C_CALL,
               0,
@@ -4457,11 +4400,7 @@ export function createGatewayServer({
             );
             for (const money of result.updatedMoney)
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
             send(
               COMMAND.NTF_S2C_CALL,
               0,
@@ -4481,47 +4420,6 @@ export function createGatewayServer({
           }
           return;
         }
-        if (luaCommand === LUA_COMMAND_ASSIST_LIST) {
-          // UI_Formation keeps the sortie callback until this reply comes, so
-          // it must always come, as an array (UI_Support walks it with pairs).
-          let candidates: AssistCandidate[] = [];
-          try {
-            const request = parseAssistRequest(call?.parameters);
-            candidates = context.player
-              ? makeAssistCandidates(context.player, request)
-              : [];
-            logger.info("assist.list", {
-              account: context.account,
-              power: request.power,
-              helpers: candidates.map((candidate) => ({
-                girl: candidate.Card[0]?.D,
-                level: candidate.Card[0]?.Enhance,
-              })),
-            });
-          } catch (error) {
-            logger.warn("assist.failed", {
-              account: context.account,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-          send(
-            COMMAND.NTF_S2C_CALL,
-            0,
-            makeServerLuaCall("LuaCall", { sCmd: luaCommand, tbParam: candidates }),
-          );
-          return;
-        }
-        if (luaCommand === LUA_COMMAND_FRIEND_ADD) {
-          // Offline helpers and friends are not players: say so instead of
-          // leaving the "Send friend request?" button silent.
-          send(
-            COMMAND.NTF_S2C_CALL,
-            0,
-            makeServerLuaCall("CallClientTip", ["ui.NotOpen"]),
-          );
-          logger.info("friend.add_offline", { account: context.account });
-          return;
-        }
         if (isProfilePageCommand(luaCommand)) {
           // user-page-data.ts: every reply is a bare array.
           let player = context.player ?? (await players.getOrCreate(context.account));
@@ -4535,7 +4433,7 @@ export function createGatewayServer({
             );
             player = result.player;
             // UI_ChangeSignature reads the changes left (task 1/29) when it opens.
-            send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(player.taskValues));
+            sendTaskValues(0, player.taskValues);
             tbParam = [player.profilePage?.sign ?? ""];
           } else {
             const kind =
@@ -4624,8 +4522,7 @@ export function createGatewayServer({
           context.player = player;
           // The client callback (MainOrnament:UpdateOrnament / UpdateSkinBg) reads
           // the task values, so they go out before the reply.
-          if (result.ok)
-            send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(player.taskValues));
+          if (result.ok) sendTaskValues(0, player.taskValues);
           send(
             COMMAND.NTF_S2C_CALL,
             0,
@@ -4642,6 +4539,47 @@ export function createGatewayServer({
             feature: "main_ornament",
             ...(result.ok ? { changed: result.changed } : { reason: result.reason }),
           });
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_ASSIST_LIST) {
+          // UI_Formation keeps the sortie callback until this reply comes, so
+          // it must always come, as an array (UI_Support walks it with pairs).
+          let candidates: AssistCandidate[] = [];
+          try {
+            const request = parseAssistRequest(call?.parameters);
+            candidates = context.player
+              ? makeAssistCandidates(context.player, request)
+              : [];
+            logger.info("assist.list", {
+              account: context.account,
+              power: request.power,
+              helpers: candidates.map((candidate) => ({
+                girl: candidate.Card[0]?.D,
+                level: candidate.Card[0]?.Enhance,
+              })),
+            });
+          } catch (error) {
+            logger.warn("assist.failed", {
+              account: context.account,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", { sCmd: luaCommand, tbParam: candidates }),
+          );
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_FRIEND_ADD) {
+          // Offline helpers and friends are not players: say so instead of
+          // leaving the "Send friend request?" button silent.
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("CallClientTip", ["ui.NotOpen"]),
+          );
+          logger.info("friend.add_offline", { account: context.account });
           return;
         }
         if (
@@ -4678,11 +4616,7 @@ export function createGatewayServer({
           sendGirlUpdates(result.updatedGirls);
           // Club mission values, tier bits and the dissolve and quit times;
           // not (1, 35), which the client sets itself after 10020.
-          send(
-            COMMAND.TASK_VALUE_RSP,
-            0,
-            makeTaskValueSync(clubTaskSyncValues(result.player.taskValues)),
-          );
+          sendTaskValues(0, clubTaskSyncValues(result.player.taskValues));
           if (result.response !== undefined) {
             const answer = { sCmd: clubCall.command, tbParam: result.response };
             // A result sent through DoSettle is answered inside DoSettle: its
@@ -4841,7 +4775,7 @@ export function createGatewayServer({
             send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
           }
           sendGirlUpdates(result.updatedGirls);
-          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+          sendTaskValues(0, result.player.taskValues);
           send(
             COMMAND.NTF_S2C_CALL,
             0,
@@ -4908,7 +4842,7 @@ export function createGatewayServer({
           for (const money of result.updatedMoney) {
             send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
           }
-          send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(result.player.taskValues));
+          sendTaskValues(0, result.player.taskValues);
           send(
             COMMAND.NTF_S2C_CALL,
             0,
@@ -5179,11 +5113,7 @@ export function createGatewayServer({
             }
             context.player = players.get(context.account);
             if (taskValuesChanged && context.player)
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(context.player.taskValues),
-              );
+              sendTaskValues(0, context.player.taskValues);
             if (updatedFurniture.length && context.player)
               send(
                 COMMAND.ADD_FURNITURE_RSP,
@@ -5408,11 +5338,7 @@ export function createGatewayServer({
             request.command !== LUA_COMMAND_TOWER_GET &&
             request.command !== LUA_COMMAND_SWIMWEAR_SERVER_SCORE
           ) {
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
           }
           if (
             result.experienceUpdate &&
@@ -5500,11 +5426,7 @@ export function createGatewayServer({
           }
           sendGirlUpdates(result.updatedGirls);
           if (!result.rejected && !namedTowerReadOnly(request)) {
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
           }
           if (
             result.experienceUpdate &&
@@ -5586,11 +5508,7 @@ export function createGatewayServer({
           }
           sendGirlUpdates(result.updatedGirls);
           if (!result.rejected && !anniversaryReadOnly(anniversary)) {
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(result.player.taskValues),
-            );
+            sendTaskValues(0, result.player.taskValues);
           }
           answer(result.response);
           logger.info("lua.callback", {
@@ -5643,7 +5561,7 @@ export function createGatewayServer({
             );
           };
           const syncTasks = (taskValues: Record<string, number>): void => {
-            send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(taskValues));
+            sendTaskValues(0, taskValues);
           };
           if (luaCommand === LUA_COMMAND_COOP_FAIL) {
             const result = await players.failCoopSolo(context.account);
@@ -5983,11 +5901,7 @@ export function createGatewayServer({
               );
             }
             sendGirlUpdates(settlement.updatedGirls);
-            send(
-              COMMAND.TASK_VALUE_RSP,
-              0,
-              makeTaskValueSync(settlement.player.taskValues),
-            );
+            sendTaskValues(0, settlement.player.taskValues);
             if (
               settlement.experienceUpdate.addedExperience > 0 ||
               settlement.experienceUpdate.levelsGained > 0
@@ -6070,11 +5984,7 @@ export function createGatewayServer({
             0,
             makeFormationUpdateNotification(formationUpdate.formation),
           );
-          send(
-            COMMAND.TASK_VALUE_RSP,
-            0,
-            makeTaskValueSync(formationPlayer.taskValues),
-          );
+          sendTaskValues(0, formationPlayer.taskValues);
           send(
             COMMAND.NTF_S2C_CALL,
             0,
@@ -6283,11 +6193,7 @@ export function createGatewayServer({
                   );
                 }
                 sendGirlUpdates(settlement.updatedGirls);
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(settlement.player.taskValues),
-                );
+                sendTaskValues(0, settlement.player.taskValues);
                 if (
                   settlement.experienceUpdate.addedExperience > 0 ||
                   settlement.experienceUpdate.levelsGained > 0
@@ -6317,11 +6223,7 @@ export function createGatewayServer({
                     makeMoneyUpdateNotification(vigour),
                   );
                 }
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(context.player.taskValues),
-                );
+                sendTaskValues(0, context.player.taskValues);
                 await syncClubBattle(chapterCall.parameters);
               }
             } catch (error) {
@@ -6406,11 +6308,7 @@ export function createGatewayServer({
                 );
               }
               sendGirlUpdates(result.updatedGirls);
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
@@ -6461,11 +6359,7 @@ export function createGatewayServer({
                 girlTrainingCall.position,
               );
               context.player = result.player;
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
@@ -6532,11 +6426,7 @@ export function createGatewayServer({
                 rejectAppearance(error);
                 return;
               }
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(context.player.taskValues),
-              );
+              sendTaskValues(0, context.player.taskValues);
               callback = {
                 sCmd: girlAppearanceCall.command,
                 nId: girlAppearanceCall.girlId,
@@ -6581,11 +6471,7 @@ export function createGatewayServer({
                 rejectAppearance(error);
                 return;
               }
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(context.player.taskValues),
-              );
+              sendTaskValues(0, context.player.taskValues);
               callback = {
                 sCmd: girlAppearanceCall.command,
                 nId: girlAppearanceCall.girlId,
@@ -6621,11 +6507,7 @@ export function createGatewayServer({
                 result.guideMissionsChanged ||
                 result.girlMissionChanged
               ) {
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                sendTaskValues(0, result.player.taskValues);
               }
               send(
                 COMMAND.NTF_S2C_CALL,
@@ -6681,11 +6563,7 @@ export function createGatewayServer({
                 girlLevelAwardCall.girlId,
                 girlLevelAwardCall.level,
               );
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(context.player.taskValues),
-              );
+              sendTaskValues(0, context.player.taskValues);
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
@@ -6730,11 +6608,7 @@ export function createGatewayServer({
               for (const money of result.updatedMoney) {
                 send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
               }
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
@@ -6788,11 +6662,7 @@ export function createGatewayServer({
                 girlInterruptTrainCall.girlId,
               );
               context.player = result.player;
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
@@ -6846,11 +6716,7 @@ export function createGatewayServer({
               for (const money of result.updatedMoney) {
                 send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
               }
-              send(
-                COMMAND.TASK_VALUE_RSP,
-                0,
-                makeTaskValueSync(result.player.taskValues),
-              );
+              sendTaskValues(0, result.player.taskValues);
               send(
                 COMMAND.NTF_S2C_CALL,
                 0,
@@ -6996,11 +6862,7 @@ export function createGatewayServer({
                   0,
                   makeItemUpdateNotification([result.item]),
                 );
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                sendTaskValues(0, result.player.taskValues);
                 sendRechargeCallback({
                   Type: 1,
                   Id: FREE_GIFT_PACK_ID,
@@ -7042,11 +6904,7 @@ export function createGatewayServer({
                 for (const money of result.updatedMoney) {
                   send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
                 }
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                sendTaskValues(0, result.player.taskValues);
                 sendRechargeCallback({
                   Type: 2,
                   Id: MONTH_CARD_ITEM_ID,
@@ -7109,11 +6967,7 @@ export function createGatewayServer({
                   send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
                 }
                 // The purchase count task hides the row's "Double" flag.
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                sendTaskValues(0, result.player.taskValues);
                 // tbItem tells the patched IBLogic:ResponseTradeNo (Type 2) that
                 // the price was taken in yen: reward window, no payment SDK.
                 sendRechargeCallback({
@@ -7164,12 +7018,9 @@ export function createGatewayServer({
                   send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
                 }
                 // The plan screen reads the bought flag and the day flags, so the
-                // task values go out before the replies.
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                // task values go out before the replies (full list, recorded by
+                // the socket's delta tracker).
+                sendTaskValues(0, result.player.taskValues, true);
                 // Row 131 costs Earth Coins in the patched client table (Currency
                 // -2), so IBLogic:ResponseTradeNo takes its paid branch and lists
                 // tbItem. The pack's own item is the plan (6-10-1-2 BuyRecruitAuto).
@@ -7228,11 +7079,7 @@ export function createGatewayServer({
                     makeItemUpdateNotification(result.updatedItems),
                   );
                 }
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                sendTaskValues(0, result.player.taskValues);
                 sendRechargeCallback({
                   Type: 1,
                   Id: pack.id,
@@ -7278,11 +7125,7 @@ export function createGatewayServer({
                     makeItemUpdateNotification(result.updatedItems),
                   );
                 }
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                sendTaskValues(0, result.player.taskValues);
                 sendRechargeCallback({
                   Type: 1,
                   Id: pack.id,
@@ -7331,11 +7174,7 @@ export function createGatewayServer({
                     makeItemUpdateNotification(result.updatedItems),
                   );
                 }
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                sendTaskValues(0, result.player.taskValues);
                 // tbItem tells the patched IBLogic:ResponseTradeNo that the pack
                 // is paid: it opens the reward window instead of the payment SDK.
                 sendRechargeCallback({
@@ -7378,11 +7217,7 @@ export function createGatewayServer({
                 for (const money of result.updatedMoney) {
                   send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
                 }
-                send(
-                  COMMAND.TASK_VALUE_RSP,
-                  0,
-                  makeTaskValueSync(result.player.taskValues),
-                );
+                sendTaskValues(0, result.player.taskValues);
                 sendRechargeCallback({
                   Type: 1,
                   Id: pack.id,

@@ -266,6 +266,14 @@ def test_failed_sign():
     print('ok playtest build: a failed sign leaves no temporary or half-signed APK and keeps an earlier output')
 
 
+def test_package_name():
+    with tempfile.TemporaryDirectory() as tmp:
+        for bad in ('x"; touch /sdcard/pwn; echo "', 'com.example.app extra', 'nodots', 'com..app', '1com.app', ''):
+            message = stops(lambda: save_tool.main(['--store', tmp, '--package', bad, 'list'], FakePhone()))
+            assert message and 'not an Android package name' in message, bad
+    print('ok package name: shell characters and malformed names are refused before any adb call')
+
+
 def test_store_folder():
     assert save_tool.default_store({}) == Path(save_tool.__file__).resolve().parent / 'saves'
     assert save_tool.default_store({'GCG_SAVES': 'X:/s'}) == Path('X:/s')
@@ -278,67 +286,6 @@ def test_store_folder():
         (new / '20261118-000000').mkdir(parents=True)
         assert save_tool.old_store_note(new, old) == ''
     print('ok store: saves/ next to the script by default, $GCG_SAVES wins, a note for saves in the old folder')
-
-
-def test_package_name():
-    with tempfile.TemporaryDirectory() as tmp:
-        for bad in ('x"; touch /sdcard/pwn; echo "', 'com.example.app extra', 'nodots', 'com..app', '1com.app', ''):
-            message = stops(lambda: save_tool.main(['--store', tmp, '--package', bad, 'list'], FakePhone()))
-            assert message and 'not an Android package name' in message, bad
-    print('ok package name: shell characters and malformed names are refused before any adb call')
-
-
-def test_failed_sign():
-    """A wrong keystore password: no full-size temporary APK and no half-signed output stay behind."""
-    import argparse, shutil, subprocess, zipfile
-    from unittest import mock
-
-    sign_ok = False
-
-    def fake_run(args, **kw):
-        args = [str(x) for x in args]
-        if Path(args[0]).name.startswith('zipalign'):
-            shutil.copyfile(args[-2], args[-1])
-        elif 'sign' in args:
-            out = Path(args[args.index('--out') + 1])
-            if not sign_ok:
-                out.write_bytes(b'PK half written')
-                return subprocess.CompletedProcess(args, 1, '', 'keystore password was incorrect')
-            shutil.copyfile(args[-1], out)
-            Path(str(out) + '.idsig').write_bytes(b'idsig')
-        return subprocess.CompletedProcess(args, 0, '', '')
-
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        apk = tmp / 'in.apk'
-        with zipfile.ZipFile(apk, 'w') as z:
-            z.writestr(playtest_apk.MANIFEST, manifest(0))
-            z.writestr('assets/data', b'data')
-            z.writestr('META-INF/CERT.RSA', b'old signature')
-        tools = tmp / 'bt'
-        (tools / 'lib').mkdir(parents=True)
-        (tools / 'zipalign.exe').write_bytes(b'')
-        (tools / 'lib' / 'apksigner.jar').write_bytes(b'')
-        out = tmp / 'out' / 'playtest.apk'
-        a = argparse.Namespace(apk=apk, out=out, build_tools=str(tools), ks=tmp / 'my.jks', ks_pass='pass:wrong',
-                               ks_key_alias=None, ks_type=None, java='java')
-        with mock.patch.object(playtest_apk.subprocess, 'run', fake_run):
-            assert 'keystore password was incorrect' in str(stops(lambda: playtest_apk.build(a)))
-            left = sorted(p.name for p in out.parent.iterdir())
-            assert left == [], left
-            # an earlier build in --out stays as it was when the next sign fails
-            out.write_bytes(b'earlier good build')
-            assert 'keystore password was incorrect' in str(stops(lambda: playtest_apk.build(a)))
-            left = sorted(p.name for p in out.parent.iterdir())
-            assert left == ['playtest.apk'] and out.read_bytes() == b'earlier good build', left
-            # a good sign replaces it and leaves nothing else
-            sign_ok = True
-            assert stops(lambda: playtest_apk.build(a)) is None
-            left = sorted(p.name for p in out.parent.iterdir())
-            assert left == ['playtest.apk'], left
-            with zipfile.ZipFile(out) as z:
-                assert 'META-INF/CERT.RSA' not in z.namelist()
-    print('ok playtest build: a failed sign leaves no temporary or half-signed APK and keeps an earlier output')
 
 
 if __name__ == '__main__':

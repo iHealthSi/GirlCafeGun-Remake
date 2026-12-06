@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 
+import { CARD_MAXIMUM_ENHANCE_LEVEL } from "../src/game-data/card-enhancement-data.js";
 import {
   ACHIEVEMENT_TASK_GROUP,
   ActivityAchievementCatalog,
@@ -414,7 +415,9 @@ it("rejects card enhancement at the maximum level without spending anything", as
     const enhanced = await repository.enhanceCard("tester", card.guid, [
       { kind: 1, reference: 24, count: 20 },
     ]);
+    // Break 0 caps the card at MaxLevel0 of its CharacterCardBreak row (40).
     expect(enhanced.card.enhanceLevel).toBe(40);
+    expect(enhanced.card.enhanceLevel).toBeLessThan(CARD_MAXIMUM_ENHANCE_LEVEL);
     const before = repository.get("tester")!;
     await expect(
       repository.enhanceCard("tester", card.guid, [

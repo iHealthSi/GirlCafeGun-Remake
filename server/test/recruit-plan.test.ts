@@ -438,6 +438,21 @@ describe("Escort Plan over the gateway", () => {
 
       const refused = await call(386, { nId: ACTIVITY, nIdx: 2, bGetAll: false }, 386);
       expect(findReply(refused, 386)).toEqual({ nId: ACTIVITY, nIdx: 2, Error: 1 });
+
+      // The buy and the claim send full task lists. The socket's delta tracker
+      // must record them, or the next push resends the plan's values (review
+      // 2026-12-03). A signature change then moves only task (1, 29).
+      const signed = await exchange(
+        COMMAND.C2S_CALL_REQ,
+        makeServerLuaCall("LuaCall", { sCmd: 72, tbParam: ["hello"] }),
+        (packet) => luaReply(packet, 72) !== null,
+      );
+      expect(
+        signed
+          .filter((packet) => packet.command === COMMAND.TASK_VALUE_RSP)
+          .flatMap((packet) => parseTaskChanges(packet.payload))
+          .map(({ id }) => id),
+      ).toEqual([(1 << 16) | 29]);
     } finally {
       socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));

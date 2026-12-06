@@ -171,7 +171,7 @@ async function withGateway(
   }
 }
 
-it("answers a card enhance at the level cap with the UI_Card.MaxLevel LuaCall and changes nothing", async () => {
+it("answers a card enhance at the level cap with the UI_Card.MaxLevel errorKey and changes nothing", async () => {
   const account = "reply-fix-cap";
   let guid = 0;
   await withGateway(

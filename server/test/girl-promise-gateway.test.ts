@@ -741,8 +741,15 @@ describe("Fantasy Oath actual TCP protocol", () => {
           .flatMap((packet) => parseTaskChanges(packet.payload))
           .map(({ id, value }) => [id, value]),
       );
-      // The fixture holds two cards with limit break 3.
-      expect(achievementProgress(tasks.get(taskId) ?? 0)).toBe(2);
+      // The fixture holds two cards with limit break 3: the stage reward sets the
+      // achievement to 2 again. The login list sent 2 already, so the client holds
+      // it and the push leaves it out: pushes carry only the values that changed
+      // since this socket sent them (runbook P-01). Every pushed value is stored.
+      const stored = f.players.get(account)!.taskValues;
+      expect(achievementProgress(stored[String(taskId)] ?? 0)).toBe(2);
+      expect(tasks.has(taskId)).toBe(false);
+      expect(tasks.size).toBeGreaterThan(0);
+      for (const [id, value] of tasks) expect(value).toBe(stored[String(id)]);
     } finally {
       await f.cleanup();
     }
