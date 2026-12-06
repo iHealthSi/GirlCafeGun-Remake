@@ -10,6 +10,7 @@ import patch_costume_shop
 import patch_cosmetic_shop
 import patch_escort_plan
 import patch_coop_solo
+import patch_girl_trial
 CARD='Npc/card_neptune_release.png'
 
 def build(source):
@@ -38,6 +39,10 @@ def build(source):
     coop_replacements,coop_proof=patch_coop_solo.settings_objects(env,raw)
     assert not set(coop_replacements)&set(replacements)
     replacements.update(coop_replacements)
+    # The five Girl Trial map rows get scenes the release has (map table, FileMapBaseInfo).
+    trial_replacements,_,trial_maps=patch_girl_trial.map_replacement(raw)
+    assert not set(trial_replacements)&set(replacements)
+    replacements.update(trial_replacements)
     path='assets/_game/settinggen/live2d/sequence.txt';obj=env.container[path].deref();tree=obj.read_typetree()
     lines=tree['m_Script'].splitlines();header=lines[1].split('\t');schedule={}
     for i,line in enumerate(lines):
@@ -69,4 +74,4 @@ def build(source):
     # because the costume and cosmetic recipes above already replace the same PurchaseIBShop text asset.
     encoded,escort_proof=patch_escort_plan.build(encoded)
     _,_,flag,packed=w.unity.decode(encoded);assert flag
-    return encoded,packed,{'escortPlan':escort_proof,'characterGdpl':[1,27,1,1],'rarity':4,'rarityColor':0,'changedCardFields':{k:{'before':old[k],'after':v} for k,v in row.items() if old[k]!=v},'cardDisplay':card_display_proof,'gacha':gacha_proof,'selectors':selector_proof,'costumeShop':costume_proof,'cosmeticShop':cosmetic_proof,'coopSolo':coop_proof,'lobbySchedule':schedule,'standSeconds':2.,'maximumConsecutiveLobbyStandSeconds':2.,'nativeMagicTbForwardCursorAllRowsConsumed':True,'neptuneOperatorCounts':counts,'magicTbObjectByteExact':True,'onlyChangedObjectIds':list(replacements),'otherSettingsObjectsByteExact':True}
+    return encoded,packed,{'escortPlan':escort_proof,'characterGdpl':[1,27,1,1],'rarity':4,'rarityColor':0,'changedCardFields':{k:{'before':old[k],'after':v} for k,v in row.items() if old[k]!=v},'cardDisplay':card_display_proof,'gacha':gacha_proof,'selectors':selector_proof,'costumeShop':costume_proof,'cosmeticShop':cosmetic_proof,'coopSolo':coop_proof,'girlTrialMaps':trial_maps,'lobbySchedule':schedule,'standSeconds':2.,'maximumConsecutiveLobbyStandSeconds':2.,'nativeMagicTbForwardCursorAllRowsConsumed':True,'neptuneOperatorCounts':counts,'magicTbObjectByteExact':True,'onlyChangedObjectIds':list(replacements),'otherSettingsObjectsByteExact':True}
