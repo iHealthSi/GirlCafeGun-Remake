@@ -1,0 +1,179 @@
+"""Lua added to the mod's boot hook (the "-- GM lua visibility hook" string literal in Assembly-CSharp.dll).
+
+The Zhangfish mod runs that string at boot through Lua; it installs its fixes ([GML] lines in logcat). gcg1.py patch
+appends our own fixes to the end of it:
+
+  LuckDraw: the mod's server (LocalServer.dll, ServerCore.Dispatch case 1020) answers LuckDrawCmd with an empty reply
+  and sends no result, so UI_LuckDraw waits for ever and every button stays blocked. The hook wraps the global
+  CallServer: after the request goes out, it draws prizes and gives them to S2CDispatcher.LuckDrawCmd, the same call
+  the official server sent (S2C 623). UI_LuckDraw:ProcCmd reads bTen, tbAwards ({tbGDPLN = {G, D, P, L, N}, bEquip,
+  nDecompose}), tbGive and nCash (ui_luckdraw.lua prototypes 43, 46, 60, 68-70).
+  The prize pool comes from the client tables: activities/luckdraw/info.txt names the equipment of each mode by
+  rarity (PreviewN/R/SR/SSR, the Chinese names of item/equip/equip_weapon.txt and equip_body.txt, column Com1);
+  the other prizes are upgrade items of item/itemlist.txt. The odds are ours [INFER]: no server data survives.
+  The mod has no save: its server builds the same bag and currency at every login, so prizes are shown but not kept.
+"""
+import re
+
+HOOK_HEAD = "-- GM lua visibility hook"
+MARK = "-- [GCG1-EN]"
+
+# share of draws that give equipment, and the rarity weights inside it [INFER]
+EQUIP_RATE = {1: 0.2, 3: 0.15, 4: 0.2}
+RARITY_WEIGHT = {"N": 60, "R": 32, "SR": 7, "SSR": 1}
+# the other prizes per mode, G D P L of item/itemlist.txt [INFER]
+ITEMS = {
+    1: [(12, 1, 1, 2), (12, 1, 1, 3), (12, 1, 1, 4), (12, 1, 2, 1), (12, 2, 1, 1), (12, 2, 2, 2), (12, 2, 3, 2)],
+    2: [(12, 1, 1, 1), (12, 1, 1, 2), (12, 1, 3, 1), (12, 3, 1, 1), (12, 3, 2, 1), (12, 3, 3, 1), (12, 3, 4, 1)],
+    3: [(12, 1, 1, 1), (12, 1, 1, 2), (12, 1, 1, 3), (12, 1, 3, 1), (12, 2, 1, 1)],
+}
+ITEMS[4] = ITEMS[1]
+EQUIP_FILES = ("item/equip/equip_weapon.txt", "item/equip/equip_body.txt")
+
+
+def read_table(b, header_first=("Genre", "Mode")):
+    """bytes of a client table -> list of {column: cell} below the row whose first cell is an English header."""
+    text = b.decode("utf-8-sig", "replace")
+    rows = [l.split("\t") for l in re.split(r"\r\n|\n|\r", text)]
+    hi = next(i for i, r in enumerate(rows) if r[0].strip() in header_first)
+    hdr = [h.strip() for h in rows[hi]]
+    return [dict(zip(hdr, r)) for r in rows[hi + 1:] if r and r[0].strip().isdigit()]
+
+
+def luckdraw_pool(files):
+    """files {table path: bytes} of setting.u (the Chinese source) -> {mode: {"equip": {rarity: [gdpl]}, "items",
+    "give", "rate"}}"""
+    by_name = {}
+    for f in EQUIP_FILES:
+        for r in read_table(files[f]):
+            gdpl = tuple(int(r[k]) for k in ("Genre", "Detail", "Particular", "Level"))
+            if r.get("Com1", "").strip():
+                by_name.setdefault(r["Com1"].strip(), (gdpl, r.get("Talent", "").strip()))
+    pool = {}
+    for r in read_table(files["activities/luckdraw/info.txt"]):
+        mode = int(r["Mode"])
+        equip = {}
+        for col in ("PreviewN", "PreviewR", "PreviewSR", "PreviewSSR"):
+            for name in re.split(r"\s{2,}|\\n", r.get(col, "")):
+                name = name.strip()
+                if name and name in by_name:
+                    gdpl, talent = by_name[name]
+                    rar = col[len("Preview"):]
+                    if gdpl not in equip.setdefault(rar, []):
+                        equip[rar].append(gdpl)
+        give = [int(x) for x in r.get("Give", "").split(",") if x.strip().isdigit()]
+        pool[mode] = {"equip": equip, "items": ITEMS.get(mode, ITEMS[1]), "give": give or [12, 1, 1, 2],
+                      "rate": EQUIP_RATE.get(mode, 0) if equip else 0}
+    return pool
+
+
+def lua_value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return '"%s"' % v.replace("\\", "\\\\").replace('"', '\\"')
+    if isinstance(v, dict):
+        return "{" + ", ".join("[%s] = %s" % (lua_value(k), lua_value(x)) for k, x in v.items()) + "}"
+    return "{" + ", ".join(lua_value(x) for x in v) + "}"
+
+
+LUCKDRAW_LUA = r"""
+-- [GCG1-EN] LuckDraw: the mod's server sends no LuckDrawCmd result; draw here and hand it to the game.
+do
+  local POOL = %(pool)s
+  local WEIGHT = %(weight)s
+  pcall(function() math.randomseed(os.time()) end)
+  local function pick(t) return t[math.random(#t)] end
+  local function rarity(eq)
+    local total, list = 0, {}
+    for _, r in ipairs({'N', 'R', 'SR', 'SSR'}) do
+      if eq[r] ~= nil and #eq[r] > 0 then total = total + WEIGHT[r]; list[#list + 1] = r end
+    end
+    if total == 0 then return nil end
+    local x = math.random() * total
+    for _, r in ipairs(list) do
+      x = x - WEIGHT[r]
+      if x <= 0 then return r end
+    end
+    return list[#list]
+  end
+  local function drawOne(p, forceEquip)
+    if forceEquip or math.random() < p.rate then
+      local r = rarity(p.equip)
+      if r ~= nil then
+        local g = pick(p.equip[r])
+        return {tbGDPLN = {g[1], g[2], g[3], g[4], 1}, bEquip = true, nDecompose = 0, bAlert = false}
+      end
+    end
+    local g = pick(p.items)
+    return {tbGDPLN = {g[1], g[2], g[3], g[4], 1}, bEquip = false, nDecompose = 0, bAlert = false}
+  end
+  function gmLuckDrawResult(mode, bTen)
+    local p = POOL[mode] or POOL[1]
+    local n = bTen and 10 or 1
+    local awards, hasEquip = {}, false
+    for i = 1, n do
+      awards[i] = drawOne(p, false)
+      if awards[i].bEquip then hasEquip = true end
+    end
+    if bTen and not hasEquip and p.rate > 0 then awards[math.random(n)] = drawOne(p, true) end
+    local give = {}
+    for i = 1, #p.give do give[i] = p.give[i] end
+    return {bTen = bTen and true or false, nMode = mode, tbAwards = awards, tbGive = give, nCash = 0}
+  end
+  local function install()
+    if _G.gmLuckDrawOn then return true end
+    if type(CallServer) ~= 'function' then return false end
+    local orig = CallServer
+    CallServer = function(name, tb, ...)
+      local r = orig(name, tb, ...)
+      if name == 'LuckDrawCmd' and type(tb) == 'table' then
+        local ok, res = pcall(gmLuckDrawResult, tonumber(tb.nMode) or 1, tb.bTen == true)
+        glog('LuckDraw: mode=' .. tostring(tb.nMode) .. ' ten=' .. tostring(tb.bTen) .. ' ok=' .. tostring(ok))
+        if ok then
+          LuaTimer:Add(300, function()
+            local ok2, err = pcall(function() S2CDispatcher.LuckDrawCmd(res) end)
+            if not ok2 then glog('LuckDraw: result failed: ' .. tostring(err)) end
+          end)
+        end
+      end
+      return r
+    end
+    _G.gmLuckDrawOn = true
+    glog('LuckDraw: CallServer wrapped')
+    return true
+  end
+  if not install() then
+    local tries = 0
+    local function again()
+      tries = tries + 1
+      if not install() and tries < 20 then pcall(function() LuaTimer:Add(3000, again) end) end
+    end
+    pcall(function() LuaTimer:Add(3000, again) end)
+  end
+end
+"""
+
+
+def luckdraw_lua(pool):
+    return LUCKDRAW_LUA % {"pool": lua_value(pool), "weight": lua_value(RARITY_WEIGHT)}
+
+
+def hook_string(asm):
+    """-> (#US offset, text) of the mod's boot hook."""
+    hits = [(o, s) for o, s in asm.us_strings() if s.startswith(HOOK_HEAD)]
+    if len(hits) != 1:
+        raise ValueError("expected one mod hook string, found %d" % len(hits))
+    return hits[0]
+
+
+def extend_hook(asm, setting_files):
+    """-> ({#US offset: new hook text}, {"hook: LuckDraw equipment": n})"""
+    off, text = hook_string(asm)
+    if MARK in text:
+        raise ValueError("the hook already holds our Lua")
+    pool = luckdraw_pool(setting_files)
+    n = sum(len(v) for p in pool.values() for v in p["equip"].values())
+    return {off: text.rstrip("\n") + "\n" + luckdraw_lua(pool)}, {"hook: LuckDraw equipment in pools": n}

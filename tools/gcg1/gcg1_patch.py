@@ -23,6 +23,7 @@ import zipfile
 import gcg1 as g
 import gcg1_bundle as gb
 import gcg1_dotnet as gd
+import gcg1_hooks as gh
 import luajit_strings as lj
 
 DLL = "assets/bin/Data/Managed/Assembly-CSharp.dll"
@@ -145,11 +146,19 @@ def patch_lua(files, data, en, st):
     return out
 
 
-def patch_cs(dll, data, en, st):
+def patch_cs(dll, data, en, st, setting_files):
+    """setting_files: the Chinese source tables (the LuckDraw pool reads equipment names from them)."""
     new = {}
     for k, u, t in by_source(data, en, "cs"):
         new[u["at"][1]] = t
-    out, rep = gd.Assembly(dll).patch(new, STUBS)
+    asm = gd.Assembly(dll)
+    hook, hst = gh.extend_hook(asm, setting_files)
+    for o in hook:
+        if o in new:
+            raise ValueError("the mod hook string is also a translated unit")
+    new.update(hook)
+    st.update(hst)
+    out, rep = asm.patch(new, STUBS)
     st["cs: strings"] = rep["strings"]
     st["cs: ldstr moved"] = rep["ldstr"]
     st["cs: port closed (%s)" % ", ".join(rep["stubbed"])] = 1
@@ -335,7 +344,8 @@ def cmd_patch(a):
             new[gb.LUA] = gb.save(env, raw)
             log("lua done, %.0fs" % (time.time() - t0))
         if "cs" in parts:
-            new[DLL] = patch_cs(z.read(DLL), data, en, st)
+            src_env, _ = gb.load(a.apk, gb.SETTING)
+            new[DLL] = patch_cs(z.read(DLL), data, en, st, gb.text_assets(src_env, gb.SETTING_PREFIX))
         if "ui" in parts:
             new.update(patch_ui(z, data, en, st))
             log("ui done, %.0fs" % (time.time() - t0))
