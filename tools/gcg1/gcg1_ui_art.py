@@ -204,6 +204,27 @@ LABELS = [
     ("CommonUI", "win_455", "Radio", dict(BUBBLE, bottom=0.33, max_h=0.22)),
     ("CommonUI", "win_538", "Photo Share", dict(BUBBLE)),
     ("CommonUI", "win_605", "In Use", {"clear": "all"}),
+    # batch 4: captions, plates, small marks
+    ("self", "win1304", "Power", {"box": (4, 58, 90, 85), "max_h": 0.2}),
+    ("self", "win1304L", "Power", {"box": (4, 58, 90, 85), "max_h": 0.2}),
+    ("CommonUI", "win_537", "Share", {"after_icon": True, "icon_w": 1.2}),
+    ("CommonUI", "win_537L", "Share", {"box": (80, 8, 150, 66), "dark_max": 140, "grow": 6, "face": (255, 236, 70), "face_bottom": (240, 190, 30), "stroke": (70, 48, 20), "stroke_px": 2, "glow": (255, 255, 240)}),
+    ("Room", "win1480", "Log", dict(BUBBLE)),
+    ("Room", "win1482", "Home", {"box": (6, 60, 86, 91), "max_h": 0.2}),
+    ("Room", "win1470", "Enter", {"bottom": 0.3}),
+    ("Synthesis", "win1547", "MAX", {"box": (4, 10, 44, 38)}),
+    ("self", "Notice_New", "NEW", {"box": (10, 10, 59, 56)}),
+    ("self", "win_359", "Enhance", {"box": (0, 4, 50, 36)}),
+    ("self", "win_359L", "Modify", {"box": (0, 4, 50, 36)}),
+    ("self", "win_359M", "Level Up", {"box": (0, 4, 50, 36)}),
+    ("self", "win_359N", "Star Up", {"box": (0, 4, 50, 36)}),
+    ("FightingUI", "win1208L", "Wave", {"clear": "all", "parts": [
+        ("Wave", {"box": (0, 0, 60, 51)}), ("incoming!", {"box": (186, 0, 442, 51)})]}),
+    # slanted ribbons and tags: the words run down to the right
+    ("self", "win1150", "Elite", dict(FLAG, angle=-45, diag=(44, 13))),
+    ("self", "win1150_1", "Elite", dict(FLAG, angle=-45, diag=(44, 13))),
+    ("self", "win1150_2", "Elite", dict(FLAG, angle=-45, diag=(44, 13))),
+    ("self", "win_217", "10% OFF", dict(FLAG, angle=-45, diag=(46, 13), face=(255, 232, 40))),
 ]
 
 
@@ -275,6 +296,11 @@ def redraw(img, text, opt):
     """img: RGBA PIL image of the sprite (top row first) -> new image."""
     import cv2
     from scipy import ndimage
+    if "parts" in opt:                              # several words in one sprite: (text, own options) each
+        base = {k: v for k, v in opt.items() if k != "parts"}
+        for t, o in opt["parts"]:
+            img = redraw(img, t, dict(base, **o))
+        return img
     a = np.array(img.convert("RGBA"))
     H, W = a.shape[:2]
     if "bottom" in opt:                             # a caption under an icon: the lowest share of the sprite
@@ -340,7 +366,11 @@ def redraw(img, text, opt):
     # draw: width up to the box, height of the old glyphs
     max_w = (x1 - x0) - 2
     max_h = min(y1 - y0, gh + 2, H * opt.get("max_h", 1.0))
+    if "angle" in opt:                              # words along a slanted ribbon: (length, thickness) in px
+        max_w, max_h = opt["diag"]
     art = render(text, max_w, max_h, ft, fb, st, stroke_px, opt.get("glow"))
+    if "angle" in opt:
+        art = art.rotate(opt["angle"], resample=Image.BICUBIC, expand=True)
     cx = x0 + (gx0 + gx1) / 2 if opt.get("clear") != "all" else x0 + (x1 - x0) / 2
     cy = y0 + (gy0 + gy1) / 2
     px = int(round(cx - art.width / 2))
