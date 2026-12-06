@@ -43,6 +43,10 @@ import test_dress_labels
 import test_data_drill
 import test_team_duplicate_guard
 import test_girl_trial
+import test_exterior_hints
+import patch_yen
+import patch_stage_talk_placeholders
+import patch_weapon_names
 
 SOURCE_SHA='d9da0751b540d05a535dd76704a355110b6d63bcf30d8b876d63f3cfdf7c9b78'
 CACHE_SHA='a2012a54d479ef5eed6232374a543b9f31b038146202e27705a19199cacf3f5e'
@@ -96,6 +100,7 @@ def main():
         print('Verified release login, title screens, controller layers (fight, menus), offline web, dead links, event list, co-op solo, online events, Data Drill and removed developer Lua',flush=True)
         proofs['teamDuplicateGuardBehavior']=test_team_duplicate_guard.run_bundle(changed['lua.u'])
         proofs['girlTrialBehavior']=test_girl_trial.run_bundle(changed['lua.u'],apk.read('assets/lua.u'),apk.read('assets/setting.u'))
+        proofs['exteriorHintsBehavior']=test_exterior_hints.run_bundle(changed['lua.u'])
         changed['setting.u'],plain,proofs['settings']=patch_settings.build(apk.read('assets/setting.u'))
         proofs['coopSoloSettings']=test_coop_solo.check_settings(apk.read('assets/setting.u'),changed['setting.u'])
         proofs['girlTrialSettings']=test_girl_trial.check_settings(apk.read('assets/setting.u'),changed['setting.u'])
@@ -106,6 +111,12 @@ def main():
         changed['lang.u'],proofs['textFixes']=patch_text_fixes.build_language(changed['lang.u'])
         assert proofs['textFixes']['errorLiteralValuesReplaced']==len(patch_text_fixes.FIXES)
         assert proofs['textFixes']['copiedLinesReplaced']==len(patch_text_fixes.COPIED_LINES)
+        # As the phone build: the yen texts, the MESSAGE NOT FOUND placeholders, the PvP weapon names.
+        changed['lang.u'],proofs['yenLanguage']=patch_yen.build_language(changed['lang.u'])
+        changed['lang.u'],talk=patch_stage_talk_placeholders.build_language(changed['lang.u'])
+        proofs['stageTalkLanguage']={k:(len(v) if isinstance(v,list) else v) for k,v in talk.items()}
+        changed['lang.u'],weapons=patch_weapon_names.build_language(changed['lang.u'])
+        proofs['weaponNamesLanguage']={'addedKeys':len(weapons['addedKeys'])}
         replacements['assets/setting_decrypted.u']=write('assets/setting_decrypted.u',plain)
         print('Verified rarity, card layout, lobby schedule, native MagicTb loader',flush=True)
         changed['npc/neptune_roster.u'],proofs['card'],crop=patch_card.build(apk.read('assets/npc/neptune_roster.u'),args.art)

@@ -19,6 +19,8 @@ import patch_escort_plan
 import patch_coop_solo
 import patch_online_events
 import patch_dress_labels
+import patch_exterior_hints
+import patch_yen
 import patch_data_drill
 import patch_team_duplicate_guard
 import patch_selectors
@@ -96,6 +98,9 @@ def patch_script(name, data):
     if name in patch_online_events.LUA_NAMES:result=patch_online_events.lua_script(name,result)
     if name in patch_dress_labels.LUA_NAMES:result=patch_dress_labels.lua_script(name,result)
     if name in patch_data_drill.LUA_NAMES:result=patch_data_drill.lua_script(name,result)
+    if name in patch_exterior_hints.LUA_NAMES:result=patch_exterior_hints.lua_script(name,result)
+    # Last, as in the phone build: IBLogic, UI_Player and UI_Main after every other recipe.
+    if name in patch_yen.LUA_NAMES:result=patch_yen.lua_script(name,result)
     return result
 
 NAMES={'UI_Login.lua','GameManager.lua','Preload.lua','GM.lua','UI_GM.lua','LuaHotFixCSharp.lua','develop.lua','S2CCall.lua','LuaCall.lua','UI_User.lua','GMActivity.lua','GachaCommon.lua','UI_GachaHistory.lua'}
@@ -120,6 +125,8 @@ NAMES |= patch_online_events.LUA_NAMES
 NAMES |= patch_dress_labels.LUA_NAMES
 NAMES |= patch_data_drill.LUA_NAMES
 NAMES |= patch_team_duplicate_guard.LUA_NAMES
+NAMES |= patch_exterior_hints.LUA_NAMES
+NAMES |= patch_yen.LUA_NAMES
 
 def build(source):
     cipher,unity,builder=load_reviewed_parsers()

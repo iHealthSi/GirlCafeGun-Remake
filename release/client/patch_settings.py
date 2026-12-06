@@ -11,6 +11,9 @@ import patch_cosmetic_shop
 import patch_escort_plan
 import patch_coop_solo
 import patch_girl_trial
+import patch_yen
+import patch_stage_talk_placeholders
+import patch_weapon_names
 CARD='Npc/card_neptune_release.png'
 
 def build(source):
@@ -73,5 +76,11 @@ def build(source):
     # Escort Plan (pack 131) for 1280 Earth Coins: a stage of its own on the finished bundle, as in the phone build,
     # because the costume and cosmetic recipes above already replace the same PurchaseIBShop text asset.
     encoded,escort_proof=patch_escort_plan.build(encoded)
+    # The phone build's other bundle stages: the yen wallet (MoneyDef row 95, ItemList row 15-200-1-1), the stage
+    # message rows with no text (StoryMsg, GirlMsg) and the PvP weapon names and icons (Weapon). Each changes only
+    # its own objects and asserts it.
+    encoded,yen_proof=patch_yen.build(encoded)
+    encoded,talk_proof=patch_stage_talk_placeholders.build(encoded)
+    encoded,weapon_proof=patch_weapon_names.build(encoded)
     _,_,flag,packed=w.unity.decode(encoded);assert flag
-    return encoded,packed,{'escortPlan':escort_proof,'characterGdpl':[1,27,1,1],'rarity':4,'rarityColor':0,'changedCardFields':{k:{'before':old[k],'after':v} for k,v in row.items() if old[k]!=v},'cardDisplay':card_display_proof,'gacha':gacha_proof,'selectors':selector_proof,'costumeShop':costume_proof,'cosmeticShop':cosmetic_proof,'coopSolo':coop_proof,'girlTrialMaps':trial_maps,'lobbySchedule':schedule,'standSeconds':2.,'maximumConsecutiveLobbyStandSeconds':2.,'nativeMagicTbForwardCursorAllRowsConsumed':True,'neptuneOperatorCounts':counts,'magicTbObjectByteExact':True,'onlyChangedObjectIds':list(replacements),'otherSettingsObjectsByteExact':True}
+    return encoded,packed,{'escortPlan':escort_proof,'yen':yen_proof,'stageTalk':{k:(len(v) if isinstance(v,list) else v) for k,v in talk_proof.items()},'weaponNames':{'changes':len(weapon_proof['changes'])},'characterGdpl':[1,27,1,1],'rarity':4,'rarityColor':0,'changedCardFields':{k:{'before':old[k],'after':v} for k,v in row.items() if old[k]!=v},'cardDisplay':card_display_proof,'gacha':gacha_proof,'selectors':selector_proof,'costumeShop':costume_proof,'cosmeticShop':cosmetic_proof,'coopSolo':coop_proof,'girlTrialMaps':trial_maps,'lobbySchedule':schedule,'standSeconds':2.,'maximumConsecutiveLobbyStandSeconds':2.,'nativeMagicTbForwardCursorAllRowsConsumed':True,'neptuneOperatorCounts':counts,'magicTbObjectByteExact':True,'onlyChangedObjectIds':list(replacements),'otherSettingsObjectsByteExact':True}
