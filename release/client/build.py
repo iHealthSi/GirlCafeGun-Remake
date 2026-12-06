@@ -42,6 +42,7 @@ import test_online_events
 import test_dress_labels
 import test_data_drill
 import test_team_duplicate_guard
+import test_girl_trial
 
 SOURCE_SHA='d9da0751b540d05a535dd76704a355110b6d63bcf30d8b876d63f3cfdf7c9b78'
 CACHE_SHA='a2012a54d479ef5eed6232374a543b9f31b038146202e27705a19199cacf3f5e'
@@ -94,8 +95,10 @@ def main():
         proofs['dataDrillBehavior']=test_data_drill.run_bundle(changed['lua.u'])
         print('Verified release login, title screens, controller layers (fight, menus), offline web, dead links, event list, co-op solo, online events, Data Drill and removed developer Lua',flush=True)
         proofs['teamDuplicateGuardBehavior']=test_team_duplicate_guard.run_bundle(changed['lua.u'])
+        proofs['girlTrialBehavior']=test_girl_trial.run_bundle(changed['lua.u'],apk.read('assets/lua.u'),apk.read('assets/setting.u'))
         changed['setting.u'],plain,proofs['settings']=patch_settings.build(apk.read('assets/setting.u'))
         proofs['coopSoloSettings']=test_coop_solo.check_settings(apk.read('assets/setting.u'),changed['setting.u'])
+        proofs['girlTrialSettings']=test_girl_trial.check_settings(apk.read('assets/setting.u'),changed['setting.u'])
         assert proofs['settings']['escortPlan'][patch_escort_plan.PATH]['after']=={'currency':'-2','cost':'1280'}
         proofs['escortPlanServerPrice']=test_escort_plan.server_price()
         changed['lang.u'],proofs['selectorLanguage']=patch_selectors.build_language(apk.read('assets/lang.u'))

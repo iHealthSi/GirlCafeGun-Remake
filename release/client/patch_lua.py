@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib, re, struct, sys
 import patch_club_boss
 import patch_event_list
+import patch_girl_trial
 import patch_gacha
 import patch_gamepad
 import patch_offline_links
@@ -86,6 +87,7 @@ def patch_script(name, data):
     if name in patch_no_friend_prompt.LUA_NAMES:result=patch_no_friend_prompt.lua_script(name,result)
     if name in patch_club_boss.LUA_NAMES:result=patch_club_boss.lua_script(name,result)
     if name in patch_event_list.LUA_NAMES:result=patch_event_list.lua_script(name,result)
+    if name in patch_girl_trial.LUA_NAMES:result=patch_girl_trial.lua_script(name,result)
     # Both edit NormalActivityConfig:CheckTime: the birthday line goes after the function header, the Earth Coin
     # plan block in front of the time checks, so each keeps its anchor (the phone build runs them in this order).
     if name in patch_birthday_boards.LUA_NAMES:result=patch_birthday_boards.lua_script(name,result)
@@ -110,6 +112,7 @@ NAMES |= patch_bounty_multi.LUA_NAMES
 NAMES |= patch_no_friend_prompt.LUA_NAMES
 NAMES |= patch_club_boss.LUA_NAMES
 NAMES |= patch_event_list.LUA_NAMES
+NAMES |= patch_girl_trial.LUA_NAMES
 NAMES |= patch_birthday_boards.LUA_NAMES
 NAMES |= patch_escort_plan.LUA_NAMES
 NAMES |= patch_coop_solo.LUA_NAMES
