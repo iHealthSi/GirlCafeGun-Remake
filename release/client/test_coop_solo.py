@@ -181,6 +181,24 @@ for i = 1, 3 do
   me.gameObject = setmetatable({}, { __index = function(_, k) if k == 'activeSelf' then return me.shown end end })
   TM[i] = me
 end
+-- What the arrival state report reads from the controller (girl 2 cannot move: stunned, stick dead).
+CS.emSpecialState = setmetatable({}, { __index = function(_, k) return k end })
+CS.Game.AimArea = { CanCast = function(bDrag, idx, kb) return not bDrag end }
+for i = 1, 3 do
+  local pc = TM[i].playerController
+  pc.CanControllerPlayer = function(_, a, b, c) return i ~= 2 or (a and b and c) end
+  pc.IsCanMove = function() return i ~= 2 end
+  pc.IsCanRotate = function() return true end
+  pc.GetIsInControlState = function() return false end
+  pc.GetIsInEvadeState = function() return false end
+  pc.IsInSpawnState = function() return false end
+  pc.HasSpecialState = function(_, e) return i == 2 and e == 'Stun' end
+  pc.GetBuffLst = function() return CsList({}) end
+  pc.ForbiddenTacticalSkill = false
+  pc.ForbiddenShot = false
+  pc.IsHide = false
+  pc.InitComplete = true
+end
 for i = 1, 3 do
   local pc = TM[i].playerController
   pc.CurrHitPoint = 1000
@@ -329,6 +347,16 @@ assert(not TM[2].data.ForceAutoFight and TM[1].data.ForceAutoFight, 'centre flag
 assert(not DMG[2].Invincible and DMG[1].Invincible and DMG[3].Invincible, 'invincible flags follow the swap')
 assert(SK.banned[101] and not SK.banned[102] and SK.banned[103] and SK.fired[#SK.fired] == 1, 'her skill cast')
 assert(TF.AliveGirlCount == 3 and UIF.BgName.text == 'name:itemsort.girl12', 'next is girl 3')
+-- Arrival state report (progress / 'arrival state', after the cast tries): girl 2 is stunned, her stick reads dead.
+local st = nil
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'arrival state' then st = s.tb end
+end
+assert(st and st.nGirl == 2 and st.nSwap == 1 and st.nGirlId == 7, 'arrival state of girl 2 reported')
+assert(st.bLeader == true and st.bForce == false and st.bShown == true and st.bInv == false, 'her flags')
+assert(st.bCtl == false and st.bCtlAll == true and st.bMove == false and st.bRot == true, 'what the stick reads')
+assert(st.sSpecial == 'Stun' and st.bAim == true and st.bAimDrag == false and st.nUse == 0, 'special state, aim, skill')
+assert(st.bAnim == 'E' and st.nBuffs == 0, 'a value that cannot be read is E')
 if TF.noFunc then assert(SK.moveInfo == TM[2].data.tacticalSkill2, 'dash of the new leader (by hand)') end
 T = T + 4
 tick()
@@ -357,6 +385,22 @@ assert(TF.leader == TM[2], 'girl 2')
 T = T + 30
 BTN.listener()
 assert(TF.leader == TM[1], 'girl 3 skipped')
+-- At most STATE_MAX state reports per run.
+tick()
+local function nStates()
+  local n = 0
+  for _, s in ipairs(log.sent) do
+    if s.cmd == 9604 and s.tb.sStep == 'arrival state' then n = n + 1 end
+  end
+  return n
+end
+local n1 = nStates()
+assert(n1 >= 3, 'a state report per arrival')
+CoopSolo.STATE_MAX = CoopSolo.tag.states
+T = T + 30
+BTN.listener()
+tick()
+assert(TF.leader == TM[2] and nStates() == n1, 'state reports capped')
 -- Leaving the stage ends the tag team (no tick runs on).
 m:OnLeave({})
 assert(CoopSolo.tag == nil, 'tag team ended')

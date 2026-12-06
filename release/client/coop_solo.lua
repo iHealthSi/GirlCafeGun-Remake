@@ -369,6 +369,8 @@ end
 CoopSolo.TAG_TICK = 0.1;
 CoopSolo.TAG_WAIT_TICKS = 30;
 CoopSolo.SWAP_MIN_CD = 5;   -- seconds, when the arriving girl's skill has no cooldown [INFER]
+CoopSolo.STATE_DELAY = 1.6; -- seconds after an arrival: the cast tries (0.2 s + 5 x 0.25 s) are over
+CoopSolo.STATE_MAX = 20;    -- arrival state reports per run
 
 local function Now()
 	local ok, t = pcall(function() return U3D.Time.time end);
@@ -625,6 +627,7 @@ local function Arrive(tag, k, fromMember)
 	-- Her skill on arrival, a moment after she is on the field (in the frame she is switched on, FireSkill did not
 	-- cast). The arrival cast is free: she gets a charge if she has none (the swap has its own timer).
 	Game.Timer.Add(0.2, function() CoopSolo.CastOnArrival(tag, k, 0) end);
+	Game.Timer.Add(CoopSolo.STATE_DELAY, function() CoopSolo.ArrivalState(tag, k) end);
 end
 
 -- FightSkillAim.FireSkill (UI_Fight.OnUseSkillByIdx) returns false while the button is pressed or dragged;
@@ -675,6 +678,88 @@ function CoopSolo.CastOnArrival(tag, k, nTry)
 			.. 'IsCDTime %s, leader %s)', CoopSolo.CAST_TRIES, tostring(b), tostring(t.use), tostring(t.maxUse),
 			tostring(t.energy), tostring(t.team), tostring(t.cd), tostring(t.cdTime), tostring(t.leader)));
 	end
+end
+
+-- Alex 2026-12-06: only Lida (girl 11, "Detective - Lida", card 29, skill 31523) breaks: both swaps to her (12:25 and
+-- 12:30 UTC) failed the arrival cast ("not cast after 6 tries", IsCDTime false, leader true) and the stick did
+-- nothing while the boss could not hurt her ("Invincible" over her); a swap to another girl freed the stick. Girls 1
+-- and 3 cast and move. Her HUD head is a white square (no icon in the client). Nothing in the leader, drift or bench reports
+-- explains it, so each arrival reports the state the stick and the skill read, STATE_DELAY after she comes in
+-- (progress / 'arrival state'; a value that cannot be read is 'E'). Compare Lida's report with a girl who moves.
+local SPECIAL_STATES = { 'Frozen', 'Paralysis', 'Stun', 'Lock', 'Chaos', 'Blind', 'Weak', 'Fragile', 'Slow',
+	'ForbiddenHP', 'ForbiddenSkill', 'Overload', 'ForbiddenWeapon' };
+
+local function Probe(t, sKey, fn)
+	local ok, v = pcall(fn);
+	if not ok then
+		t[sKey] = 'E';
+	elseif v ~= nil then
+		local sType = type(v);
+		if sType == 'number' then
+			t[sKey] = math.floor(v * 100 + 0.5) / 100;
+		elseif sType == 'boolean' or sType == 'string' then
+			t[sKey] = v;
+		else
+			t[sKey] = tostring(v);
+		end
+	end
+end
+
+function CoopSolo.ArrivalState(tag, k)
+	if CoopSolo.tag ~= tag or tag.active ~= k then return end
+	tag.states = (tag.states or 0) + 1;
+	if tag.states > CoopSolo.STATE_MAX then return end
+	local g = tag.girls[k];
+	local m = g.m;
+	local function pc() return m.playerController end
+	local t = { sWhere = 'progress', sStep = 'arrival state', nGirl = k, nSwap = tag.swaps };
+	Probe(t, 'nGirlId', function() return m.data.card.MainCharacterCard.D end);
+	Probe(t, 'bLeader', function() return tag.team.leader == m end);
+	Probe(t, 'bForce', function() return m.data.ForceAutoFight end);
+	Probe(t, 'bShown', function() return m.gameObject.activeSelf end);
+	Probe(t, 'bInv', function() local d = DamageOf(g); return d and d.Invincible end);
+	-- What the stick reads (SchoolPlayerController.CanControllerPlayer, IsCanMove, IsCanRotate, GetIsInControlState,
+	-- GetIsInEvadeState; the last three arguments of CanControllerPlayer ignore evade, skill, tactical skill).
+	Probe(t, 'bCtl', function() return pc():CanControllerPlayer(false, false, false) end);
+	Probe(t, 'bCtlAll', function() return pc():CanControllerPlayer(true, true, true) end);
+	Probe(t, 'bMove', function() return pc():IsCanMove() end);
+	Probe(t, 'bRot', function() return pc():IsCanRotate() end);
+	Probe(t, 'bInCtl', function() return pc():GetIsInControlState() end);
+	Probe(t, 'bEvade', function() return pc():GetIsInEvadeState() end);
+	Probe(t, 'bNoTac', function() return pc().ForbiddenTacticalSkill end);
+	Probe(t, 'bNoShot', function() return pc().ForbiddenShot end);
+	Probe(t, 'bHide', function() return pc().IsHide end);
+	Probe(t, 'bSpawn', function() return pc():IsInSpawnState() end);
+	Probe(t, 'bInit', function() return pc().InitComplete end);
+	Probe(t, 'nBuffs', function() return pc():GetBuffLst().Count end);
+	local aState, bState = {}, false;
+	for _, sName in ipairs(SPECIAL_STATES) do
+		local ok, has = pcall(function() return pc():HasSpecialState(CS.emSpecialState[sName]) end);
+		if ok then bState = true; if has then aState[#aState + 1] = sName end end
+	end
+	t.sSpecial = bState and table.concat(aState, ',') or 'E';
+	-- What the skill button reads (TeamFighting.FireSkill: GirlSkill.IsCDTime, AimArea.CanCast).
+	Probe(t, 'bAim', function() return CS.Game.AimArea.CanCast(false, g.idx, false) end);
+	Probe(t, 'bAimDrag', function() return CS.Game.AimArea.CanCast(true, g.idx, false) end);
+	local s = GirlSkill(m);
+	Probe(t, 'nSkill', function() return s.skillId end);
+	Probe(t, 'nUse', function() return s.currUseCount end);
+	Probe(t, 'nMaxUse', function() return s.maxUseCount end);
+	Probe(t, 'nCD', function() return s.curCD end);
+	Probe(t, 'bCDTime', function() return s.IsCDTime end);
+	-- Animation and world: a frozen animator, a stopped clock, a girl off the walkable ground.
+	local function anim() return m.gameObject:GetComponentInChildren(typeof(CS.UnityEngine.Animator)) end
+	Probe(t, 'bAnim', function() return anim().enabled end);
+	Probe(t, 'nAnimSpeed', function() return anim().speed end);
+	Probe(t, 'nAnimHash', function() return anim():GetCurrentAnimatorStateInfo(0).fullPathHash end);
+	Probe(t, 'nAnimTime', function() return anim():GetCurrentAnimatorStateInfo(0).normalizedTime end);
+	Probe(t, 'bAgent', function() return pc().navAgent.enabled end);
+	Probe(t, 'bNav', function() return pc().navAgent.isOnNavMesh end);
+	Probe(t, 'nTimeScale', function() return U3D.Time.timeScale end);
+	Probe(t, 'nX', function() return m.transform.position.x end);
+	Probe(t, 'nY', function() return m.transform.position.y end);
+	Probe(t, 'nZ', function() return m.transform.position.z end);
+	pcall(function() LuaCall:CallServer(CoopSolo.CMD_REPORT, t) end);
 end
 
 -- Support button tap: the next living girl comes in (not while the swap cools down).
