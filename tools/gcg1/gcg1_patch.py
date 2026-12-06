@@ -24,13 +24,14 @@ import gcg1 as g
 import gcg1_bundle as gb
 import gcg1_dotnet as gd
 import gcg1_hooks as gh
+import gcg1_ui_art as gua
 import luajit_strings as lj
 
 DLL = "assets/bin/Data/Managed/Assembly-CSharp.dll"
 DATA = "assets/bin/Data/"
 STUBS = [("DebugEditor", "GetMyIPAddress")]
 SIGNATURE = re.compile(r"META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))$", re.I)
-PARTS = ("tables", "lua", "cs", "ui")
+PARTS = ("tables", "lua", "cs", "ui", "art")
 
 
 def log(*a):
@@ -349,6 +350,9 @@ def cmd_patch(a):
         if "ui" in parts:
             new.update(patch_ui(z, data, en, st))
             log("ui done, %.0fs" % (time.time() - t0))
+        if "art" in parts:                              # on top of the ui strings when both touch the file
+            new.update(gua.patch(z, new, st, os.path.join(a.work, "art-preview")))
+            log("art done, %.0fs" % (time.time() - t0))
     unsigned = os.path.join(a.work, "unsigned.apk")
     write_apk(a.apk, unsigned, new)
     if a.no_sign:

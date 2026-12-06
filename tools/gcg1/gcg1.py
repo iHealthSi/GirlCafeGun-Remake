@@ -3,7 +3,9 @@
   extract    every text of the APK -> a text file (units, scenes, nav) that the story editor shows as "GCG-1"
   match      English lines of the later game for the same Chinese line -> an official-match file
   translate  Chinese -> English with a local model (llama-swap, OpenAI API) -> a translation file (resumable)
-  patch      an English copy of the APK: tables, Lua, UI prefabs, C# strings; DebugEditor LAN port closed; signed
+  patch      an English copy of the APK: tables, Lua, UI prefabs, C# strings, button and label pictures
+             (gcg1_ui_art.py: needs numpy and OpenCV), the gacha draw (gcg1_hooks.py); DebugEditor LAN port closed;
+             signed
   check      re-reads a patched APK and counts what is still Chinese
   art        talk backgrounds, CGs, music (FSB5) and Live2D character poses (the game's own Live2D runtime, l2d_dump) -> <dir>/art
 
@@ -983,7 +985,7 @@ def main():
                     help="story editor edits (gcg1.* keys win over every other text)")
     pa.add_argument("--out", default=os.path.join(d, "apk", "GCG1-1.12.1-en.apk"))
     pa.add_argument("--work", default=os.path.join(d, "apk"))
-    pa.add_argument("--skip", nargs="*", choices=["tables", "lua", "cs", "ui"], help="parts to leave Chinese")
+    pa.add_argument("--skip", nargs="*", choices=["tables", "lua", "cs", "ui", "art"], help="parts to leave Chinese")
     pa.add_argument("--no-sign", action="store_true")
     pa.add_argument("--keystore", default=os.path.join(key, "gcg1.p12"))
     pa.add_argument("--ks-pass", default=os.path.join(key, "password.txt"), help="file with the keystore password")
