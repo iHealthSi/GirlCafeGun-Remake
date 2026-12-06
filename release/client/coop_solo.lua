@@ -8,8 +8,9 @@
 -- The local server checks the run (LuaCall 9601), pays it (9602) or closes it (9603). Enemies use the solo
 -- strength rows of setting.u (HP x1/4, attack x1.5, see patch_coop_solo.py); the time limit is x1.5.
 --
--- The fight runs on the stage's co-op team (SolutionBegin + stage id), as the co-op mode did: the chosen
--- team is copied into it before the map loads (CardGroup:Copy per slot), and SingleFighting:
+-- The fight runs on a scratch co-op team (SCRATCH_TEAM, 4016): the chosen team is copied into it before the
+-- map loads (CardGroup:Copy per slot). The stage's own team (SolutionBegin + stage id, the 7th slot of the
+-- team screen, SpecialTeamId) is one the player edits and keeps, so no run writes into it. SingleFighting:
 -- InitFightingData takes every slot of the current team that holds a girl and a weapon
 -- (GameMode.MaxFightingDataCount is 6 unless the developer test count is on). With the team, the fight
 -- screens (UI_Fight, UI_HUD, UI_CutIn) open before SpawnPlayer, as Chapter.lua does.
@@ -31,6 +32,12 @@ CoopSolo.CMD_REPORT = 9604;
 CoopSolo.TIME_FACTOR = 1.5;
 CoopSolo.STRENGTH_BASE = 20000;
 CoopSolo.TEAM_SIZE = 3;
+-- The team a run fights on (a stock team id, the one PvpCommon.CheckSolutionId falls back to). Never a team id
+-- of SpecialTeamId.
+CoopSolo.SCRATCH_TEAM = 4016;
+-- Stage ids 1-12 have a team of their own in the 7th slot of the team screen: SolutionBegin + id (4001-4012,
+-- the stock co-op team ids; FormationCommon.tbTeamId lists them). Later stage ids (event stages) have none.
+CoopSolo.SPECIAL_MAX_ID = 12;
 -- The strength ids that have a solo row in setting.u (same list as patch_coop_solo.SOLO_STRENGTH).
 CoopSolo.SOLO_STRENGTH = {};
 for _, id in ipairs({ --[[SOLO_STRENGTH]] }) do CoopSolo.SOLO_STRENGTH[id] = true end
@@ -178,6 +185,8 @@ function CoopSolo.Start(view, nId, nDiff, tbBack)
 	if CoopSolo.lastTeamId then me.currentEquipSolutionId = CoopSolo.lastTeamId end
 	local formConf = Copy(conf);
 	formConf.nType = 0;
+	-- The team screen's 7th slot (patch_coop_solo.py, UI_Formation:OnOpen): this stage's own team, named like the stage.
+	formConf.CoopSoloTeamId = CoopSolo.SpecialTeamId(nId);
 	UI.CloseAndOpen('UI_Formation', nil, function() CoopSolo.Enter() end,
 		ActivitiesLogic.ActivityType.Pvp, formConf, conf.Name);
 	CheckLastLoad();
@@ -189,9 +198,17 @@ function CoopSolo.TeamId()
 	return me.currentEquipSolutionId;
 end
 
--- The stage's co-op team: the fight runs on it.
+-- The team the fight runs on (the chosen team is copied into it).
 function CoopSolo.FightTeamId(nId)
-	return PvpCommon.CheckSolutionId(Online.FightConfig.SolutionBegin + nId);
+	return PvpCommon.CheckSolutionId(CoopSolo.SCRATCH_TEAM);
+end
+
+-- The stage's own team, the 7th slot of the team screen; nil for a stage that has none.
+function CoopSolo.SpecialTeamId(nId)
+	if not nId or nId < 1 or nId > CoopSolo.SPECIAL_MAX_ID then return nil end
+	local nTeam = Online.FightConfig.SolutionBegin + nId;
+	if nTeam == CoopSolo.SCRATCH_TEAM or not FormationCommon:CheckTeamId(nTeam) then return nil end
+	return nTeam;
 end
 
 -- The chosen team into the co-op team: every slot (bTeam) or girl 1 alone. A filled slot is copied with
@@ -201,6 +218,8 @@ end
 -- 9601/9602 take the chosen team id). -> number of girls in the fight team, or nil on an error.
 function CoopSolo.SetFightTeam(nFightId, nTeamId, bTeam)
 	local nGirls = 0;
+	-- Never copy a team onto itself (the scratch team is no team of the screen; this keeps it so).
+	if nFightId == nTeamId then return 0 end
 	local ok, err = pcall(function()
 		local src = Game.EquipManager.GetEquipSolution(nTeamId);
 		local dst = Game.EquipManager.GetEquipSolution(nFightId);

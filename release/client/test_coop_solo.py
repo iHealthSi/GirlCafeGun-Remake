@@ -9,7 +9,7 @@ Lua (lupa, stub globals: any unknown global is a callable stub):
   sets the solo strength (20000 + id), starts the fight at once with time x1.5 and no team HUD, and shows no
   message box; a clear sends 9602 and the reply opens UI_MissionSuccess with the awards; a loss sends 9603 and
   opens UI_MissionFailed with tbLevelConfig; leaving the map ends the run.
-- team (three girls): the chosen team 2 is copied slot by slot into the stage's co-op team 4003 and
+- team (three girls): the chosen team 2 is copied slot by slot into the scratch co-op team 4016 and
   InitFightingData runs on it with all three girls, GameMode.IsTestFightCountOpen untouched (on, it makes
   InitFightingData skip the team for a developer test team) and no assist set (a helper left from a chapter
   stage is cleared); the fight screens open before SpawnPlayer (Chapter.lua order). Two girls: team of two.
@@ -67,6 +67,8 @@ CS = { Online = Online, Game = { GameMode = { AddBlurOptimized = function() end,
   AddCameraInverseRender = function() return { DoGradual = function() end } end } } }
 CONF = { Id = 3, Diff = 2, Name = 'Psionic Area', MapId = 4006, Vigour = 15, nLevelTime = 300, nEnemyLevel = 41,
          nMonsterStrength = 804, nCloseLevelSuppress = 0, nBaseZDL = 2980 }
+FormationCommon = { CheckTeamId = function(_, id)
+  return (id >= 4001 and id <= 4012) or id == 4016 or id == 4101 end }
 PvpCommon = {
   GetConfig = function(_, id, diff) if id == 3 and diff == 2 then return CONF end end,
   IsOpenWeek = function() return true end,
@@ -122,7 +124,7 @@ U3D = { PlayerPrefs = { GetInt = function(k, d) return PREFS[k] or d end, SetInt
 PvpClient = nil
 '''
 
-# The player's team 2: girls 3, 7 and 12. The stage's co-op team 4003 holds an old girl 9 in every slot. A slot
+# The player's team 2: girls 3, 7 and 12. The scratch co-op team 4016 holds an old girl 9 in every slot. A slot
 # copied with CardGroup:Copy takes the source girl, a cleared slot holds none. InitFightingData records the girls of
 # the current team; UI_HUD opens and SpawnPlayer calls are recorded in order.
 TEAM_HARNESS = r'''
@@ -136,7 +138,7 @@ SOL = { GetGroup = function(_, i) return TEAM[i] end }
 PVP = { [0] = Group('p0', 9), [1] = Group('p1', 9), [2] = Group('p2', 9) }
 PVPSOL = { GetGroup = function(_, i) return PVP[i] end }
 PvpCommon.UpdatePvpSolution = function(id) log.updatePvp = id; return id end
-Game.EquipManager = { GetEquipSolution = function(id) if id == 4003 then return PVPSOL end return SOL end }
+Game.EquipManager = { GetEquipSolution = function(id) if id == 4016 then return PVPSOL end return SOL end }
 AD = { destroyed = 0 }
 Game.AssistData = { OnDestroy = function() AD.destroyed = AD.destroyed + 1 end,
                     SetData = function() log.setData = true end }
@@ -515,7 +517,7 @@ local m = Map.class
 m:OnLoading({})
 m:OnEnter()
 assert(PVP[0].girl == 3 and PVP[1].girl == 7 and PVP[2].girl == 12, 'team copied into the co-op team')
-assert(log.init.team == 4003 and log.init.girls == '3,7,12' and log.init.testCount == false, 'fight on the team')
+assert(log.init.team == 4016 and log.init.girls == '3,7,12' and log.init.testCount == false, 'fight on the team')
 assert(log.inits == 1 and log.updatePvp == nil and GM.IsTestFightCountOpen == false, 'one init, no stock copy')
 assert(log.setData == nil and AD.destroyed == 1, 'no assist, a stale helper cleared')
 assert(table.concat(log.seq, ',') == 'hud,spawn', 'screens before the spawn')
@@ -524,7 +526,7 @@ m:OnPass()
 local p = log.sent[#log.sent]
 assert(p.cmd == 9602 and p.tb.nFormationId == 2, 'clear sends the chosen team')
 LuaCall.tbCMD[9602](9602, { nRet = 0, tbAward = {} })
-assert(me.currentEquipSolutionId == 4003, 'fight team current after the run')
+assert(me.currentEquipSolutionId == 4016, 'fight team current after the run')
 CoopSolo.Start({}, 3, 2)
 assert(me.currentEquipSolutionId == 2, 'team screen opens on the last team')
 return true
@@ -630,9 +632,9 @@ return true
 # A copy that fails at slot 2 (after a team run left girls 7 and 12 in the co-op team): reported, slots 2 and 3
 # emptied, so the fight is girl 1 alone and no girl of the earlier run comes back.
 SETTEAM_FAIL = r'''
-assert(CoopSolo.SetFightTeam(4003, 2, true) == 3 and PVP[1].girl == 7 and PVP[2].girl == 12, 'team run')
+assert(CoopSolo.SetFightTeam(4016, 2, true) == 3 and PVP[1].girl == 7 and PVP[2].girl == 12, 'team run')
 TEAM[1].Copy = function() error('copy boom') end
-local n = CoopSolo.SetFightTeam(4003, 2, true)
+local n = CoopSolo.SetFightTeam(4016, 2, true)
 local r = log.sent[#log.sent]
 return n == nil, PVP[0].girl, PVP[1].girl == nil and PVP[2].girl == nil, r.cmd == 9604 and r.tb.sWhere == 'fight team'
 '''
@@ -678,11 +680,43 @@ f.args[2]()
 assert(#log.sent == 2 and log.sent[2].cmd == 9601, 'Fight asks again after a refusal')
 LuaCall.tbCMD[9601](9601, { nRet = 0, nId = 3, nDiff = 2 })
 assert(FC._isOnline == false and FC._isServer == false and FC.MapId == 3 * 65536 + 2, 'fight config')
-assert(log.setIsOnline == false and me.currentEquipSolutionId == 4003, 'fight team and task 38/0')
+assert(log.setIsOnline == false and me.currentEquipSolutionId == 4016, 'fight team and task 38/0')
 assert(log.loaded[1] == 4006 and #log.loaded == 1, 'map load')
 assert(table.concat(log.pushed, ',') == 'UI_FightMode,UI_Raid,UI_LevelInfoRaid', 'stack')
 assert(log.curmap[4] == 8 and log.curmap[5] == 4006, 'SetCurrMapId')
 return CoopSolo.IsActive()
+'''
+
+# The 7th team slot of a stage (card gcg2#195): the stage's own team 4000 + id for ids 1-12, none above; the fight
+# runs on the scratch team 4016 whichever team was chosen, and a run never writes into the stage's own team.
+SLOT = r'''
+assert(CoopSolo.SpecialTeamId(3) == 4003 and CoopSolo.SpecialTeamId(1) == 4001 and CoopSolo.SpecialTeamId(12) == 4012,
+       'stage ids 1-12 have a team of their own')
+assert(CoopSolo.SpecialTeamId(13) == nil and CoopSolo.SpecialTeamId(0) == nil and CoopSolo.SpecialTeamId(nil) == nil
+       and CoopSolo.SpecialTeamId(103) == nil, 'later stage ids have none')
+assert(CoopSolo.FightTeamId(3) == 4016 and CoopSolo.FightTeamId(10) == 4016 and CoopSolo.SpecialTeamId(3) ~= 4016,
+       'the fight runs on the scratch team')
+CoopSolo.Start({}, 3, 2)
+local f = log.opened[#log.opened]
+assert(f.args[4].CoopSoloTeamId == 4003 and f.args[4].Name == CONF.Name, 'slot team in the level config')
+assert(CONF.CoopSoloTeamId == nil, 'the stage row is not changed')
+-- The player picks the stage's own team (the 7th slot): the server gets it, the fight runs on the scratch team.
+me.currentEquipSolutionId = 4003
+f.args[2]()
+local e = log.sent[#log.sent]
+assert(e.cmd == 9601 and e.tb.nFormationId == 4003, 'enter call carries the slot team')
+LuaCall.tbCMD[9601](9601, { nRet = 0, nId = 3, nDiff = 2 })
+assert(CoopSolo.run.fightTeamId == 4016 and me.currentEquipSolutionId == 4016 and CoopSolo.lastTeamId == 4003,
+       'fight on the scratch team, the slot team is the last team')
+assert(PVP[0].girl == 3 and PVP[1].girl == 7 and PVP[2].girl == 12, 'the slot team is copied into the scratch team')
+-- A copy never goes onto itself.
+local before = PVP[0].girl
+assert(CoopSolo.SetFightTeam(4016, 4016, true) == 0 and PVP[0].girl == before, 'no copy onto itself')
+-- The next Solo of the stage opens on the slot team (the team screen reads me.currentEquipSolutionId).
+CoopSolo.run = nil
+CoopSolo.Start({}, 3, 2)
+assert(me.currentEquipSolutionId == 4003, 'next Solo opens on the slot team')
+return true
 '''
 
 FIGHT = r'''
@@ -809,6 +843,86 @@ def replay_team(pvp_client, online):
     return team_runtime(pvp_client, online).execute(TEAM_RUN)
 
 
+# UI_Formation:OnOpen up to the team name loop and the choice of the first team (the part that decides the 7th slot),
+# run as the script text holds it, on a screen whose other methods are recorded.
+FORMATION_HARNESS = r'''
+view = {}
+tbFormationIcon = {}
+Sprite = function(x) return x end
+UIText = function(k) return k end
+ActivitiesLogic = { ActivityType = { Bounty = 1, Pvp = 8, Club = 3, RemakeActivity = 20, WarChessTower = 21 } }
+PvpCommon = { PvpSingleType = 1 }
+ChallengeLogic = {}
+FormationCommon = { MaxTeamCount = 6, CheckTeamId = function() return true end }
+Online = { FightConfig = { SolutionBegin = 4000 } }
+UI = { IsOpen = function() return false end, IsPoping = function() return false end, bPoping = false }
+Game = { EquipManagerLocal = { Is_GirlTest = function() return false end } }
+me = { currentEquipSolutionId = 1 }
+'''
+
+FORMATION_OPEN = r'''
+local function Open(nCurrent, conf)
+  me.currentEquipSolutionId = nCurrent
+  local calls, active = {}, {}
+  local s = setmetatable({ MaxTeamNum = 7, TeamBtnList = {} }, { __index = view })
+  for i = 1, 7 do s.TeamBtnList[i] = { gameObject = { SetActive = function(_, v) active[i] = v end } } end
+  for _, name in ipairs({ 'CheckCurMode', 'CheckPldgeType', 'SingleReset', 'InitSPTeam', 'ChangeSpTeamName',
+                          'ShowSpTeam', 'SetSprite' }) do s[name] = function() end end
+  s.DoChangeName = function(_, _, i) calls[#calls + 1] = 'name' .. tostring(i) end
+  s.SetTeamId = function(_, id) calls[#calls + 1] = 'set' .. id end
+  s.Change = function(_, id) calls[#calls + 1] = 'change' .. id end
+  s.Update = function() calls[#calls + 1] = 'update' end
+  view.OnOpen(s, nil, function() end, 8, conf, conf.Name)
+  return table.concat({ tostring(s.nLevelTeamId), tostring(s.LevelTeamName), tostring(s.MaxShowTeamNum),
+                        tostring(active[7]), tostring(s.Single), table.concat(calls, '/') }, '|')
+end
+local own = { nType = 0, Name = 'Psionic', CoopSoloTeamId = 4003 }
+local event = { nType = 0, Name = 'Darwin' }
+return Open(3, own), Open(4003, own), Open(4005, own), Open(3, event)
+'''
+
+
+def formation_segment(script):
+    """The text of UI_Formation:OnOpen from its head to the loop over the girls (a complete function)."""
+    t = text(script)
+    start = t.index('function view:OnOpen(')
+    end = t.index('\tfor _, info in pairs(self.tbLeft.tbGirl) do', start)
+    return t[start:end] + 'end\n'
+
+
+def replay_formation(script):
+    lua = LuaRuntime()
+    lua.execute(FORMATION_HARNESS)
+    lua.execute(formation_segment(script))
+    return tuple(lua.execute(FORMATION_OPEN))
+
+
+NAMES7 = 'name1/name2/name3/name4/name5/name6/name7'
+
+
+def check_formation(stock_script, patched_script):
+    # Stock: a solo stage config has no 7th slot (6 teams, slot 7 hidden); the first team is the chosen one.
+    stock = replay_formation(stock_script)
+    assert stock[0] == 'nil|nil|6|false|nil|name1/name2/name3/name4/name5/name6/change3', stock
+    patched = replay_formation(patched_script)
+    # Slot 7: the stage's team and name, 7 teams shown; opens on the chosen team 3, on the slot team after a run
+    # with it, and on team 1 (stock Change) when the last run used another stage's slot team.
+    assert patched[0] == '4003|Psionic|7|true|nil|%s/change3' % NAMES7, patched
+    assert patched[1] == '4003|Psionic|7|true|nil|%s/set4003' % NAMES7, patched
+    assert patched[2] == '4003|Psionic|7|true|nil|%s/change4005' % NAMES7, patched
+    # A stage with no slot team (event stages): as before.
+    assert patched[3] == stock[3] == 'nil|nil|6|false|nil|name1/name2/name3/name4/name5/name6/change3', patched
+    return {'stockHasNoSlot': True, 'slotShownWithName': True, 'opensOnLastTeam': True, 'eventStageUnchanged': True}
+
+
+def replay_slot(pvp_client):
+    """The stage's own team in the 7th slot; the fight runs on the scratch team."""
+    lua = runtime()
+    lua.execute(text(pvp_client))
+    lua.execute(TEAM_HARNESS)
+    return lua.execute(SLOT)
+
+
 def replay_tag(pvp_client, online, no_func):
     """Tag team on the fight team of three; no_func: ChangeLeader cannot take the Lua filter."""
     return team_runtime(pvp_client, online).execute(TAG, no_func)
@@ -886,7 +1000,10 @@ def run_scripts(stock):
     assert fight == expected, fight
     assert replay_no_answer(patched['PvpClient.lua'], patched['Online.lua']) is True
     team = check_team(patched['PvpClient.lua'], patched['Online.lua'])
-    return {'noAnswerFallbackOnce': True, 'team': team,
+    slot = check_formation(stock['UI_Formation.lua'], patched['UI_Formation.lua'])
+    assert 'gcg2 coop solo slot' in text(patched['UI_Formation.lua'])
+    assert g.SLOT_RENAME_NEW in text(patched['UI_Formation.lua'])
+    return {'noAnswerFallbackOnce': True, 'team': team, 'teamSlot': slot,
             'levelInfoStockCreateTeamCalls': 2, 'levelInfoPatchedSolo': [3, 2],
             'stockOnlineMessageBoxes': stock_fight[3], 'stockWinScreen': stock_fight[7],
             'soloStrength': fight[1], 'soloTime': fight[2], 'soloMessageBoxes': fight[3],
@@ -895,6 +1012,7 @@ def run_scripts(stock):
 
 def check_team(pvp_client, online):
     assert replay_team(pvp_client, online) is True
+    assert replay_slot(pvp_client) is True
     # (girls at InitFightingData, order, mark after the server's yes, mark after the map, team flag)
     three = replay_few_girls(pvp_client, online, 3)
     two = replay_few_girls(pvp_client, online, 2)
@@ -955,6 +1073,10 @@ def run_bundle(built):
     fight = replay_fight(s['PvpClient.lua'], s['Online.lua'])
     assert fight[1] == 20804 and fight[7] == 'UI_MissionSuccess', fight
     check_team(s['PvpClient.lua'], s['Online.lua'])
+    # UI_Formation of the bundle also holds the other recipes (gameplay fixes, duplicate guard, team names).
+    assert 'gcg2 coop solo slot' in text(s['UI_Formation.lua']) and g.SLOT_RENAME_NEW in text(s['UI_Formation.lua'])
+    slot = replay_formation(s['UI_Formation.lua'])
+    assert slot[0].startswith('4003|Psionic|7|true|nil|') and slot[1].endswith('/set4003'), slot
     return True
 
 
