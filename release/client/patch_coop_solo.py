@@ -17,8 +17,12 @@ This recipe plays a co-op stage on the phone, alone:
   at each step and a forced local start after 15 s. The new file keeps the online timing fix without them, and
   adds the solo branch: solo enemy strength, time limit x1.5, no team HUD, result through CoopSolo (LuaCall
   9602 pays the run, 9603 closes a lost one), and the fight setup (CoopSolo.InitFight: with the team, the fight
-  screens open before SpawnPlayer, as Chapter.lua; girl 1 alone after an error). The fight runs on the stage's
-  co-op team, into which CoopSolo.SetFightTeam copies the chosen team before the map loads.
+  screens open before SpawnPlayer, as Chapter.lua; girl 1 alone after an error). The fight runs on a scratch
+  co-op team (4016), into which CoopSolo.SetFightTeam copies the chosen team before the map loads.
+- UI_Formation.lua: the team screen of a solo stage gets the 7th slot that Bounty, Challenge, Club and the other modes
+  have: the stage's own team (SolutionBegin + stage id, ids 1-12 = 4001-4012), named like the stage, saved like any
+  team (card gcg2#195, Alex 2026-12-06: "a special slot per each stage for our solo mode"). A later stage id
+  (event stages) has none.
 - setting.u, skill/monsterstrength/BaseStrength (settings stage, needs the APK's IL2CPP type data): one new row
   per strength id of the co-op stages (SOLO_STRENGTH), id 20000 + id, BaseHitPoint x HP_FACTOR (1/4), Attack x
   ATTACK_FACTOR (2, Alex 2026-12-03: "let the enemies do 1.5x damage", then "lets do 2x attack"), every other
@@ -37,7 +41,7 @@ HERE = Path(__file__).resolve().parent
 MODULE = HERE / 'coop_solo.lua'
 ONLINE = HERE / 'coop_solo_online.lua'
 
-LUA_NAMES = {'Online.lua', 'PvpClient.lua', 'UI_LevelInfoRaid.lua'}
+LUA_NAMES = {'Online.lua', 'PvpClient.lua', 'UI_LevelInfoRaid.lua', 'UI_Formation.lua'}
 
 # The released diagnostic Online.lua (Remake 0.1.3 lua.u). Another text means upstream changed it: review again.
 # Hash of the text with LF line ends: the file is CRLF (raw bytes ca7dddd3...), and patch_lua.patch_script hands
@@ -63,8 +67,49 @@ JOIN_OLD = (
     '            PvpClient:TipBackHome();\n'
     '        end\n')
 JOIN_NEW = CREATE_NEW
+# Rec. of the level info: the solo run's Rec. by stage type (CoopSolo.RecPower), not one player's BaseZDL.
+POWER_OLD = '    self.txtPower.text = NumberToString(info.nBaseZDL);\n'
+POWER_NEW = '    self.txtPower.text = NumberToString(CoopSolo.RecPower(info.nBaseZDL, info.nType));\n'
 OPEN_OLD = '    self.toggleAccess.isOn = true;\nend\n'
 OPEN_NEW = '    self.toggleAccess.isOn = true;\n    CoopSolo.SetupLevelInfo(self);\nend\n'
+
+# UI_Formation: the 7th team slot of a solo stage (card gcg2#195). CoopSolo.Start puts the stage's own team id in
+# the level config (CoopSoloTeamId); the stock screen already has this slot for Bounty, Challenge, Club and the
+# other modes (TeamBtnList[7], nLevelTeamId, LevelTeamName), and the code below sets it up the same way.
+# 1. OnOpen: the slot's team, name and visibility (first branch of the mode chain).
+SLOT_MODE_OLD = (
+    '\tif nLevelType == ActivitiesLogic.ActivityType.Bounty then\n'
+    '\t\tself.nLevelTeamId = 1000 + tbLevelConfig.ActivityId;')
+SLOT_MODE_NEW = (
+    '\tif tbLevelConfig and tbLevelConfig.CoopSoloTeamId then -- gcg2 coop solo slot\n'
+    '\t\tself.nLevelTeamId = tbLevelConfig.CoopSoloTeamId;\n'
+    '\t\tself.LevelTeamName = tbLevelConfig.Name;\n'
+    '\t\tself.MaxShowTeamNum = self.MaxTeamNum;\n'
+    '\t\tself.TeamBtnList[7].gameObject:SetActive(true);\n'
+    '\telseif nLevelType == ActivitiesLogic.ActivityType.Bounty then\n'
+    '\t\tself.nLevelTeamId = 1000 + tbLevelConfig.ActivityId;')
+# 2. OnOpen: which team shows first. The stage's own team when the last run used it, else the stock Change (a team id
+# above 7 would turn into team 1).
+SLOT_OPEN_OLD = (
+    '\t\tif nLevelType == ActivitiesLogic.ActivityType.Club then\n'
+    '\t\t\tif me.currentEquipSolutionId > self.MaxShowTeamNum then')
+SLOT_OPEN_NEW = (
+    '\t\tif tbLevelConfig and tbLevelConfig.CoopSoloTeamId then -- gcg2 coop solo slot\n'
+    '\t\t\tif me.currentEquipSolutionId == self.nLevelTeamId then\n'
+    '\t\t\t\tself:SetTeamId(self.nLevelTeamId);\n'
+    '\t\t\telse\n'
+    '\t\t\t\tself:Change( me.currentEquipSolutionId );\n'
+    '\t\t\tend\n'
+    '\t\telseif nLevelType == ActivitiesLogic.ActivityType.Club then\n'
+    '\t\t\tif me.currentEquipSolutionId > self.MaxShowTeamNum then')
+# 3. After a rename of the team in the slot the screen stays on that slot (the stock code does that for Bounty only).
+SLOT_RENAME_OLD = (
+    '\t\tif self.nLevelType == ActivitiesLogic.ActivityType.Bounty and '
+    'me.currentEquipSolutionId>self.MaxShowTeamNum then')
+SLOT_RENAME_NEW = (
+    '\t\tif (self.nLevelType == ActivitiesLogic.ActivityType.Bounty or '
+    '(self.tbLevelConfig and self.tbLevelConfig.CoopSoloTeamId)) and '
+    'me.currentEquipSolutionId>self.MaxShowTeamNum then')
 
 
 def replace_one(text, old, new):
@@ -88,10 +133,16 @@ def lua_script(name, source):
     elif name == 'PvpClient.lua':
         assert 'CoopSolo' not in text
         text = text.rstrip('\n') + '\n\n' + module_text()
+    elif name == 'UI_Formation.lua':
+        assert 'gcg2 coop solo slot' not in text
+        text = replace_one(text, SLOT_MODE_OLD, SLOT_MODE_NEW)
+        text = replace_one(text, SLOT_OPEN_OLD, SLOT_OPEN_NEW)
+        text = replace_one(text, SLOT_RENAME_OLD, SLOT_RENAME_NEW)
     else:
         text = replace_one(text, CREATE_OLD, CREATE_NEW)
         text = replace_one(text, JOIN_OLD, JOIN_NEW)
         text = replace_one(text, OPEN_OLD, OPEN_NEW)
+        text = replace_one(text, POWER_OLD, POWER_NEW)
     return text.encode('utf8')
 
 

@@ -31,11 +31,37 @@ function OE.EventOf(nTime)
 	return OE.ROTATION[((nWeek - OE.FIRST_WEEK) % n) + 1], nWeek;
 end
 
+-- The week's event page (ActivityList.txt row Param[1] of the event, template 11: its missions). The event screen's
+-- Mission button opens UI_NormalActivity on that id, and a page shows only inside its own dates
+-- (NormalActivityConfig:CheckTime), so the page gets the event's week; else the button opens the first open page.
+-- The server counts these pages' missions at any date (activity-achievement-data.ts OPEN_EVENT_PAGES).
+function OE.OpenPage(nTime)
+	local list = NormalActivityConfig and NormalActivityConfig.tbActivityListConfig;
+	local tbConfig = OnlineActivities.tbConfig;
+	if type(list) ~= 'table' or type(tbConfig) ~= 'table' then return end
+	local nId, nWeek = OE.EventOf(nTime);
+	if OE.pageWeek == nWeek and OE.pageList == list then return end
+	local tb = tbConfig[nId];
+	local nPage = tb and type(tb.param) == 'table' and tb.param[1];
+	local page = nPage and list[nPage];
+	if type(page) ~= 'table' or (page.nTimeMode or 0) ~= 0 then return end
+	OE.pageWeek, OE.pageList = nWeek, list;
+	local nBegin = OE.WeekStart(nWeek);
+	page.nShowBeginTime, page.nBeginTime, page.nEndTime = nBegin, nBegin, nBegin + 7 * OE.DAY - 1;
+end
+
+-- Rec. of a solo run by stage type (CoopSolo.RecPower, coop_solo.lua); one player's BaseZDL without the solo module.
+function OE.RecPower(nBase, nType)
+	if CoopSolo and CoopSolo.RecPower then return CoopSolo.RecPower(nBase, nType) end
+	return tonumber(nBase) or 0;
+end
+
 -- Rewrites the dates of the loaded rows: the week's event open all week, every other row closed.
 function OE.Apply(nTime)
 	local tbConfig = OnlineActivities.tbConfig;
 	if not tbConfig then return end
 	nTime = nTime or GetTime();
+	OE.OpenPage(nTime);
 	local nId, nWeek = OE.EventOf(nTime);
 	if OE.appliedWeek == nWeek and OE.appliedConfig == tbConfig then return end
 	OE.appliedWeek, OE.appliedConfig = nWeek, tbConfig;
@@ -78,6 +104,7 @@ end
 
 -- The event screen's buttons: Create Team is Solo; Quick Match, its locked twin and the Public toggle are hidden.
 function OE.SoloButtons(view)
+	pcall(OE.OpenPage, GetTime());
 	pcall(function()
 		view.btnJoin.gameObject:SetActive(false);
 		view.unableJoin:SetActive(false);

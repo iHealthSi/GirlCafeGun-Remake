@@ -169,8 +169,23 @@ export function reconcileCoopSoloDay(
       changed = true;
     }
   }
+  // The daily "clear any stage" missions of the online event pages (type 125 or 258,
+  // DailyAchievementList of ActivityTemplate5; task group 18 = ACTIVITY_ACHIEVEMENT_TASK_GROUP):
+  // progress and claim mark go back to 0 at the same boundary.
+  for (const id of ONLINE_EVENT_DAILY_MISSIONS) {
+    const key = String((18 << 16) | id);
+    if ((player.taskValues[key] ?? 0) !== 0) {
+      player.taskValues[key] = 0;
+      changed = true;
+    }
+  }
   return changed;
 }
+
+/** Page 42, 51, 77, 228 and 265: missions 801, 911, 1420, 4335 and 4435. */
+export const ONLINE_EVENT_DAILY_MISSIONS: readonly number[] = [
+  801, 911, 1420, 4335, 4435,
+];
 
 export function coopOpenDifficulty(player: CoopSoloPlayer, id: number): number {
   return Math.max(1, player.taskValues[coopDifficultyTaskId(id)] ?? 0);

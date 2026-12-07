@@ -9,7 +9,7 @@ Lua (lupa, stub globals: any unknown global is a callable stub):
   sets the solo strength (20000 + id), starts the fight at once with time x1.5 and no team HUD, and shows no
   message box; a clear sends 9602 and the reply opens UI_MissionSuccess with the awards; a loss sends 9603 and
   opens UI_MissionFailed with tbLevelConfig; leaving the map ends the run.
-- team (three girls): the chosen team 2 is copied slot by slot into the stage's co-op team 4003 and
+- team (three girls): the chosen team 2 is copied slot by slot into the scratch co-op team 4016 and
   InitFightingData runs on it with all three girls, GameMode.IsTestFightCountOpen untouched (on, it makes
   InitFightingData skip the team for a developer test team) and no assist set (a helper left from a chapter
   stage is cleared); the fight screens open before SpawnPlayer (Chapter.lua order). Two girls: team of two.
@@ -66,7 +66,9 @@ Online = {
 CS = { Online = Online, Game = { GameMode = { AddBlurOptimized = function() end, GetBlur = function() return stub end,
   AddCameraInverseRender = function() return { DoGradual = function() end } end } } }
 CONF = { Id = 3, Diff = 2, Name = 'Psionic Area', MapId = 4006, Vigour = 15, nLevelTime = 300, nEnemyLevel = 41,
-         nMonsterStrength = 804, nCloseLevelSuppress = 0, nBaseZDL = 2980 }
+         nMonsterStrength = 804, nCloseLevelSuppress = 0, nBaseZDL = 2980, nType = 1 }
+FormationCommon = { CheckTeamId = function(_, id)
+  return (id >= 4001 and id <= 4012) or id == 4016 or id == 4101 end }
 PvpCommon = {
   GetConfig = function(_, id, diff) if id == 3 and diff == 2 then return CONF end end,
   IsOpenWeek = function() return true end,
@@ -122,7 +124,7 @@ U3D = { PlayerPrefs = { GetInt = function(k, d) return PREFS[k] or d end, SetInt
 PvpClient = nil
 '''
 
-# The player's team 2: girls 3, 7 and 12. The stage's co-op team 4003 holds an old girl 9 in every slot. A slot
+# The player's team 2: girls 3, 7 and 12. The scratch co-op team 4016 holds an old girl 9 in every slot. A slot
 # copied with CardGroup:Copy takes the source girl, a cleared slot holds none. InitFightingData records the girls of
 # the current team; UI_HUD opens and SpawnPlayer calls are recorded in order.
 TEAM_HARNESS = r'''
@@ -136,7 +138,7 @@ SOL = { GetGroup = function(_, i) return TEAM[i] end }
 PVP = { [0] = Group('p0', 9), [1] = Group('p1', 9), [2] = Group('p2', 9) }
 PVPSOL = { GetGroup = function(_, i) return PVP[i] end }
 PvpCommon.UpdatePvpSolution = function(id) log.updatePvp = id; return id end
-Game.EquipManager = { GetEquipSolution = function(id) if id == 4003 then return PVPSOL end return SOL end }
+Game.EquipManager = { GetEquipSolution = function(id) if id == 4016 then return PVPSOL end return SOL end }
 AD = { destroyed = 0 }
 Game.AssistData = { OnDestroy = function() AD.destroyed = AD.destroyed + 1 end,
                     SetData = function() log.setData = true end }
@@ -181,6 +183,44 @@ for i = 1, 3 do
   me.gameObject = setmetatable({}, { __index = function(_, k) if k == 'activeSelf' then return me.shown end end })
   TM[i] = me
 end
+-- What the arrival state report reads from the controller (girl 2 cannot move: stunned, stick dead).
+CS.emSpecialState = setmetatable({}, { __index = function(_, k) return k end })
+CS.Game.AimArea = { CanCast = function(bDrag, idx, kb) return not bDrag end }
+for i = 1, 3 do
+  local pc = TM[i].playerController
+  -- Girl 2 is stunned (stick dead until her skill and evade checks are ignored); girl 3 holds a stuck skill flag
+  -- (isSkill) and girl 1 a stuck can-move delegate, both set by the test where it needs them.
+  pc.CanControllerPlayer = function(_, a, b, c)
+    if a and b and c then return true end
+    if i == 2 then return false end
+    if i == 1 and pc.callCanMoves ~= nil then return false end
+    return not pc.isSkill
+  end
+  pc.IsCanMove = function() return i ~= 2 and not pc.isSkill and pc.callCanMoves == nil end
+  pc.ResetMoveSkillState = function() end
+  -- As the stock ResetState (libil2cpp 0.1.3): skill flags off, can-move / rotate / GJ flags on, moveSeepRate 1.
+  pc.ResetState = function(self)
+    self.isSkill = false; self.IsSkill = false; self.isTacticalSkill = false; self.bQTE = false
+    self.isCanMove = true; self.isCanRotate = true; self.isGJCanMove = true; self.moveSeepRate = 1
+    log.resets = (log.resets or 0) + 1
+  end
+  pc.OnlineRecoveryNormalState = function() log.recovers = (log.recovers or 0) + 1 end
+  pc.moveSeepRate = 1
+  pc.isSkill = false
+  pc.isCanMove = true
+  pc.isCanRotate = true
+  pc.isGJCanMove = true
+  pc.IsCanRotate = function() return true end
+  pc.GetIsInControlState = function() return false end
+  pc.GetIsInEvadeState = function() return false end
+  pc.IsInSpawnState = function() return false end
+  pc.HasSpecialState = function(_, e) return i == 2 and e == 'Stun' end
+  pc.GetBuffLst = function() return CsList({}) end
+  pc.ForbiddenTacticalSkill = false
+  pc.ForbiddenShot = false
+  pc.IsHide = false
+  pc.InitComplete = true
+end
 for i = 1, 3 do
   local pc = TM[i].playerController
   pc.CurrHitPoint = 1000
@@ -191,7 +231,30 @@ DMG = {}
 for i = 1, 3 do
   local tc = TM[i].transform
   if i == 2 then tc = { GetComponent = function(_, name) if name == 'SchoolBaseController' then return TM[2].playerController end end } end
-  DMG[i] = { TransController = tc, Invincible = false }
+  -- As the stock DamageCompent: Invincible is a stack counter (set true +1, false -1; get = nInvincible > 0). Skill
+  -- states (buffs): LisBuffID, DicBuffState (id -> KStateNode), TrueTime = end time here.
+  local d = { TransController = tc, nInvincible = 0, LisBuffID = CsList({}), DicBuffState = {} }
+  d.DicBuffState.get_Item = function(self, id) return self[id] end
+  d.GetStateTime = function(self, id) local n = self.DicBuffState[id]; return n and (n.TrueTime - T) or 0 end
+  d.GetStateSkillLayer = function(self, id) local n = self.DicBuffState[id]; return n and n.layers or 0 end
+  d.HasStateSkill = function(self, id) return self.DicBuffState[id] ~= nil end
+  d.AddSkillState = function(self, id, lvl, launcher, init)
+    local n = self.DicBuffState[id]
+    if n then n.layers = n.layers + 1; n.TrueTime = T + n.TotalTime; return end
+    self.DicBuffState[id] = { SkillId = id, SkillLevel = lvl, Launcher = launcher, TotalTime = 10, TrueTime = T + 10,
+                              valid = true, layers = 1 }
+    table.insert(rawget(self.LisBuffID, 'items'), id)
+  end
+  d.RemoveStateSkillEffect = function(self, id, floating)
+    self.DicBuffState[id] = nil
+    local items = rawget(self.LisBuffID, 'items')
+    for j = #items, 1, -1 do if items[j] == id then table.remove(items, j) end end
+  end
+  DMG[i] = setmetatable(d, {
+    __index = function(t, k) if k == 'Invincible' then return rawget(t, 'nInvincible') > 0 end end,
+    __newindex = function(t, k, v)
+      if k == 'Invincible' then rawset(t, 'nInvincible', rawget(t, 'nInvincible') + (v and 1 or -1)) else rawset(t, k, v) end
+    end })
 end
 CS.Game.DamageCompentList = { Instance = { ComList = CsList({ { TransController = nil }, DMG[1], DMG[2], DMG[3] }) } }
 TF = { members = CsList({ TM[1], TM[2], TM[3] }), leader = TM[1], AliveGirlCount = 3, leaderCalls = 0 }
@@ -287,6 +350,33 @@ TM[1].playerController.CurrHitPoint = 700
 tick()
 assert(TM[1].playerController.CurrHitPoint == 700, 'girl on the field keeps her damage')
 TM[1].playerController.CurrHitPoint = 1000
+assert(DMG[2].nInvincible == 1 and DMG[3].nInvincible == 1 and DMG[1].nInvincible == 0, 'one bench stack each, none on the field')
+-- Alex 2026-12-07: a boss shows up (max HP 10000 = base x rate, 8000 left): half her max HP, same share; a heal keeps
+-- only a quarter of its rise; damage stays.
+CS.emMonsterType = { Boss = 'Boss' }
+BOSS = setmetatable({ MonsterType = 'Boss', currHitPoint = 8000, HitPointRate = 1, base = 10000 },
+  { __index = function(t, k) if k == 'MaxHitPoint' then return rawget(t, 'base') * rawget(t, 'HitPointRate') end end })
+table.insert(rawget(CS.Game.DamageCompentList.Instance.ComList, 'items'), BOSS)
+tick()
+tick()
+assert(BOSS.MaxHitPoint == 5000 and BOSS.currHitPoint == 4000, 'boss HP halved, share kept')
+BOSS.currHitPoint = 4400
+tick()
+tick()
+assert(BOSS.currHitPoint == 4100, 'boss heal cut to a quarter')
+BOSS.currHitPoint = 3000
+tick()
+tick()
+assert(BOSS.currHitPoint == 3000, 'damage to the boss stays')
+local bossHp, bossHeal = nil, nil
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'boss hp' then bossHp = s.tb end
+  if s.cmd == 9604 and s.tb.sStep == 'boss heal' then bossHeal = s.tb end
+end
+assert(bossHp and bossHp.sBy == 'rate' and bossHp.nMax == 10000 and bossHp.nMaxNew == 5000 and bossHp.nHpNew == 4000,
+       'boss hp reported')
+assert(bossHeal and bossHeal.nRise == 400 and bossHeal.nCut == 300, 'boss heal reported')
+BOSS.currHitPoint = 0
 -- Something makes a benched girl the leader while girl 1 lives: the tick gives the lead back to girl 1.
 TF.leader = TM[3]
 tick()
@@ -329,6 +419,26 @@ assert(not TM[2].data.ForceAutoFight and TM[1].data.ForceAutoFight, 'centre flag
 assert(not DMG[2].Invincible and DMG[1].Invincible and DMG[3].Invincible, 'invincible flags follow the swap')
 assert(SK.banned[101] and not SK.banned[102] and SK.banned[103] and SK.fired[#SK.fired] == 1, 'her skill cast')
 assert(TF.AliveGirlCount == 3 and UIF.BgName.text == 'name:itemsort.girl12', 'next is girl 3')
+-- Arrival state report (progress / 'arrival state', after the cast tries): girl 2 is stunned, her stick reads dead.
+local st = nil
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'arrival state' and s.tb.nPhase == 1 and s.tb.nGirl == 2 then st = s.tb end
+end
+assert(st and st.nGirl == 2 and st.nSwap == 1 and st.nGirlId == 7, 'arrival state of girl 2 reported')
+assert(st.bLeader == true and st.bForce == false and st.bShown == true and st.bInv == false, 'her flags')
+assert(st.bCtl == false and st.bCtlAll == true and st.bMove == false and st.bRot == true, 'what the stick reads')
+assert(st.sSpecial == 'Stun' and st.bAim == true and st.bAimDrag == false and st.nUse == 0, 'special state, aim, skill')
+assert(st.bAnim == 'E' and st.nBuffs == 0, 'a value that cannot be read is E')
+-- Later reports (4 s, 9 s) only while she still cannot move. Girl 2 is stunned: a real crowd-control state is left alone.
+local nLate, nClean = 0, 0
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'arrival state' and s.tb.nGirl == 2 and s.tb.nPhase > 1 then nLate = nLate + 1 end
+  if s.cmd == 9604 and (s.tb.sStep == 'arrival clean' or s.tb.sStep == 'stuck') and s.tb.nGirl == 2 then nClean = nClean + 1 end
+end
+assert(nLate == 2, 'state reports at the second and third time while she cannot move')
+assert(nClean == 0 and (log.resets or 0) == 0, 'a stunned girl with no skill state left is not repaired')
+-- The private flags of the controller are in the report: the mock has none set (isSkill nil) and all three free flags.
+assert(st.sOn == '' and st.bFldMove == true and st.bFldRot == true and st.bFldGJ == true, 'private flags in the report')
 if TF.noFunc then assert(SK.moveInfo == TM[2].data.tacticalSkill2, 'dash of the new leader (by hand)') end
 T = T + 4
 tick()
@@ -338,11 +448,69 @@ assert(TF.leader == TM[2], 'no swap while it cools down')
 T = T + 4.1
 tick()
 assert(UIF.BgTime.active == false, 'cooldown over')
+-- Release 108: girl 3 was benched while her skill ran (the bench stops its RecoveryNormalState coroutine) and comes in
+-- with the skill state still on (isTacticalSkill = IsSkill, isSkill, the skill's Invincible) and can-move off: she
+-- gets the stock ResetState and RecoveryNormalState again at once, before her arrival cast, which then works.
+local pc3 = TM[3].playerController
+pc3.IsSkill = true
+pc3.isTacticalSkill = true
+pc3.isSkill = true
+pc3.Invincible = true
+pc3.isCanMove = false
+-- Her skill's own stack stayed on her damage entry (bench stack + skill stack = 2): none left when she comes in.
+DMG[3].nInvincible = 2
+-- Girl 2 (going to the bench) has three states: her own skill buff (2 layers, 6 s left of 10), an enemy debuff and a
+-- passive. Only the buff moves to girl 3, with its layers and the time it had left; it leaves girl 2.
+local own = { IsMonster = false }
+DMG[2]:AddSkillState(501, 3, own, false)
+DMG[2]:AddSkillState(501, 3, own, false)
+DMG[2].DicBuffState[501].TrueTime = T + 6
+DMG[2]:AddSkillState(502, 1, { IsMonster = true }, false)
+DMG[2]:AddSkillState(503, 1, own, false)
+DMG[2].DicBuffState[503].TotalTime = 0
+local nResets = log.resets or 0
 BTN.listener()
+assert(DMG[3].nInvincible == 0 and DMG[2].nInvincible == 1, 'stacks: none on the girl who came in, one on the bench')
+local b3 = DMG[3].DicBuffState[501]
+assert(b3 and b3.layers == 2 and b3.SkillLevel == 3 and b3.Launcher == own and math.abs(DMG[3]:GetStateTime(501) - 6) < 0.01,
+       'buff moved with layers, level, launcher and time left')
+assert(DMG[2].DicBuffState[501] == nil and DMG[2].DicBuffState[502] and DMG[2].DicBuffState[503], 'buff gone from the bench')
+assert(DMG[3].DicBuffState[502] == nil and DMG[3].DicBuffState[503] == nil, 'enemy debuff and passive stay')
+local buffs = nil
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'buffs' and s.tb.nSwap == 2 then buffs = s.tb end
+end
+assert(buffs and buffs.nStates == 3 and buffs.sMoved == '501x2@6.0' and buffs.sSkipped == '502:enemy,503:passive',
+       'buffs reported')
+assert(pc3.IsSkill == false and pc3.isSkill == false and pc3.isCanMove == true and log.resets == nResets + 1,
+       'girl 3 repaired as she comes in')
+assert((log.recovers or 0) >= 1, 'stock end of a skill run again on her')
 tick()
 assert(TF.leader == TM[3] and TM[3].transform.position == 'pos1' and not TM[2].shown and SK.fired[#SK.fired] == 2,
-       'girl 3 in')
--- Girl 3 falls: the stock OnGirlDeath makes girl 1 (benched) the leader; she comes in where girl 3 fell.
+       'girl 3 in, her arrival cast works')
+local clean = nil
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'arrival clean' and s.tb.nGirl == 3 then clean = s.tb end
+end
+assert(clean and clean.sStale == 'isTacticalSkill,isSkill,Invincible,isCanMove=false' and clean.nSwap == 2,
+       'arrival clean: what she brought back')
+-- The skill's Invincible is cleared by the stock coroutine (not by ResetState): left over in this mock.
+assert(clean.bReset == true and clean.bRecover == true and clean.sLeft == 'Invincible' and clean.bCtl == true,
+       'arrival clean: repaired, stick works')
+local first = nil
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'arrival state' and s.tb.nGirl == 3 and s.tb.nPhase == 1 then first = s.tb end
+end
+assert(first and first.bCtl == true and first.bMove == true and first.sOn == '', 'girl 3 moves at the first report')
+pc3.Invincible = false
+local nLate3 = 0
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'arrival state' and s.tb.nGirl == 3 and s.tb.nPhase > 1 then nLate3 = nLate3 + 1 end
+end
+assert(nLate3 == 0, 'no later reports once she moves')
+-- Girl 3 falls: the stock OnGirlDeath makes girl 1 (benched) the leader; she comes in where girl 3 fell. Nothing is
+-- left on her: no repair.
+nResets = log.resets
 TM[3].playerController.IsDead = true
 TF:OnGirlDeath(TM[3])
 tick()
@@ -350,13 +518,82 @@ tick()
 assert(TF.leader == TM[1] and TM[1].shown and TM[1].transform.position == 'pos1' and SK.fired[#SK.fired] == 0,
        'girl 1 rotates in')
 assert(TF.AliveGirlCount == 2, 'two girls alive')
+assert(log.resets == nResets, 'a girl with nothing left on her is not reset')
 -- The fallen girl stays out: swaps go girl 1 -> 2 -> 1.
 T = T + 30
 BTN.listener()
 assert(TF.leader == TM[2], 'girl 2')
+-- The watchdog: girl 2 on the field, stick held, she makes no step. Stunned: left alone.
+local pc2 = TM[2].playerController
+local P2 = { x = 5, y = 0, z = 5 }
+TM[2].transform.position = P2
+STICK = { x = 40, y = 0 }
+Game.FightJoystick = { GetMoveOffset = function() return STICK end }
+local function stuckReports(sStep)
+  local a = {}
+  for _, s in ipairs(log.sent) do
+    if s.cmd == 9604 and s.tb.sStep == sStep and s.tb.nGirl == 2 then a[#a + 1] = s.tb end
+  end
+  return a
+end
+nResets = log.resets
+local nRecovers = log.recovers
+tick()
+T = T + 5
+tick()
+assert(#stuckReports('stuck') == 0 and log.resets == nResets, 'a stunned girl is not repaired')
+-- Not stunned, a skill state on that nothing ends (as release 107 swap 10): after 1.5 s of a held stick with no step
+-- the stock RecoveryNormalState again, after 4 s ResetState; when she walks, 'moving again' says which step did it.
+pc2.HasSpecialState = function() return false end
+pc2.IsSkill = true
+pc2.isTacticalSkill = true
+pc2.CanControllerPlayer = function(_, a, b, c) return (a and b and c) or not pc2.IsSkill end
+T = T + 1
+tick()
+T = T + 1
+tick()
+assert(#stuckReports('stuck') == 0, 'no repair before 1.5 s')
+T = T + 0.6
+tick()
+local r = stuckReports('stuck')
+assert(#r == 1 and r[1].sDone == 'recover' and log.recovers == nRecovers + 1 and log.resets == nResets,
+       'after 1.5 s: RecoveryNormalState again')
+assert(r[1].sStale == 'isTacticalSkill' and r[1].bBusy == true and r[1].bCtl == false, 'what was on')
+T = T + 2.5
+tick()
+r = stuckReports('stuck')
+assert(#r == 2 and r[2].sDone == 'reset' and log.resets == nResets + 1 and r[2].sLeft == '' and r[2].bCtl == true,
+       'after 4 s: ResetState, stick free')
+P2.x = 5.4
+tick()
+local mv = stuckReports('moving again')
+assert(#mv == 1 and mv[1].sFixed == 'reset', 'moving again: the reset freed her')
+-- She stands still with the stick at rest: nothing is done.
+STICK = { x = 0, y = 0 }
+pc2.IsSkill = true
+T = T + 10
+tick()
+assert(#stuckReports('stuck') == 2, 'no repair while the stick is not held')
+pc2.IsSkill = false
 T = T + 30
 BTN.listener()
 assert(TF.leader == TM[1], 'girl 3 skipped')
+-- At most STATE_MAX state reports per run.
+tick()
+local function nStates()
+  local n = 0
+  for _, s in ipairs(log.sent) do
+    if s.cmd == 9604 and s.tb.sStep == 'arrival state' then n = n + 1 end
+  end
+  return n
+end
+local n1 = nStates()
+assert(n1 >= 3, 'a state report per arrival')
+CoopSolo.STATE_MAX = CoopSolo.tag.states
+T = T + 30
+BTN.listener()
+tick()
+assert(TF.leader == TM[2] and nStates() == n1, 'state reports capped')
 -- Leaving the stage ends the tag team (no tick runs on).
 m:OnLeave({})
 assert(CoopSolo.tag == nil, 'tag team ended')
@@ -407,7 +644,7 @@ local m = Map.class
 m:OnLoading({})
 m:OnEnter()
 assert(PVP[0].girl == 3 and PVP[1].girl == 7 and PVP[2].girl == 12, 'team copied into the co-op team')
-assert(log.init.team == 4003 and log.init.girls == '3,7,12' and log.init.testCount == false, 'fight on the team')
+assert(log.init.team == 4016 and log.init.girls == '3,7,12' and log.init.testCount == false, 'fight on the team')
 assert(log.inits == 1 and log.updatePvp == nil and GM.IsTestFightCountOpen == false, 'one init, no stock copy')
 assert(log.setData == nil and AD.destroyed == 1, 'no assist, a stale helper cleared')
 assert(table.concat(log.seq, ',') == 'hud,spawn', 'screens before the spawn')
@@ -416,7 +653,7 @@ m:OnPass()
 local p = log.sent[#log.sent]
 assert(p.cmd == 9602 and p.tb.nFormationId == 2, 'clear sends the chosen team')
 LuaCall.tbCMD[9602](9602, { nRet = 0, tbAward = {} })
-assert(me.currentEquipSolutionId == 4003, 'fight team current after the run')
+assert(me.currentEquipSolutionId == 4016, 'fight team current after the run')
 CoopSolo.Start({}, 3, 2)
 assert(me.currentEquipSolutionId == 2, 'team screen opens on the last team')
 return true
@@ -522,9 +759,9 @@ return true
 # A copy that fails at slot 2 (after a team run left girls 7 and 12 in the co-op team): reported, slots 2 and 3
 # emptied, so the fight is girl 1 alone and no girl of the earlier run comes back.
 SETTEAM_FAIL = r'''
-assert(CoopSolo.SetFightTeam(4003, 2, true) == 3 and PVP[1].girl == 7 and PVP[2].girl == 12, 'team run')
+assert(CoopSolo.SetFightTeam(4016, 2, true) == 3 and PVP[1].girl == 7 and PVP[2].girl == 12, 'team run')
 TEAM[1].Copy = function() error('copy boom') end
-local n = CoopSolo.SetFightTeam(4003, 2, true)
+local n = CoopSolo.SetFightTeam(4016, 2, true)
 local r = log.sent[#log.sent]
 return n == nil, PVP[0].girl, PVP[1].girl == nil and PVP[2].girl == nil, r.cmd == 9604 and r.tb.sWhere == 'fight team'
 '''
@@ -554,6 +791,15 @@ local f = log.opened[1]
 -- The player's own teams (not the locked one-girl co-op team): the stage row goes in with nType 0.
 assert(f.name == 'UI_Formation' and f.args[3] == 8 and f.args[4] ~= CONF and f.args[4].nType == 0
        and f.args[4].MapId == 4006 and f.args[4].Name == CONF.Name and f.args[5] == CONF.Name, 'team screen')
+-- Rec. of the team screen: a one-girl stage (Type 1) shows 3 x one player's BaseZDL; the stage row keeps BaseZDL.
+assert(f.args[4].nBaseZDL == 3 * 2980 and CONF.nBaseZDL == 2980, 'team screen rec power')
+assert(CoopSolo.RecPower(5810, 1) == 17430, 'rec power of a one-girl stage')
+-- A team stage (Type 2, 3P9C: White Holiday 12 Normal, BaseZDL 12000) is one player's whole team: BaseZDL.
+assert(CoopSolo.RecPower(12000, 2) == 12000, 'rec power of a team stage')
+assert(CoopSolo.RecPower(12000, nil) == 12000 and CoopSolo.RecPower(nil, 1) == 0, 'rec power without a type')
+PREFS[CoopSolo.TEAM_OFF_KEY] = 1
+assert(CoopSolo.RecPower(5810, 1) == 5810, 'rec power of girl 1 alone')
+PREFS[CoopSolo.TEAM_OFF_KEY] = nil
 assert(#log.boxes == 1 and log.boxes[1] == CoopSolo.HINT and PREFS[CoopSolo.HINT_KEY] == 1, 'assist hint')
 CoopSolo.Start({}, 3, 2)
 assert(#log.boxes == 1, 'hint once')
@@ -570,11 +816,43 @@ f.args[2]()
 assert(#log.sent == 2 and log.sent[2].cmd == 9601, 'Fight asks again after a refusal')
 LuaCall.tbCMD[9601](9601, { nRet = 0, nId = 3, nDiff = 2 })
 assert(FC._isOnline == false and FC._isServer == false and FC.MapId == 3 * 65536 + 2, 'fight config')
-assert(log.setIsOnline == false and me.currentEquipSolutionId == 4003, 'fight team and task 38/0')
+assert(log.setIsOnline == false and me.currentEquipSolutionId == 4016, 'fight team and task 38/0')
 assert(log.loaded[1] == 4006 and #log.loaded == 1, 'map load')
 assert(table.concat(log.pushed, ',') == 'UI_FightMode,UI_Raid,UI_LevelInfoRaid', 'stack')
 assert(log.curmap[4] == 8 and log.curmap[5] == 4006, 'SetCurrMapId')
 return CoopSolo.IsActive()
+'''
+
+# The 7th team slot of a stage (card gcg2#195): the stage's own team 4000 + id for ids 1-12, none above; the fight
+# runs on the scratch team 4016 whichever team was chosen, and a run never writes into the stage's own team.
+SLOT = r'''
+assert(CoopSolo.SpecialTeamId(3) == 4003 and CoopSolo.SpecialTeamId(1) == 4001 and CoopSolo.SpecialTeamId(12) == 4012,
+       'stage ids 1-12 have a team of their own')
+assert(CoopSolo.SpecialTeamId(13) == nil and CoopSolo.SpecialTeamId(0) == nil and CoopSolo.SpecialTeamId(nil) == nil
+       and CoopSolo.SpecialTeamId(103) == nil, 'later stage ids have none')
+assert(CoopSolo.FightTeamId(3) == 4016 and CoopSolo.FightTeamId(10) == 4016 and CoopSolo.SpecialTeamId(3) ~= 4016,
+       'the fight runs on the scratch team')
+CoopSolo.Start({}, 3, 2)
+local f = log.opened[#log.opened]
+assert(f.args[4].CoopSoloTeamId == 4003 and f.args[4].Name == CONF.Name, 'slot team in the level config')
+assert(CONF.CoopSoloTeamId == nil, 'the stage row is not changed')
+-- The player picks the stage's own team (the 7th slot): the server gets it, the fight runs on the scratch team.
+me.currentEquipSolutionId = 4003
+f.args[2]()
+local e = log.sent[#log.sent]
+assert(e.cmd == 9601 and e.tb.nFormationId == 4003, 'enter call carries the slot team')
+LuaCall.tbCMD[9601](9601, { nRet = 0, nId = 3, nDiff = 2 })
+assert(CoopSolo.run.fightTeamId == 4016 and me.currentEquipSolutionId == 4016 and CoopSolo.lastTeamId == 4003,
+       'fight on the scratch team, the slot team is the last team')
+assert(PVP[0].girl == 3 and PVP[1].girl == 7 and PVP[2].girl == 12, 'the slot team is copied into the scratch team')
+-- A copy never goes onto itself.
+local before = PVP[0].girl
+assert(CoopSolo.SetFightTeam(4016, 4016, true) == 0 and PVP[0].girl == before, 'no copy onto itself')
+-- The next Solo of the stage opens on the slot team (the team screen reads me.currentEquipSolutionId).
+CoopSolo.run = nil
+CoopSolo.Start({}, 3, 2)
+assert(me.currentEquipSolutionId == 4003, 'next Solo opens on the slot team')
+return true
 '''
 
 FIGHT = r'''
@@ -701,6 +979,86 @@ def replay_team(pvp_client, online):
     return team_runtime(pvp_client, online).execute(TEAM_RUN)
 
 
+# UI_Formation:OnOpen up to the team name loop and the choice of the first team (the part that decides the 7th slot),
+# run as the script text holds it, on a screen whose other methods are recorded.
+FORMATION_HARNESS = r'''
+view = {}
+tbFormationIcon = {}
+Sprite = function(x) return x end
+UIText = function(k) return k end
+ActivitiesLogic = { ActivityType = { Bounty = 1, Pvp = 8, Club = 3, RemakeActivity = 20, WarChessTower = 21 } }
+PvpCommon = { PvpSingleType = 1 }
+ChallengeLogic = {}
+FormationCommon = { MaxTeamCount = 6, CheckTeamId = function() return true end }
+Online = { FightConfig = { SolutionBegin = 4000 } }
+UI = { IsOpen = function() return false end, IsPoping = function() return false end, bPoping = false }
+Game = { EquipManagerLocal = { Is_GirlTest = function() return false end } }
+me = { currentEquipSolutionId = 1 }
+'''
+
+FORMATION_OPEN = r'''
+local function Open(nCurrent, conf)
+  me.currentEquipSolutionId = nCurrent
+  local calls, active = {}, {}
+  local s = setmetatable({ MaxTeamNum = 7, TeamBtnList = {} }, { __index = view })
+  for i = 1, 7 do s.TeamBtnList[i] = { gameObject = { SetActive = function(_, v) active[i] = v end } } end
+  for _, name in ipairs({ 'CheckCurMode', 'CheckPldgeType', 'SingleReset', 'InitSPTeam', 'ChangeSpTeamName',
+                          'ShowSpTeam', 'SetSprite' }) do s[name] = function() end end
+  s.DoChangeName = function(_, _, i) calls[#calls + 1] = 'name' .. tostring(i) end
+  s.SetTeamId = function(_, id) calls[#calls + 1] = 'set' .. id end
+  s.Change = function(_, id) calls[#calls + 1] = 'change' .. id end
+  s.Update = function() calls[#calls + 1] = 'update' end
+  view.OnOpen(s, nil, function() end, 8, conf, conf.Name)
+  return table.concat({ tostring(s.nLevelTeamId), tostring(s.LevelTeamName), tostring(s.MaxShowTeamNum),
+                        tostring(active[7]), tostring(s.Single), table.concat(calls, '/') }, '|')
+end
+local own = { nType = 0, Name = 'Psionic', CoopSoloTeamId = 4003 }
+local event = { nType = 0, Name = 'Darwin' }
+return Open(3, own), Open(4003, own), Open(4005, own), Open(3, event)
+'''
+
+
+def formation_segment(script):
+    """The text of UI_Formation:OnOpen from its head to the loop over the girls (a complete function)."""
+    t = text(script)
+    start = t.index('function view:OnOpen(')
+    end = t.index('\tfor _, info in pairs(self.tbLeft.tbGirl) do', start)
+    return t[start:end] + 'end\n'
+
+
+def replay_formation(script):
+    lua = LuaRuntime()
+    lua.execute(FORMATION_HARNESS)
+    lua.execute(formation_segment(script))
+    return tuple(lua.execute(FORMATION_OPEN))
+
+
+NAMES7 = 'name1/name2/name3/name4/name5/name6/name7'
+
+
+def check_formation(stock_script, patched_script):
+    # Stock: a solo stage config has no 7th slot (6 teams, slot 7 hidden); the first team is the chosen one.
+    stock = replay_formation(stock_script)
+    assert stock[0] == 'nil|nil|6|false|nil|name1/name2/name3/name4/name5/name6/change3', stock
+    patched = replay_formation(patched_script)
+    # Slot 7: the stage's team and name, 7 teams shown; opens on the chosen team 3, on the slot team after a run
+    # with it, and on team 1 (stock Change) when the last run used another stage's slot team.
+    assert patched[0] == '4003|Psionic|7|true|nil|%s/change3' % NAMES7, patched
+    assert patched[1] == '4003|Psionic|7|true|nil|%s/set4003' % NAMES7, patched
+    assert patched[2] == '4003|Psionic|7|true|nil|%s/change4005' % NAMES7, patched
+    # A stage with no slot team (event stages): as before.
+    assert patched[3] == stock[3] == 'nil|nil|6|false|nil|name1/name2/name3/name4/name5/name6/change3', patched
+    return {'stockHasNoSlot': True, 'slotShownWithName': True, 'opensOnLastTeam': True, 'eventStageUnchanged': True}
+
+
+def replay_slot(pvp_client):
+    """The stage's own team in the 7th slot; the fight runs on the scratch team."""
+    lua = runtime()
+    lua.execute(text(pvp_client))
+    lua.execute(TEAM_HARNESS)
+    return lua.execute(SLOT)
+
+
 def replay_tag(pvp_client, online, no_func):
     """Tag team on the fight team of three; no_func: ChangeLeader cannot take the Lua filter."""
     return team_runtime(pvp_client, online).execute(TAG, no_func)
@@ -768,6 +1126,7 @@ def run_scripts(stock):
     assert replay_level_info(stock['UI_LevelInfoRaid.lua']) == (2, 0, 0)
     assert replay_level_info(patched['UI_LevelInfoRaid.lua']) == (0, 3, 2)
     assert 'CoopSolo.SetupLevelInfo(self);' in text(patched['UI_LevelInfoRaid.lua'])
+    assert g.POWER_NEW in text(patched['UI_LevelInfoRaid.lua']) and g.POWER_OLD not in text(patched['UI_LevelInfoRaid.lua'])
     stock_fight = replay_fight(patched['PvpClient.lua'], stock['Online.lua'])
     # Stock: the diagnostic message boxes, the stock strength, the team HUD and UI_PVPSuccess.
     assert stock_fight[3] > 0 and stock_fight[1] == 804 and stock_fight[4] is True, stock_fight
@@ -778,7 +1137,10 @@ def run_scripts(stock):
     assert fight == expected, fight
     assert replay_no_answer(patched['PvpClient.lua'], patched['Online.lua']) is True
     team = check_team(patched['PvpClient.lua'], patched['Online.lua'])
-    return {'noAnswerFallbackOnce': True, 'team': team,
+    slot = check_formation(stock['UI_Formation.lua'], patched['UI_Formation.lua'])
+    assert 'gcg2 coop solo slot' in text(patched['UI_Formation.lua'])
+    assert g.SLOT_RENAME_NEW in text(patched['UI_Formation.lua'])
+    return {'noAnswerFallbackOnce': True, 'team': team, 'teamSlot': slot,
             'levelInfoStockCreateTeamCalls': 2, 'levelInfoPatchedSolo': [3, 2],
             'stockOnlineMessageBoxes': stock_fight[3], 'stockWinScreen': stock_fight[7],
             'soloStrength': fight[1], 'soloTime': fight[2], 'soloMessageBoxes': fight[3],
@@ -787,6 +1149,7 @@ def run_scripts(stock):
 
 def check_team(pvp_client, online):
     assert replay_team(pvp_client, online) is True
+    assert replay_slot(pvp_client) is True
     # (girls at InitFightingData, order, mark after the server's yes, mark after the map, team flag)
     three = replay_few_girls(pvp_client, online, 3)
     two = replay_few_girls(pvp_client, online, 2)
@@ -847,6 +1210,10 @@ def run_bundle(built):
     fight = replay_fight(s['PvpClient.lua'], s['Online.lua'])
     assert fight[1] == 20804 and fight[7] == 'UI_MissionSuccess', fight
     check_team(s['PvpClient.lua'], s['Online.lua'])
+    # UI_Formation of the bundle also holds the other recipes (gameplay fixes, duplicate guard, team names).
+    assert 'gcg2 coop solo slot' in text(s['UI_Formation.lua']) and g.SLOT_RENAME_NEW in text(s['UI_Formation.lua'])
+    slot = replay_formation(s['UI_Formation.lua'])
+    assert slot[0].startswith('4003|Psionic|7|true|nil|') and slot[1].endswith('/set4003'), slot
     return True
 
 

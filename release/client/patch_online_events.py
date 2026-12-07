@@ -31,11 +31,20 @@ LUA_NAMES = {'OnlineActivities.lua', 'UI_CoopEventInfo.lua', 'UI_CoopEventInfoSP
 # OnlineActivities.txt ids of the co-op events in play order: Darwin 2019 (3P9C, WZKC), White Holiday (3P9C),
 # Darwin 2020 (3P9C, WZKC2), Rescue Operation 1 and 2 (3P3C).
 ROTATION = (1, 3, 4, 9, 11)
+# Their mission pages (OnlineActivities.txt Param[1], ActivityList.txt ids), in ROTATION order. online_events.lua
+# OpenPage reads the id from the row; the server lists the same ids in OPEN_EVENT_PAGES (test_online_events.py).
+ONLINE_PAGES = (42, 51, 77, 228, 265)
 # Week number (OnlineEvents.WeekOf) of Monday 2026-11-30 04:00 UTC+8: row 1 opens that week.
 FIRST_WEEK = 2970
 
 STORY_OLD = 'LuaCall:CallServer(LuaCall.ApplyCompleteCoopEvent, {idx = self.curIdx}, 0)'
 STORY_NEW = 'LuaCall:CallServer(LuaCall.ApplyCompleteCoopEvent, {idx = self.curIdx, bOnline = 1}, 0)'
+
+# Rec.: the solo run's Rec. by stage type (CoopSolo.RecPower, coop_solo.lua), not one player's BaseZDL.
+COOP_POWER_OLD = '\t\tself.txtPower.text = tostring(tbLevel.nBaseZDL);\n'
+COOP_POWER_NEW = '\t\tself.txtPower.text = tostring(OnlineEvents.RecPower(tbLevel.nBaseZDL, tbLevel.nType));\n'
+RESCUE_POWER_OLD = '    self.txtPower.text = levelInfo.nBaseZDL\n'
+RESCUE_POWER_NEW = '    self.txtPower.text = tostring(OnlineEvents.RecPower(levelInfo.nBaseZDL, levelInfo.nType))\n'
 
 COOP_TAIL = r'''
 
@@ -99,9 +108,11 @@ def lua_script(name, source):
         assert "local tbClass = UI.Register('UI_CoopEventInfo');" in text
         assert 'function tbClass.onBtnClickCreat()' in text and 'function tbClass:UpdateBtn()' in text
         text = replace_one(text, STORY_OLD, STORY_NEW)
+        text = replace_one(text, COOP_POWER_OLD, COOP_POWER_NEW)
         text = text.rstrip('\n') + COOP_TAIL
     else:
         assert "local tbClass = UI.Register('UI_CoopEventInfoSP2')" in text
         assert 'function tbClass.onBtnClickCreat()' in text and 'function tbClass:UpdateBtn()' in text
+        text = replace_one(text, RESCUE_POWER_OLD, RESCUE_POWER_NEW)
         text = text.rstrip('\n') + RESCUE_TAIL
     return text.encode('utf8')
