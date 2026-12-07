@@ -218,6 +218,8 @@ function tbClass.fightStartCall()
 	Game.GameMode.instance:GameStart(nTime);
 	-- Solo with two or three girls: one girl on the field, the Support button swaps (CoopSolo.TagStart).
 	if bSolo then CoopSolo.TagStart() end
+	-- Solo: bosses get less HP and keep only part of every heal (CoopSolo.BossStart).
+	if bSolo then CoopSolo.BossStart() end
 end
 
 function tbClass:CloseOthersUI()

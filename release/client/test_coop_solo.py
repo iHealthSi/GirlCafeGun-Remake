@@ -231,7 +231,30 @@ DMG = {}
 for i = 1, 3 do
   local tc = TM[i].transform
   if i == 2 then tc = { GetComponent = function(_, name) if name == 'SchoolBaseController' then return TM[2].playerController end end } end
-  DMG[i] = { TransController = tc, Invincible = false }
+  -- As the stock DamageCompent: Invincible is a stack counter (set true +1, false -1; get = nInvincible > 0). Skill
+  -- states (buffs): LisBuffID, DicBuffState (id -> KStateNode), TrueTime = end time here.
+  local d = { TransController = tc, nInvincible = 0, LisBuffID = CsList({}), DicBuffState = {} }
+  d.DicBuffState.get_Item = function(self, id) return self[id] end
+  d.GetStateTime = function(self, id) local n = self.DicBuffState[id]; return n and (n.TrueTime - T) or 0 end
+  d.GetStateSkillLayer = function(self, id) local n = self.DicBuffState[id]; return n and n.layers or 0 end
+  d.HasStateSkill = function(self, id) return self.DicBuffState[id] ~= nil end
+  d.AddSkillState = function(self, id, lvl, launcher, init)
+    local n = self.DicBuffState[id]
+    if n then n.layers = n.layers + 1; n.TrueTime = T + n.TotalTime; return end
+    self.DicBuffState[id] = { SkillId = id, SkillLevel = lvl, Launcher = launcher, TotalTime = 10, TrueTime = T + 10,
+                              valid = true, layers = 1 }
+    table.insert(rawget(self.LisBuffID, 'items'), id)
+  end
+  d.RemoveStateSkillEffect = function(self, id, floating)
+    self.DicBuffState[id] = nil
+    local items = rawget(self.LisBuffID, 'items')
+    for j = #items, 1, -1 do if items[j] == id then table.remove(items, j) end end
+  end
+  DMG[i] = setmetatable(d, {
+    __index = function(t, k) if k == 'Invincible' then return rawget(t, 'nInvincible') > 0 end end,
+    __newindex = function(t, k, v)
+      if k == 'Invincible' then rawset(t, 'nInvincible', rawget(t, 'nInvincible') + (v and 1 or -1)) else rawset(t, k, v) end
+    end })
 end
 CS.Game.DamageCompentList = { Instance = { ComList = CsList({ { TransController = nil }, DMG[1], DMG[2], DMG[3] }) } }
 TF = { members = CsList({ TM[1], TM[2], TM[3] }), leader = TM[1], AliveGirlCount = 3, leaderCalls = 0 }
@@ -327,6 +350,33 @@ TM[1].playerController.CurrHitPoint = 700
 tick()
 assert(TM[1].playerController.CurrHitPoint == 700, 'girl on the field keeps her damage')
 TM[1].playerController.CurrHitPoint = 1000
+assert(DMG[2].nInvincible == 1 and DMG[3].nInvincible == 1 and DMG[1].nInvincible == 0, 'one bench stack each, none on the field')
+-- Alex 2026-12-07: a boss shows up (max HP 10000 = base x rate, 8000 left): half her max HP, same share; a heal keeps
+-- only a quarter of its rise; damage stays.
+CS.emMonsterType = { Boss = 'Boss' }
+BOSS = setmetatable({ MonsterType = 'Boss', currHitPoint = 8000, HitPointRate = 1, base = 10000 },
+  { __index = function(t, k) if k == 'MaxHitPoint' then return rawget(t, 'base') * rawget(t, 'HitPointRate') end end })
+table.insert(rawget(CS.Game.DamageCompentList.Instance.ComList, 'items'), BOSS)
+tick()
+tick()
+assert(BOSS.MaxHitPoint == 5000 and BOSS.currHitPoint == 4000, 'boss HP halved, share kept')
+BOSS.currHitPoint = 4400
+tick()
+tick()
+assert(BOSS.currHitPoint == 4100, 'boss heal cut to a quarter')
+BOSS.currHitPoint = 3000
+tick()
+tick()
+assert(BOSS.currHitPoint == 3000, 'damage to the boss stays')
+local bossHp, bossHeal = nil, nil
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'boss hp' then bossHp = s.tb end
+  if s.cmd == 9604 and s.tb.sStep == 'boss heal' then bossHeal = s.tb end
+end
+assert(bossHp and bossHp.sBy == 'rate' and bossHp.nMax == 10000 and bossHp.nMaxNew == 5000 and bossHp.nHpNew == 4000,
+       'boss hp reported')
+assert(bossHeal and bossHeal.nRise == 400 and bossHeal.nCut == 300, 'boss heal reported')
+BOSS.currHitPoint = 0
 -- Something makes a benched girl the leader while girl 1 lives: the tick gives the lead back to girl 1.
 TF.leader = TM[3]
 tick()
@@ -407,8 +457,31 @@ pc3.isTacticalSkill = true
 pc3.isSkill = true
 pc3.Invincible = true
 pc3.isCanMove = false
+-- Her skill's own stack stayed on her damage entry (bench stack + skill stack = 2): none left when she comes in.
+DMG[3].nInvincible = 2
+-- Girl 2 (going to the bench) has three states: her own skill buff (2 layers, 6 s left of 10), an enemy debuff and a
+-- passive. Only the buff moves to girl 3, with its layers and the time it had left; it leaves girl 2.
+local own = { IsMonster = false }
+DMG[2]:AddSkillState(501, 3, own, false)
+DMG[2]:AddSkillState(501, 3, own, false)
+DMG[2].DicBuffState[501].TrueTime = T + 6
+DMG[2]:AddSkillState(502, 1, { IsMonster = true }, false)
+DMG[2]:AddSkillState(503, 1, own, false)
+DMG[2].DicBuffState[503].TotalTime = 0
 local nResets = log.resets or 0
 BTN.listener()
+assert(DMG[3].nInvincible == 0 and DMG[2].nInvincible == 1, 'stacks: none on the girl who came in, one on the bench')
+local b3 = DMG[3].DicBuffState[501]
+assert(b3 and b3.layers == 2 and b3.SkillLevel == 3 and b3.Launcher == own and math.abs(DMG[3]:GetStateTime(501) - 6) < 0.01,
+       'buff moved with layers, level, launcher and time left')
+assert(DMG[2].DicBuffState[501] == nil and DMG[2].DicBuffState[502] and DMG[2].DicBuffState[503], 'buff gone from the bench')
+assert(DMG[3].DicBuffState[502] == nil and DMG[3].DicBuffState[503] == nil, 'enemy debuff and passive stay')
+local buffs = nil
+for _, s in ipairs(log.sent) do
+  if s.cmd == 9604 and s.tb.sStep == 'buffs' and s.tb.nSwap == 2 then buffs = s.tb end
+end
+assert(buffs and buffs.nStates == 3 and buffs.sMoved == '501x2@6.0' and buffs.sSkipped == '502:enemy,503:passive',
+       'buffs reported')
 assert(pc3.IsSkill == false and pc3.isSkill == false and pc3.isCanMove == true and log.resets == nResets + 1,
        'girl 3 repaired as she comes in')
 assert((log.recovers or 0) >= 1, 'stock end of a skill run again on her')

@@ -403,6 +403,16 @@ CoopSolo.STUCK_STEP = 0.03;
 CoopSolo.STUCK_STICK = 15;
 CoopSolo.STUCK_MAX = 20;    -- 'stuck', 'moving again' and 'arrival clean' reports per run
 CoopSolo.CAST_WAIT = 8;     -- 0.25 s waits of the arrival cast while her skill state is still on
+-- Alex 2026-12-07 (White Holiday, boss with snowmen that heal her): "coop bosses still have too much HP", "spawns
+-- snowmen that heal it for more than i can DPS". A boss (DamageCompent.MonsterType = emMonsterType.Boss) gets
+-- BOSS_HP_FACTOR of her solo-row HP when she first shows up (HitPointRate, the factor of her max HP), and keeps only
+-- BOSS_HEAL_KEEP of every HP rise (CoopSolo.BossTick, every BOSS_TICK s). Factors [INFER]: tune after a play.
+CoopSolo.BOSS_HP_FACTOR = 0.5;
+CoopSolo.BOSS_HEAL_KEEP = 0.25;
+CoopSolo.BOSS_TICK = 0.2;
+-- Buffs that move with a swap (CoopSolo.MoveBuffs): timed skill states (DamageCompent.DicBuffState, KStateNode)
+-- whose launcher is not a monster, up to BUFF_MAX_TIME s long (longer ones are passives each girl has herself).
+CoopSolo.BUFF_MAX_TIME = 120;
 
 local function Now()
 	local ok, t = pcall(function() return U3D.Time.time end);
@@ -485,10 +495,28 @@ local function CurrHp(m)
 	return ok and type(hp) == 'number' and hp or nil;
 end
 
--- Benched: invincible, her HP kept. On the field: the flag off again.
+-- DamageCompent.Invincible is a stack counter, not a flag: set_Invincible(true) adds one to nInvincible, (false)
+-- takes one off, get_Invincible = nInvincible > 0 (libil2cpp 0.1.3, 0x1609ff8 and 0x15df9f8). Until release 108 the
+-- bench wrote it like a flag, and a skill's own stack of a girl benched mid-skill was never taken off (the bench
+-- stops the coroutine that ends the skill): girls came back with a stack left and stayed invincible on the field
+-- (37 of 51 arrival reports of 2026-12-07, bInv true; Alex: "where do I get invul stacks from?"). Now the counter
+-- is written directly: 1 while benched, 0 when she comes in (her arrival cast adds its own stack as usual).
+local function SetStacks(d, n)
+	pcall(function() xlua.private_accessible(CS.Game.DamageCompent) end);
+	local ok = pcall(function() d.nInvincible = n end);
+	if ok then return end
+	-- No private access: the setter, one stack at a time (at most 8 steps).
+	for _ = 1, 8 do
+		local okGet, b = pcall(function() return d.Invincible end);
+		if not okGet or b == (n > 0) then return end
+		pcall(function() d.Invincible = n > 0 end);
+	end
+end
+
+-- Benched: invincible, her HP kept. On the field: no stack left.
 local function GuardBenched(g, bBenched)
 	local d = DamageOf(g);
-	if d then pcall(function() d.Invincible = bBenched end) end
+	if d then SetStacks(d, bBenched and 1 or 0) end
 	g.benchHp = bBenched and CurrHp(g.m) or nil;
 end
 
@@ -539,7 +567,10 @@ local function KeepBenched(tag)
 			end
 			if pos then pcall(function() g.m.transform.position = pos end) end
 			local d = DamageOf(g);
-			if d then pcall(function() if not d.Invincible then d.Invincible = true end end) end
+			if d then
+				local ok, b = pcall(function() return d.Invincible end);
+				if ok and b ~= true then SetStacks(d, 1) end
+			end
 			local hp = CurrHp(g.m);
 			if g.benchHp and hp and hp < g.benchHp then
 				local nLost = g.benchHp - hp;
@@ -630,6 +661,103 @@ local function ApplyBans(tag)
 	end
 end
 
+-- Alex 2026-12-07: "make it so that buffs transfer to new girl when I switch her, like effects from skills". The
+-- buffs of a girl are her DamageCompent's skill states: LisBuffID (ids) and DicBuffState (id -> KStateNode: SkillId,
+-- SkillLevel, TrueTime, TotalTime, valid, Launcher; libil2cpp 0.1.3). Each timed state a girl or her weapon put on
+-- (launcher not a monster: no enemy debuff moves) goes to the girl who comes in with DamageCompent.AddSkillState
+-- (SkillId, SkillLevel, Launcher, false), once per layer, with the time it had left, and is taken off the benched
+-- girl (RemoveStateSkillEffect). States the new girl already has stay hers. Returns the number moved.
+local function StateNode(d, id)
+	local ok, node = pcall(function() return d.DicBuffState:get_Item(id) end);
+	if ok and node ~= nil then return node end
+	ok, node = pcall(function() return d.DicBuffState[id] end);
+	return ok and node or nil;
+end
+
+local function MovableState(dFrom, id, node)
+	local okV, valid = pcall(function() return node.valid end);
+	if okV and valid == false then return nil, 'invalid' end
+	local okT, total = pcall(function() return node.TotalTime end);
+	if not okT or type(total) ~= 'number' or total <= 0 or total > CoopSolo.BUFF_MAX_TIME then return nil, 'passive' end
+	local okL, launcher = pcall(function() return node.Launcher end);
+	if not okL or launcher == nil then return nil, 'no launcher' end
+	local okM, bMonster = pcall(function() return launcher.IsMonster end);
+	if okM and bMonster == true then return nil, 'enemy' end
+	local okR, left = pcall(function() return dFrom:GetStateTime(id) end);
+	if not okR or type(left) ~= 'number' or left <= 0.1 then return nil, 'ended' end
+	return left, launcher;
+end
+
+-- After AddSkillState the state has its full time; TrueTime is moved so that GetStateTime reads what was left on
+-- the benched girl. Which way TrueTime counts is not known [INFER]: the move is checked and turned round if wrong.
+local function SetTimeLeft(dTo, id, left)
+	local node = StateNode(dTo, id);
+	if not node then return end
+	local okR, now = pcall(function() return dTo:GetStateTime(id) end);
+	if not okR or type(now) ~= 'number' or math.abs(now - left) < 0.05 then return end
+	local okT, t0 = pcall(function() return node.TrueTime end);
+	if not okT or type(t0) ~= 'number' then return end
+	local diff = now - left;
+	pcall(function() node.TrueTime = t0 - diff end);
+	local okC, check = pcall(function() return dTo:GetStateTime(id) end);
+	if okC and type(check) == 'number' and math.abs(check - left) > math.abs(now - left) then
+		pcall(function() node.TrueTime = t0 + diff end);
+	end
+end
+
+function CoopSolo.MoveBuffs(tag, from, to)
+	local dFrom, dTo = DamageOf(from), DamageOf(to);
+	if not dFrom or not dTo or dFrom == dTo then return 0 end
+	pcall(function() xlua.private_accessible(CS.Game.DamageCompent) end);
+	local ids = {};
+	pcall(function()
+		local list = dFrom.LisBuffID;
+		for i = 0, list.Count - 1 do ids[#ids + 1] = list[i] end
+	end);
+	local aMoved, aSkip, sErr = {}, {}, nil;
+	for _, id in ipairs(ids) do
+		local node = StateNode(dFrom, id);
+		local left, launcher = nil, nil;
+		if node then left, launcher = MovableState(dFrom, id, node) end
+		local okHas, bHas = pcall(function() return dTo:HasStateSkill(id) end);
+		if not node then
+			aSkip[#aSkip + 1] = id .. ':node';
+		elseif not left then
+			aSkip[#aSkip + 1] = id .. ':' .. tostring(launcher);
+		elseif okHas and bHas then
+			aSkip[#aSkip + 1] = id .. ':has';
+		else
+			local nLevel, nLayers = 1, 1;
+			pcall(function() nLevel = node.SkillLevel end);
+			pcall(function()
+				local n = dFrom:GetStateSkillLayer(id);
+				if type(n) == 'number' and n > 1 then nLayers = math.min(n, 10) end
+			end);
+			local ok, err = true, nil;
+			for _ = 1, nLayers do
+				ok, err = pcall(function() dTo:AddSkillState(id, nLevel, launcher, false) end);
+				if not ok then break end
+			end
+			if ok then
+				SetTimeLeft(dTo, id, left);
+				pcall(function() dFrom:RemoveStateSkillEffect(id, false) end);
+				aMoved[#aMoved + 1] = id .. 'x' .. nLayers .. '@' .. (math.floor(left * 10 + 0.5) / 10);
+			else
+				sErr = sErr or string.sub(tostring(err), 1, 160);
+			end
+		end
+	end
+	tag.buffReports = (tag.buffReports or 0) + 1;
+	if #ids > 0 and tag.buffReports <= 20 then
+		pcall(function()
+			LuaCall:CallServer(CoopSolo.CMD_REPORT, { sWhere = 'progress', sStep = 'buffs', nSwap = tag.swaps,
+				nStates = #ids, sMoved = table.concat(aMoved, ','), sSkipped = string.sub(table.concat(aSkip, ','), 1, 300),
+				sError = sErr });
+		end);
+	end
+	return #aMoved;
+end
+
 -- Girl k comes in: she stands where fromMember stood, becomes the girl the player controls, the others stay benched
 -- with their skills locked, her skill unlocked and cast; the swap cooldown starts with her skill's cooldown.
 local function Arrive(tag, k, fromMember)
@@ -667,6 +795,11 @@ local function Arrive(tag, k, fromMember)
 	-- A skill or lock state she kept from the bench is cleared before anything else (CoopSolo.ArrivalClean).
 	ok, err = pcall(function() CoopSolo.ArrivalClean(tag, k) end);
 	if not ok then Report('clean', err) end
+	-- A swap (not a fall): her buffs come with her.
+	if old ~= g and not IsDead(old.m) then
+		ok, err = pcall(function() CoopSolo.MoveBuffs(tag, old, g) end);
+		if not ok then Report('buffs', err) end
+	end
 	tag.stuck = nil;
 	-- Her skill on arrival, a moment after she is on the field (in the frame she is switched on, FireSkill did not
 	-- cast). The arrival cast is free: she gets a charge if she has none (the swap has its own timer).
@@ -1154,8 +1287,103 @@ function CoopSolo.TagStart(nTry)
 	if not ok then Report('start', err) end
 end
 
+-- Bosses of a solo run (BOSS_HP_FACTOR, BOSS_HEAL_KEEP above). HP through the boss's SchoolBaseController
+-- (SetCurrHitPoint, as for the girls) or else DamageCompent.currHitPoint; max HP = base x HitPointRate + bonus
+-- (DamageCompent.get_MaxHitPoint 0x15de0f0, unless the online max is set), so a lower rate keeps her HP share.
+local function BossKey(d)
+	local ok, h = pcall(function() return d:GetHashCode() end);
+	return ok and h or tostring(d);
+end
+
+local function BossHp(d)
+	local ok, hp = pcall(function() return d.currHitPoint end);
+	return ok and type(hp) == 'number' and hp or nil;
+end
+
+local function SetBossHp(d, n)
+	local ok = pcall(function()
+		local con = d.TransController:GetComponent('SchoolBaseController');
+		con:SetCurrHitPoint(n);
+	end);
+	if not ok then pcall(function() d.currHitPoint = n end) end
+end
+
+local function BossReport(w, t)
+	w.reports = w.reports + 1;
+	if w.reports > 12 then return end
+	t.sWhere = 'progress';
+	pcall(function() LuaCall:CallServer(CoopSolo.CMD_REPORT, t) end);
+end
+
+local function BossFirst(w, d, hp)
+	local t = { sStep = 'boss hp', nHp = hp };
+	Probe(t, 'nMax', function() return d.MaxHitPoint end);
+	Probe(t, 'nRate', function() return d.HitPointRate end);
+	local okRate = pcall(function() d.HitPointRate = d.HitPointRate * CoopSolo.BOSS_HP_FACTOR end);
+	local okMax, nMax = pcall(function() return d.MaxHitPoint end);
+	local nNew;
+	if okRate and okMax and type(t.nMax) == 'number' and type(nMax) == 'number' and nMax < t.nMax then
+		nNew = hp * nMax / t.nMax;
+		t.sBy = 'rate';
+	else
+		nNew = hp * CoopSolo.BOSS_HP_FACTOR;
+		t.sBy = 'hp';
+	end
+	nNew = math.max(1, math.floor(nNew + 0.5));
+	SetBossHp(d, nNew);
+	t.nMaxNew = okMax and nMax or 'E';
+	t.nHpNew = BossHp(d);
+	BossReport(w, t);
+	return t.nHpNew or nNew;
+end
+
+local function BossTick(w)
+	if CoopSolo.bossWatch ~= w or not CoopSolo.run then return end
+	local ok, err = pcall(function()
+		local list = CS.Game.DamageCompentList.Instance.ComList;
+		for i = 0, list.Count - 1 do
+			local d = list[i];
+			local okB, bBoss = pcall(function() return d.MonsterType == CS.emMonsterType.Boss end);
+			local hp = okB and bBoss and BossHp(d);
+			if hp and hp > 0 then
+				local key = BossKey(d);
+				local nLast = w.seen[key];
+				if not nLast then
+					w.seen[key] = BossFirst(w, d, hp);
+				elseif hp > nLast then
+					local nNew = math.floor(nLast + (hp - nLast) * CoopSolo.BOSS_HEAL_KEEP + 0.5);
+					SetBossHp(d, nNew);
+					w.cut = w.cut + (hp - nNew);
+					w.heals = w.heals + 1;
+					w.seen[key] = BossHp(d) or nNew;
+					if w.heals == 1 or w.heals % 50 == 0 then
+						BossReport(w, { sStep = 'boss heal', nHeals = w.heals, nCut = w.cut, nRise = hp - nLast,
+							nHp = w.seen[key] });
+					end
+				else
+					w.seen[key] = hp;
+				end
+			end
+		end
+	end);
+	if not ok and not w.errLogged then
+		w.errLogged = true;
+		Report('boss', err);
+	end
+	Game.Timer.Add(CoopSolo.BOSS_TICK, function() BossTick(w) end);
+end
+
+-- Fight start of every solo run (one girl or a team).
+function CoopSolo.BossStart()
+	if not CoopSolo.run then return end
+	local w = { seen = {}, heals = 0, cut = 0, reports = 0 };
+	CoopSolo.bossWatch = w;
+	Game.Timer.Add(CoopSolo.BOSS_TICK, function() BossTick(w) end);
+end
+
 local function TagEnd()
 	CoopSolo.tag = nil;
+	CoopSolo.bossWatch = nil;
 end
 
 -- No helper girl past the end of the stage; the result screen offers no friend request (stock
