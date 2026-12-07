@@ -90,6 +90,8 @@ export interface OnlineEvent {
   id: number;
   type: number;
   scoreItem: number[] | null;
+  /** ActivityList.txt page of the event's missions (OnlineActivities.txt Param[1]), 0 when none. */
+  page: number;
   coopNodes: CoopEventNode[];
   rescueNodes: RescueNode[];
   goals: Array<{ index: number; point: number; awards: BaseAward[] }>;
@@ -116,6 +118,7 @@ export class OnlineEventCatalog {
         id,
         type,
         scoreItem: score.length >= 4 ? score.slice(0, 4) : null,
+        page: numbers(row.Param)[0] ?? 0,
         coopNodes: [],
         rescueNodes: [],
         goals: goals
@@ -267,6 +270,17 @@ export function coopEventStory(
   return awards;
 }
 
+/** The fightable node of a Rescue Operation event that plays stage levelId/diff. */
+export function rescueNodeOf(
+  event: OnlineEvent,
+  levelId: number,
+  diff: number,
+): RescueNode | undefined {
+  return event.rescueNodes.find(
+    (entry) => entry.type !== 1 && entry.levelId === levelId && entry.diff === diff,
+  );
+}
+
 /**
  * A solo pass of stage levelId/diff. Applies the event's progress when the stage
  * belongs to it (NotifyFightResult for 3P9C, the node pass for Rescue
@@ -316,9 +330,7 @@ export function onlineEventPass(
     return true;
   }
   if (event.type === ONLINE_TYPE_RESCUE) {
-    const node = event.rescueNodes.find(
-      (entry) => entry.type !== 1 && entry.levelId === levelId && entry.diff === diff,
-    );
+    const node = rescueNodeOf(event, levelId, diff);
     if (!node) return false;
     const key = RESCUE_TASK.level + node.node;
     const passes = eventTask(player, RESCUE_GROUP, event.id, key);

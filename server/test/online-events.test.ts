@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 
+import { onlineClearIncrement } from "../src/game-data/activity-achievement-data.js";
 import {
   CoopSoloCatalog,
   type CoopSoloPlayer,
@@ -233,4 +234,147 @@ it("adds the ScoreItem of the stage awards and pays each score goal once", () =>
     event.goals.filter((goal) => goal.point <= 160).flatMap((g) => g.awards),
   );
   expect(coopEventGoalReward(player, event)).toEqual([]);
+});
+
+/** Progress of an event page mission (task group 18; bit 0 is the claim mark). */
+const missionProgress = (player: CoopSoloPlayer, id: number): number =>
+  (player.taskValues[String((18 << 16) | id)] ?? 0) >>> 1;
+
+const clearStats = {
+  useTime: 150,
+  kills: 40,
+  fainted: 0,
+  knockedDown: 0,
+  dashes: 0,
+};
+
+it("counts a Rescue Operation clear for the missions of its page", async () => {
+  await withRepository(async ({ repository, account }) => {
+    const week = inWeek(3);
+    await repository.enterCoopSolo(account, 19, 1, 1, week);
+    const passed = await repository.passCoopSolo(
+      account,
+      19,
+      1,
+      1,
+      () => 0.5,
+      week,
+      clearStats,
+    );
+    expect(passed.error).toBe(0);
+    // Page 228: 4335 daily clear, 4320 clear node 1, 4326 clear a node of type 2 (20 times).
+    expect(missionProgress(passed.player, 4335)).toBe(1);
+    expect(missionProgress(passed.player, 4320)).toBe(1);
+    expect(missionProgress(passed.player, 4321)).toBe(0);
+    expect(missionProgress(passed.player, 4326)).toBe(1);
+    expect(missionProgress(passed.player, 4327)).toBe(0);
+    // The other event's page does not count it.
+    expect(missionProgress(passed.player, 4435)).toBe(0);
+    expect(missionProgress(passed.player, 4420)).toBe(0);
+  });
+});
+
+it("counts a 3P9C clear for the clan-friend and kill missions", async () => {
+  await withRepository(async ({ repository, account }) => {
+    const week = inWeek(1);
+    const stage = catalog.events.get(3)!.coopNodes.find(({ level }) => level)!.level!;
+    const run = async (stats: typeof clearStats, diff = 1) => {
+      await repository.enterCoopSolo(account, stage.id, diff, 1, week);
+      return repository.passCoopSolo(
+        account,
+        stage.id,
+        diff,
+        1,
+        () => 0.5,
+        week,
+        stats,
+      );
+    };
+    const first = await run({ ...clearStats, kills: 120 });
+    expect(first.error).toBe(0);
+    // Page 51: 911 daily clear, 920 any clear (type 134), 922 kill 300 targets (type 139).
+    expect(missionProgress(first.player, 911)).toBe(1);
+    expect(missionProgress(first.player, 920)).toBe(1);
+    expect(missionProgress(first.player, 922)).toBe(120);
+    // 927 needs a state the client does not report: never counted.
+    expect(missionProgress(first.player, 927)).toBe(0);
+    const second = await run({ ...clearStats, kills: 200 });
+    expect(missionProgress(second.player, 922)).toBe(320);
+    expect(missionProgress(second.player, 920)).toBe(2);
+  });
+});
+
+it("counts a no-faint, no-knockdown, time-limit or no-dash clear only when its stats and difficulty allow", () => {
+  const config = (type: number, counts: number[]) => ({
+    group: 18,
+    id: 1,
+    previousId: 0,
+    type,
+    counts,
+    assist: [1],
+    awards: null,
+  });
+  const clear = {
+    difficulty: 3,
+    seconds: 150,
+    kills: 0,
+    fainted: 0,
+    knockedDown: 0,
+    dashes: 0,
+    rescue: null,
+  };
+  expect(onlineClearIncrement(config(131, [1, 3, 1]), clear)).toBe(1);
+  expect(onlineClearIncrement(config(131, [1, 3, 1]), { ...clear, fainted: 1 })).toBe(
+    0,
+  );
+  expect(onlineClearIncrement(config(131, [1, 4, 1]), clear)).toBe(0);
+  expect(
+    onlineClearIncrement(config(130, [1, 2, 1]), { ...clear, knockedDown: 2 }),
+  ).toBe(0);
+  expect(onlineClearIncrement(config(130, [1, 2, 1]), clear)).toBe(1);
+  expect(onlineClearIncrement(config(132, [1, 200, 3, 1]), clear)).toBe(1);
+  expect(
+    onlineClearIncrement(config(132, [1, 180, 3, 1]), { ...clear, seconds: 181 }),
+  ).toBe(0);
+  expect(onlineClearIncrement(config(132, [1, 200, 4, 1]), clear)).toBe(0);
+  expect(
+    onlineClearIncrement(config(164, [1, 0, 4, 2]), { ...clear, difficulty: 4 }),
+  ).toBe(1);
+  expect(
+    onlineClearIncrement(config(164, [1, 0, 4, 2]), {
+      ...clear,
+      difficulty: 4,
+      dashes: 3,
+    }),
+  ).toBe(0);
+  for (const type of [126, 127, 128, 129, 133, 140, 141, 144, 163, 165, 255, 257]) {
+    expect(onlineClearIncrement(config(type, [1, 2, 1]), clear)).toBe(0);
+  }
+});
+
+it("sets the daily online event missions back to 0 on a new day", async () => {
+  await withRepository(async ({ repository, edit, account }) => {
+    const week = inWeek(1);
+    const stage = catalog.events.get(3)!.coopNodes.find(({ level }) => level)!.level!;
+    await repository.enterCoopSolo(account, stage.id, 1, 1, week);
+    const passed = await repository.passCoopSolo(
+      account,
+      stage.id,
+      1,
+      1,
+      () => 0.5,
+      week,
+      clearStats,
+    );
+    expect(missionProgress(passed.player, 911)).toBe(1);
+    // A claimed daily mission loses its claim mark too.
+    await edit((player) => {
+      player.taskValues[String((18 << 16) | 911)] = 3;
+    });
+    const nextDay = week + 86_400_000;
+    const entered = await repository.enterCoopSolo(account, stage.id, 1, 1, nextDay);
+    expect(entered.player.taskValues[String((18 << 16) | 911)]).toBe(0);
+    // Missions that are not daily keep their progress.
+    expect(missionProgress(entered.player, 920)).toBe(1);
+  });
 });

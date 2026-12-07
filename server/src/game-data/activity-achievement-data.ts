@@ -770,6 +770,85 @@ export function countActivityAchievements(
   }
 }
 
+/**
+ * A won stage of this week's online event, as a solo Coordinated Attack run
+ * reports it (LuaCall 9602 sends the play time, the kill counts and the
+ * LevelAchieve counters of PackKillMonster).
+ */
+export interface OnlineEventClear {
+  /** Pvp/Levels.txt Diff of the stage: 1 Easy, 2 Normal, 3 Hard, 4 Challenge. */
+  difficulty: number;
+  seconds: number;
+  /** totalkillMonster: every enemy killed in the run. */
+  kills: number;
+  /** playerDeath: times a girl fainted. */
+  fainted: number;
+  /** breakDown: times the team was knocked down. */
+  knockedDown: number;
+  /** moveSkillCount: dashes used. */
+  dashes: number;
+  /** The Rescue Operation node cleared (RescueOperationLevels.txt NodeId and Type), else null. */
+  rescue: { node: number; type: number } | null;
+}
+
+/**
+ * How much one solo clear adds to a mission of the online event pages (text of
+ * eventmission.missionId.N; parameters from the table's missionMax, read as
+ * [count, ...]). Each qualifying clear adds 1; the mission needs counts[0].
+ * - 125, 258 daily "clear any stage" and 134 "team up with a clan member or a
+ *   friend": any clear. [INFER] House rule for 134: nobody joins offline.
+ * - 130 no knock down and 131 no girl fainted: [count, lowest difficulty, 1]
+ * - 132 within a time: [count, seconds, lowest difficulty, 1]
+ * - 164 without Dash: [count, 0, lowest difficulty, 2] [INFER] 0 = dashes allowed
+ * - 139 enemies killed in the event: adds the run's kills
+ * - 254 clear node N, 256 clear a node of type T N times: Rescue Operation
+ * Not countable alone: 126, 255, 257 (other players), 127 (event points of
+ * 3P9C), 128, 129, 133, 140, 141, 144, 163, 165 (need stats the client does
+ * not send), 921 (revive).
+ */
+export function onlineClearIncrement(
+  config: AchievementConfig,
+  clear: OnlineEventClear,
+): number {
+  const [, second = 0, third = 0] = config.counts;
+  switch (config.type) {
+    case 125:
+    case 134:
+    case 258:
+      return 1;
+    case 130:
+      return clear.knockedDown === 0 && clear.difficulty >= second ? 1 : 0;
+    case 131:
+      return clear.fainted === 0 && clear.difficulty >= second ? 1 : 0;
+    case 132:
+      return clear.seconds <= second && clear.difficulty >= third ? 1 : 0;
+    case 164:
+      return clear.dashes <= second && clear.difficulty >= third ? 1 : 0;
+    case 139:
+      return clear.kills;
+    case 254:
+      return clear.rescue?.node === second ? 1 : 0;
+    case 256:
+      return clear.rescue?.type === second ? 1 : 0;
+    default:
+      return 0;
+  }
+}
+
+/** Adds one solo clear to the missions of the event page of this week's online event. */
+export function countOnlineEventMissions(
+  player: ActivityAchievementPlayer,
+  catalog: ActivityAchievementCatalog,
+  page: number,
+  clear: OnlineEventClear,
+): void {
+  for (const achievementId of catalog.activityAchievementIds(page)) {
+    const config = catalog.achievement(ACTIVITY_ACHIEVEMENT_TASK_GROUP, achievementId);
+    if (!config) continue;
+    addAchievementCount(player, config, onlineClearIncrement(config, clear));
+  }
+}
+
 function addAchievementCount(
   player: ActivityAchievementPlayer,
   config: AchievementConfig,

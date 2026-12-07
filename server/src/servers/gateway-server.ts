@@ -5596,11 +5596,28 @@ export function createGatewayServer({
             );
             return;
           }
+          const killed =
+            typeof tbParam.tbKillMonster === "object" && tbParam.tbKillMonster !== null
+              ? (tbParam.tbKillMonster as Record<string, unknown>)
+              : {};
+          const count = (value: unknown): number => {
+            const n = Number(value);
+            return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+          };
           const result = await players.passCoopSolo(
             context.account,
             nId,
             nDiff,
             nFormationId,
+            undefined,
+            undefined,
+            {
+              useTime: count(tbParam.nUseTime),
+              kills: count(killed.totalkillMonster),
+              fainted: count(killed.playerDeath),
+              knockedDown: count(killed.breakDown),
+              dashes: count(killed.moveSkillCount),
+            },
           );
           context.player = result.player;
           const settlement = result.settlement;

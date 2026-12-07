@@ -358,6 +358,7 @@ import {
   OnlineEventCatalog,
   onlineEventPass,
   RESCUE_GROUP,
+  rescueNodeOf,
 } from "../game-data/online-events-data.js";
 import {
   chapterStarAward,
@@ -509,6 +510,7 @@ import {
   achievementProgress,
   ACTIVITY_ACHIEVEMENT_TASK_GROUP,
   ActivityAchievementCatalog,
+  countOnlineEventMissions,
   hasClaimedAchievement,
   makeAchievementTaskId,
   makeAchievementTaskValue,
@@ -972,6 +974,15 @@ export interface CoopSoloPassSettlement {
   updatedMoney: MoneyState[];
   updatedGirls: GirlState[];
   experienceUpdate: PlayerExperienceUpdate;
+}
+
+/** What LuaCall 9602 reports of a solo run (LevelManager:PackKillMonster, nUseTime); 0 when absent. */
+export interface CoopSoloStats {
+  useTime: number;
+  kills: number;
+  fainted: number;
+  knockedDown: number;
+  dashes: number;
 }
 
 /** `error` is 0 on success; a refusal carries the client error number. */
@@ -13309,6 +13320,7 @@ export class PlayerRepository {
     formationId: number,
     random: () => number = Math.random,
     now = Date.now(),
+    stats?: CoopSoloStats,
   ): Promise<CoopSoloResult> {
     let player: Player | undefined;
     let error = 0;
@@ -13361,7 +13373,29 @@ export class PlayerRepository {
       // A stage of this week's online event also moves the event on (online-events-data.ts).
       reconcileOnlineEvents(player, now);
       const onlineEvent = onlineEventCatalog().current(now);
-      if (onlineEvent) onlineEventPass(player, onlineEvent, id, diff, awards);
+      if (onlineEvent && onlineEventPass(player, onlineEvent, id, diff, awards)) {
+        // Its mission page counts the clear (activity-achievement-data.ts onlineClearIncrement).
+        const rescue =
+          onlineEvent.type === ONLINE_TYPE_RESCUE
+            ? rescueNodeOf(onlineEvent, id, diff)
+            : undefined;
+        const serverSeconds = Math.max(0, Math.round((now - run.startedAt) / 1000));
+        if (onlineEvent.page > 0)
+          countOnlineEventMissions(
+            player,
+            ActivityAchievementCatalog.loadDefault(),
+            onlineEvent.page,
+            {
+              difficulty: diff,
+              seconds: stats && stats.useTime > 0 ? stats.useTime : serverSeconds,
+              kills: stats?.kills ?? 0,
+              fainted: stats?.fainted ?? 0,
+              knockedDown: stats?.knockedDown ?? 0,
+              dashes: stats?.dashes ?? 0,
+              rescue: rescue ? { node: rescue.node, type: rescue.type } : null,
+            },
+          );
+      }
       const bonusKey = coopBonusTaskId(id);
       if (roll.dailyApplied) {
         player.taskValues[bonusKey] = (player.taskValues[bonusKey] ?? 0) + 1;
