@@ -140,6 +140,16 @@ function CoopSolo.TeamAllowed()
 	return GetPref(CoopSolo.TEAM_OFF_KEY) ~= 1;
 end
 
+-- Recommended power of a solo run. A co-op stage's BaseZDL is one player's power: one girl each, three players
+-- (the stock room checks the team total BaseZDL * 3, UI_CreateTeam:CheckZDL). A solo run brings the whole team,
+-- so the level info, the event screens and the team screen show that team total; girl 1 alone shows BaseZDL.
+-- The fight itself keeps BaseZDL (Online.lua, Game.GameMode.BaseZDL): one girl is on the field at a time.
+function CoopSolo.RecPower(nBase)
+	nBase = tonumber(nBase) or 0;
+	if CoopSolo.TeamAllowed() then return nBase * CoopSolo.TEAM_SIZE end
+	return nBase;
+end
+
 function CoopSolo.MarkLoaded()
 	if GetPref(CoopSolo.LOADING_KEY) == 1 then SetPref(CoopSolo.LOADING_KEY, 0) end
 end
@@ -185,6 +195,7 @@ function CoopSolo.Start(view, nId, nDiff, tbBack)
 	if CoopSolo.lastTeamId then me.currentEquipSolutionId = CoopSolo.lastTeamId end
 	local formConf = Copy(conf);
 	formConf.nType = 0;
+	formConf.nBaseZDL = CoopSolo.RecPower(conf.nBaseZDL);
 	-- The team screen's 7th slot (patch_coop_solo.py, UI_Formation:OnOpen): this stage's own team, named like the stage.
 	formConf.CoopSoloTeamId = CoopSolo.SpecialTeamId(nId);
 	UI.CloseAndOpen('UI_Formation', nil, function() CoopSolo.Enter() end,

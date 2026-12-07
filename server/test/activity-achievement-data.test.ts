@@ -88,9 +88,10 @@ describe("activity achievement tables", () => {
     // The event list opens an event's page with the event (event_list.lua pages), so its
     // missions must count although ActivityList.txt dates the page in 2020-2022: 61 Micro
     // Tower, 94 and 260 armed surveys 1 and 8, 27 and 262 towers 1 and 21, 230 rerun tower
-    // 303, 160 and 175 the joint events, 276 War Chess 1.
+    // 303, 160 and 175 the joint events, 276 War Chess 1; 42, 51, 77, 228 and 265 the
+    // weekly online events (online_events.lua opens the week's page).
     const shown = catalog.shownActivityIds(now, Math.floor(now / 1_000));
-    for (const id of [27, 61, 94, 160, 175, 230, 260, 262, 276]) {
+    for (const id of [27, 61, 94, 160, 175, 230, 260, 262, 276, 42, 51, 77, 228, 265]) {
       expect(catalog.activity(id)?.endTime, String(id)).toBeLessThan(now / 1_000);
       expect(catalog.activityAchievementIds(id).length, String(id)).toBeGreaterThan(0);
       expect(shown, String(id)).toContain(id);

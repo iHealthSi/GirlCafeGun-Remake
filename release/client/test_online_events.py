@@ -133,6 +133,28 @@ local s = log.solo[1]
 return c.btnJoin.active, c.toggleAccess.active, c.txtCreat.text, s.id, s.diff, s.back[2][1]
 '''
 
+# The week's event page (Mission button): row Param[1] gets the week's dates; the other rows' pages keep theirs.
+# Rec.: OnlineEvents.RecPower is CoopSolo.RecPower when the solo module is there.
+PAGE_CHECK = r'''
+for id, tb in pairs(OnlineActivities.tbConfig) do tb.param = { 40 + id, 101 } end
+NormalActivityConfig = { tbActivityListConfig = {} }
+for id = 41, 52 do
+  NormalActivityConfig.tbActivityListConfig[id] = { nTimeMode = 0, nShowBeginTime = 1577000000,
+    nBeginTime = 1577000000, nEndTime = 1578000000 }
+end
+local list = NormalActivityConfig.tbActivityListConfig
+local mon = 1795982400  -- 2026-11-30 04:00 UTC+8: event 1
+NOW = mon + 7 * 86400 + 3600  -- week of event 3
+OnlineActivities:IsOpen(3)
+local p = list[43]
+local open = p.nShowBeginTime == mon + 7 * 86400 and p.nBeginTime == p.nShowBeginTime
+  and p.nEndTime == mon + 14 * 86400 - 1
+local others = list[41].nEndTime == 1578000000 and list[44].nEndTime == 1578000000
+local plain = OnlineEvents.RecPower(5810)
+CoopSolo = { RecPower = function(n) return n * 3 end }
+return open, others, plain, OnlineEvents.RecPower(5810)
+'''
+
 # coop_solo.lua with a way back: the server's yes pushes the screens of tbBack.
 SOLO_BACK = r'''
 CoopSolo.Start({}, 3, 2, { { 'UI_FightMode' }, { 'UI_CoopEventInfo', EVENT } })
@@ -205,6 +227,10 @@ def run_scripts(stock):
     assert weeks == '11;1;3;4;9;11;1;3;11;1;1', weeks
     enter = lua.execute(ENTER_CHECK)
     assert enter == 'UI_CoopEventInfo:1;UI_CoopEventInfoSP2:9', enter
+    page = tuple(online(patched['OnlineActivities.lua']).execute(PAGE_CHECK))
+    assert page == (True, True, 5810, 17430), page
+    assert g.COOP_POWER_NEW in text(patched['UI_CoopEventInfo.lua'])
+    assert g.RESCUE_POWER_NEW in text(patched['UI_CoopEventInfoSP2.lua'])
     coop = screen(patched['UI_CoopEventInfo.lua'], COOP_SCREEN)
     assert coop == (False, False, False, 'Solo', 8, 1, 'UI_FightMode', 'UI_CoopEventInfo', True, 1), coop
     rescue = screen(patched['UI_CoopEventInfoSP2.lua'], RESCUE_SCREEN)

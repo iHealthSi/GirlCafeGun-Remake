@@ -791,6 +791,12 @@ local f = log.opened[1]
 -- The player's own teams (not the locked one-girl co-op team): the stage row goes in with nType 0.
 assert(f.name == 'UI_Formation' and f.args[3] == 8 and f.args[4] ~= CONF and f.args[4].nType == 0
        and f.args[4].MapId == 4006 and f.args[4].Name == CONF.Name and f.args[5] == CONF.Name, 'team screen')
+-- Rec. of the team screen: the team total (3 x one player's BaseZDL); the stage row itself keeps BaseZDL.
+assert(f.args[4].nBaseZDL == 3 * 2980 and CONF.nBaseZDL == 2980, 'team screen rec power')
+assert(CoopSolo.RecPower(5810) == 17430, 'rec power of a team run')
+PREFS[CoopSolo.TEAM_OFF_KEY] = 1
+assert(CoopSolo.RecPower(5810) == 5810, 'rec power of girl 1 alone')
+PREFS[CoopSolo.TEAM_OFF_KEY] = nil
 assert(#log.boxes == 1 and log.boxes[1] == CoopSolo.HINT and PREFS[CoopSolo.HINT_KEY] == 1, 'assist hint')
 CoopSolo.Start({}, 3, 2)
 assert(#log.boxes == 1, 'hint once')
@@ -1117,6 +1123,7 @@ def run_scripts(stock):
     assert replay_level_info(stock['UI_LevelInfoRaid.lua']) == (2, 0, 0)
     assert replay_level_info(patched['UI_LevelInfoRaid.lua']) == (0, 3, 2)
     assert 'CoopSolo.SetupLevelInfo(self);' in text(patched['UI_LevelInfoRaid.lua'])
+    assert g.POWER_NEW in text(patched['UI_LevelInfoRaid.lua']) and g.POWER_OLD not in text(patched['UI_LevelInfoRaid.lua'])
     stock_fight = replay_fight(patched['PvpClient.lua'], stock['Online.lua'])
     # Stock: the diagnostic message boxes, the stock strength, the team HUD and UI_PVPSuccess.
     assert stock_fight[3] > 0 and stock_fight[1] == 804 and stock_fight[4] is True, stock_fight

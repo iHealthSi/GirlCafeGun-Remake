@@ -111,6 +111,9 @@ export const OPEN_EVENT_PAGES: ReadonlySet<number> = new Set([
   // Pages the hub screens name: Concert 109, Anniversary 144, 2nd Anniversary 241
   // and 251, Railgun collab 270, joint events 160 and 175; War Chess 1 and 2.
   109, 144, 241, 251, 270, 160, 175, 276, 285,
+  // OnlineActivities.txt Param[1] of the weekly online events (online-events-data.ts
+  // ONLINE_EVENT_ROTATION 1, 3, 4, 9, 11): online_events.lua opens the week's page.
+  42, 51, 77, 228, 265,
 ]);
 
 /** One line of SodukuActivity.txt: Index 0 is the final gift, 1.. are the lines. */

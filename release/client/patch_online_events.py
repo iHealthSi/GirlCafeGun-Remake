@@ -37,6 +37,12 @@ FIRST_WEEK = 2970
 STORY_OLD = 'LuaCall:CallServer(LuaCall.ApplyCompleteCoopEvent, {idx = self.curIdx}, 0)'
 STORY_NEW = 'LuaCall:CallServer(LuaCall.ApplyCompleteCoopEvent, {idx = self.curIdx, bOnline = 1}, 0)'
 
+# Rec.: the team total of a solo run (CoopSolo.RecPower, coop_solo.lua), not one player's BaseZDL.
+COOP_POWER_OLD = '\t\tself.txtPower.text = tostring(tbLevel.nBaseZDL);\n'
+COOP_POWER_NEW = '\t\tself.txtPower.text = tostring(OnlineEvents.RecPower(tbLevel.nBaseZDL));\n'
+RESCUE_POWER_OLD = '    self.txtPower.text = levelInfo.nBaseZDL\n'
+RESCUE_POWER_NEW = '    self.txtPower.text = tostring(OnlineEvents.RecPower(levelInfo.nBaseZDL))\n'
+
 COOP_TAIL = r'''
 
 -- ==================================================================== solo (gcg2#185, patch_online_events.py)
@@ -99,9 +105,11 @@ def lua_script(name, source):
         assert "local tbClass = UI.Register('UI_CoopEventInfo');" in text
         assert 'function tbClass.onBtnClickCreat()' in text and 'function tbClass:UpdateBtn()' in text
         text = replace_one(text, STORY_OLD, STORY_NEW)
+        text = replace_one(text, COOP_POWER_OLD, COOP_POWER_NEW)
         text = text.rstrip('\n') + COOP_TAIL
     else:
         assert "local tbClass = UI.Register('UI_CoopEventInfoSP2')" in text
         assert 'function tbClass.onBtnClickCreat()' in text and 'function tbClass:UpdateBtn()' in text
+        text = replace_one(text, RESCUE_POWER_OLD, RESCUE_POWER_NEW)
         text = text.rstrip('\n') + RESCUE_TAIL
     return text.encode('utf8')

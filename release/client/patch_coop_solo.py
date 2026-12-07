@@ -67,6 +67,9 @@ JOIN_OLD = (
     '            PvpClient:TipBackHome();\n'
     '        end\n')
 JOIN_NEW = CREATE_NEW
+# Rec. of the level info: the team total of a solo run (CoopSolo.RecPower), not one player's BaseZDL.
+POWER_OLD = '    self.txtPower.text = NumberToString(info.nBaseZDL);\n'
+POWER_NEW = '    self.txtPower.text = NumberToString(CoopSolo.RecPower(info.nBaseZDL));\n'
 OPEN_OLD = '    self.toggleAccess.isOn = true;\nend\n'
 OPEN_NEW = '    self.toggleAccess.isOn = true;\n    CoopSolo.SetupLevelInfo(self);\nend\n'
 
@@ -139,6 +142,7 @@ def lua_script(name, source):
         text = replace_one(text, CREATE_OLD, CREATE_NEW)
         text = replace_one(text, JOIN_OLD, JOIN_NEW)
         text = replace_one(text, OPEN_OLD, OPEN_NEW)
+        text = replace_one(text, POWER_OLD, POWER_NEW)
     return text.encode('utf8')
 
 
