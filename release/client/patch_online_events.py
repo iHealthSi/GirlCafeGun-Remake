@@ -31,6 +31,9 @@ LUA_NAMES = {'OnlineActivities.lua', 'UI_CoopEventInfo.lua', 'UI_CoopEventInfoSP
 # OnlineActivities.txt ids of the co-op events in play order: Darwin 2019 (3P9C, WZKC), White Holiday (3P9C),
 # Darwin 2020 (3P9C, WZKC2), Rescue Operation 1 and 2 (3P3C).
 ROTATION = (1, 3, 4, 9, 11)
+# Their mission pages (OnlineActivities.txt Param[1], ActivityList.txt ids), in ROTATION order. online_events.lua
+# OpenPage reads the id from the row; the server lists the same ids in OPEN_EVENT_PAGES (test_online_events.py).
+ONLINE_PAGES = (42, 51, 77, 228, 265)
 # Week number (OnlineEvents.WeekOf) of Monday 2026-11-30 04:00 UTC+8: row 1 opens that week.
 FIRST_WEEK = 2970
 

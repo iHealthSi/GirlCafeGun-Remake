@@ -911,6 +911,9 @@ def run_pages(module_source, scripts, texts, rows):
         assert result[entry].startswith('/'.join('%d+' % p for p in pages)), (entry, result[entry])
     server = server_open_pages()
     if server is not None:
+        # The weekly online events open their own page (online_events.lua OpenPage), not the event list.
+        import patch_online_events
+        server = server - set(patch_online_events.ONLINE_PAGES)
         assert server == listed - missing, ('server OPEN_EVENT_PAGES must equal the client pages',
                                             sorted(server - listed), sorted((listed - missing) - server))
     return {'eventPagesOpenWithTheirEvent': len(listed - missing), 'pagesMissingFromActivityList': sorted(missing),

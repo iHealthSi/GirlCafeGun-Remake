@@ -238,6 +238,9 @@ def run_scripts(stock):
     back = solo_back()
     assert back == ('UI_FightMode,UI_CoopEventInfo', 4006), back
     assert server_rotation() == (g.ROTATION, g.FIRST_WEEK), (server_rotation(), g.ROTATION, g.FIRST_WEEK)
+    import test_event_list
+    server_pages = test_event_list.server_open_pages()
+    assert server_pages is None or set(g.ONLINE_PAGES) <= server_pages, ('server OPEN_EVENT_PAGES', g.ONLINE_PAGES)
     return {'weeks': weeks, 'tileTap': enter, 'coopScreen': list(coop), 'rescueScreen': list(rescue),
             'soloWayBack': back[0], 'serverRotationMatches': True}
 
