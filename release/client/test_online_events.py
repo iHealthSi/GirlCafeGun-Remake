@@ -150,9 +150,9 @@ local p = list[43]
 local open = p.nShowBeginTime == mon + 7 * 86400 and p.nBeginTime == p.nShowBeginTime
   and p.nEndTime == mon + 14 * 86400 - 1
 local others = list[41].nEndTime == 1578000000 and list[44].nEndTime == 1578000000
-local plain = OnlineEvents.RecPower(5810)
-CoopSolo = { RecPower = function(n) return n * 3 end }
-return open, others, plain, OnlineEvents.RecPower(5810)
+local plain = OnlineEvents.RecPower(5810, 1)
+CoopSolo = { RecPower = function(n, t) return t == 1 and n * 3 or n end }
+return open, others, plain, OnlineEvents.RecPower(5810, 1), OnlineEvents.RecPower(12000, 2)
 '''
 
 # coop_solo.lua with a way back: the server's yes pushes the screens of tbBack.
@@ -228,7 +228,7 @@ def run_scripts(stock):
     enter = lua.execute(ENTER_CHECK)
     assert enter == 'UI_CoopEventInfo:1;UI_CoopEventInfoSP2:9', enter
     page = tuple(online(patched['OnlineActivities.lua']).execute(PAGE_CHECK))
-    assert page == (True, True, 5810, 17430), page
+    assert page == (True, True, 5810, 17430, 12000), page
     assert g.COOP_POWER_NEW in text(patched['UI_CoopEventInfo.lua'])
     assert g.RESCUE_POWER_NEW in text(patched['UI_CoopEventInfoSP2.lua'])
     coop = screen(patched['UI_CoopEventInfo.lua'], COOP_SCREEN)

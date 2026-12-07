@@ -40,11 +40,11 @@ FIRST_WEEK = 2970
 STORY_OLD = 'LuaCall:CallServer(LuaCall.ApplyCompleteCoopEvent, {idx = self.curIdx}, 0)'
 STORY_NEW = 'LuaCall:CallServer(LuaCall.ApplyCompleteCoopEvent, {idx = self.curIdx, bOnline = 1}, 0)'
 
-# Rec.: the team total of a solo run (CoopSolo.RecPower, coop_solo.lua), not one player's BaseZDL.
+# Rec.: the solo run's Rec. by stage type (CoopSolo.RecPower, coop_solo.lua), not one player's BaseZDL.
 COOP_POWER_OLD = '\t\tself.txtPower.text = tostring(tbLevel.nBaseZDL);\n'
-COOP_POWER_NEW = '\t\tself.txtPower.text = tostring(OnlineEvents.RecPower(tbLevel.nBaseZDL));\n'
+COOP_POWER_NEW = '\t\tself.txtPower.text = tostring(OnlineEvents.RecPower(tbLevel.nBaseZDL, tbLevel.nType));\n'
 RESCUE_POWER_OLD = '    self.txtPower.text = levelInfo.nBaseZDL\n'
-RESCUE_POWER_NEW = '    self.txtPower.text = tostring(OnlineEvents.RecPower(levelInfo.nBaseZDL))\n'
+RESCUE_POWER_NEW = '    self.txtPower.text = tostring(OnlineEvents.RecPower(levelInfo.nBaseZDL, levelInfo.nType))\n'
 
 COOP_TAIL = r'''
 

@@ -50,9 +50,9 @@ function OE.OpenPage(nTime)
 	page.nShowBeginTime, page.nBeginTime, page.nEndTime = nBegin, nBegin, nBegin + 7 * OE.DAY - 1;
 end
 
--- Rec. of a solo run: the team total (coop_solo.lua); one player's BaseZDL without the solo module.
-function OE.RecPower(nBase)
-	if CoopSolo and CoopSolo.RecPower then return CoopSolo.RecPower(nBase) end
+-- Rec. of a solo run by stage type (CoopSolo.RecPower, coop_solo.lua); one player's BaseZDL without the solo module.
+function OE.RecPower(nBase, nType)
+	if CoopSolo and CoopSolo.RecPower then return CoopSolo.RecPower(nBase, nType) end
 	return tonumber(nBase) or 0;
 end
 

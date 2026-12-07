@@ -66,7 +66,7 @@ Online = {
 CS = { Online = Online, Game = { GameMode = { AddBlurOptimized = function() end, GetBlur = function() return stub end,
   AddCameraInverseRender = function() return { DoGradual = function() end } end } } }
 CONF = { Id = 3, Diff = 2, Name = 'Psionic Area', MapId = 4006, Vigour = 15, nLevelTime = 300, nEnemyLevel = 41,
-         nMonsterStrength = 804, nCloseLevelSuppress = 0, nBaseZDL = 2980 }
+         nMonsterStrength = 804, nCloseLevelSuppress = 0, nBaseZDL = 2980, nType = 1 }
 FormationCommon = { CheckTeamId = function(_, id)
   return (id >= 4001 and id <= 4012) or id == 4016 or id == 4101 end }
 PvpCommon = {
@@ -791,11 +791,14 @@ local f = log.opened[1]
 -- The player's own teams (not the locked one-girl co-op team): the stage row goes in with nType 0.
 assert(f.name == 'UI_Formation' and f.args[3] == 8 and f.args[4] ~= CONF and f.args[4].nType == 0
        and f.args[4].MapId == 4006 and f.args[4].Name == CONF.Name and f.args[5] == CONF.Name, 'team screen')
--- Rec. of the team screen: the team total (3 x one player's BaseZDL); the stage row itself keeps BaseZDL.
+-- Rec. of the team screen: a one-girl stage (Type 1) shows 3 x one player's BaseZDL; the stage row keeps BaseZDL.
 assert(f.args[4].nBaseZDL == 3 * 2980 and CONF.nBaseZDL == 2980, 'team screen rec power')
-assert(CoopSolo.RecPower(5810) == 17430, 'rec power of a team run')
+assert(CoopSolo.RecPower(5810, 1) == 17430, 'rec power of a one-girl stage')
+-- A team stage (Type 2, 3P9C: White Holiday 12 Normal, BaseZDL 12000) is one player's whole team: BaseZDL.
+assert(CoopSolo.RecPower(12000, 2) == 12000, 'rec power of a team stage')
+assert(CoopSolo.RecPower(12000, nil) == 12000 and CoopSolo.RecPower(nil, 1) == 0, 'rec power without a type')
 PREFS[CoopSolo.TEAM_OFF_KEY] = 1
-assert(CoopSolo.RecPower(5810) == 5810, 'rec power of girl 1 alone')
+assert(CoopSolo.RecPower(5810, 1) == 5810, 'rec power of girl 1 alone')
 PREFS[CoopSolo.TEAM_OFF_KEY] = nil
 assert(#log.boxes == 1 and log.boxes[1] == CoopSolo.HINT and PREFS[CoopSolo.HINT_KEY] == 1, 'assist hint')
 CoopSolo.Start({}, 3, 2)

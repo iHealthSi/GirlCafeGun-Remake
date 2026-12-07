@@ -67,9 +67,9 @@ JOIN_OLD = (
     '            PvpClient:TipBackHome();\n'
     '        end\n')
 JOIN_NEW = CREATE_NEW
-# Rec. of the level info: the team total of a solo run (CoopSolo.RecPower), not one player's BaseZDL.
+# Rec. of the level info: the solo run's Rec. by stage type (CoopSolo.RecPower), not one player's BaseZDL.
 POWER_OLD = '    self.txtPower.text = NumberToString(info.nBaseZDL);\n'
-POWER_NEW = '    self.txtPower.text = NumberToString(CoopSolo.RecPower(info.nBaseZDL));\n'
+POWER_NEW = '    self.txtPower.text = NumberToString(CoopSolo.RecPower(info.nBaseZDL, info.nType));\n'
 OPEN_OLD = '    self.toggleAccess.isOn = true;\nend\n'
 OPEN_NEW = '    self.toggleAccess.isOn = true;\n    CoopSolo.SetupLevelInfo(self);\nend\n'
 

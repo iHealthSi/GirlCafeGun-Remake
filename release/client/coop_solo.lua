@@ -140,13 +140,17 @@ function CoopSolo.TeamAllowed()
 	return GetPref(CoopSolo.TEAM_OFF_KEY) ~= 1;
 end
 
--- Recommended power of a solo run. A co-op stage's BaseZDL is one player's power: one girl each, three players
--- (the stock room checks the team total BaseZDL * 3, UI_CreateTeam:CheckZDL). A solo run brings the whole team,
--- so the level info, the event screens and the team screen show that team total; girl 1 alone shows BaseZDL.
--- The fight itself keeps BaseZDL (Online.lua, Game.GameMode.BaseZDL): one girl is on the field at a time.
-function CoopSolo.RecPower(nBase)
+-- Recommended power of a solo run, in the same unit as the team power of the team screen (the team total).
+-- Pvp/Levels.txt Type (nType): 1 = 3P3C, one girl per player: BaseZDL is one girl's power (the stock room checks
+-- the room total BaseZDL * 3, UI_CreateTeam:CheckZDL), and a solo run brings three girls: BaseZDL * 3 (girl 1
+-- alone: BaseZDL). 2 = 3P9C, three girls per player: BaseZDL is already one player's whole team: BaseZDL.
+-- Other types: BaseZDL. The fight keeps BaseZDL (Online.lua, Game.GameMode.BaseZDL).
+CoopSolo.ONE_GIRL_TYPE = 1;
+function CoopSolo.RecPower(nBase, nType)
 	nBase = tonumber(nBase) or 0;
-	if CoopSolo.TeamAllowed() then return nBase * CoopSolo.TEAM_SIZE end
+	if tonumber(nType) == CoopSolo.ONE_GIRL_TYPE and CoopSolo.TeamAllowed() then
+		return nBase * CoopSolo.TEAM_SIZE;
+	end
 	return nBase;
 end
 
@@ -195,7 +199,7 @@ function CoopSolo.Start(view, nId, nDiff, tbBack)
 	if CoopSolo.lastTeamId then me.currentEquipSolutionId = CoopSolo.lastTeamId end
 	local formConf = Copy(conf);
 	formConf.nType = 0;
-	formConf.nBaseZDL = CoopSolo.RecPower(conf.nBaseZDL);
+	formConf.nBaseZDL = CoopSolo.RecPower(conf.nBaseZDL, conf.nType);
 	-- The team screen's 7th slot (patch_coop_solo.py, UI_Formation:OnOpen): this stage's own team, named like the stage.
 	formConf.CoopSoloTeamId = CoopSolo.SpecialTeamId(nId);
 	UI.CloseAndOpen('UI_Formation', nil, function() CoopSolo.Enter() end,
