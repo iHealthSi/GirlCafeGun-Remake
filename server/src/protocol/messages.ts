@@ -20,6 +20,7 @@ import type {
 import { completeHouseRooms } from "../game-data/house-data.js";
 import type { AppConfig } from "../config.js";
 import type { CafePet } from "../game-data/cafe-pets.js";
+import type { TowerPet } from "../game-data/tower-pet-data.js";
 import { weaponPassiveSkills } from "../game-data/weapon-skill-data.js";
 import { oathCardSkills } from "../game-data/oath-card-skill-data.js";
 import type {
@@ -375,7 +376,34 @@ export function makeLive2DHXNotification(active: boolean): Buffer {
 }
 
 /**
- * Encodes the login-time PhoneMsgNtf consumed by Game.PhoneMsgMgr.
+ * gsproto PetInfo: 1 petunique, 2 templateid, 3 level, 4 exp, 5 skilllist
+ * (MiniSkill 1 skillid, 2 skilllevel), 6 weaponstatus, 7 talentpoint.
+ */
+function makeTowerPetInfo(pet: TowerPet): Buffer {
+  return Buffer.concat([
+    fieldVarint(1, pet.guid),
+    fieldVarint(2, pet.template),
+    fieldVarint(3, pet.level),
+    fieldVarint(4, pet.exp),
+    ...pet.skills.map((skill) =>
+      fieldBytes(
+        5,
+        Buffer.concat([fieldVarint(1, skill.id), fieldVarint(2, skill.level)]),
+      ),
+    ),
+    fieldVarint(6, pet.weapon),
+    fieldVarint(7, pet.talent),
+  ]);
+}
+
+/** PetUpdateNtf (pf 1063, Game.PetMgr.PetDataUpdateNtf): repeated PetInfo in field 1. */
+export function makeTowerPetUpdateNotification(pets: readonly TowerPet[]): Buffer {
+  return Buffer.concat(pets.map((pet) => fieldBytes(1, makeTowerPetInfo(pet))));
+}
+
+/**
+ * Encodes the login-time PhoneMsgNtf consumed by Game.PhoneMsgMgr. Its field 3
+ * (petlist) fills Game.PetMgr (PetMgr.PetMsgData): the node towers' partners.
  */
 export function makePhoneMessageNotification(player: Player): Buffer {
   const byInitiator = new Map<number, typeof player.phone.letters>();
@@ -398,6 +426,7 @@ export function makePhoneMessageNotification(player: Player): Buffer {
 
   return Buffer.concat([
     ...moments,
+    ...(player.towerPets ?? []).map((pet) => fieldBytes(3, makeTowerPetInfo(pet))),
     ...[...byInitiator.entries()].map(([initiator, topics]) => {
       const latestCreateTime = Math.max(
         player.registerTime,

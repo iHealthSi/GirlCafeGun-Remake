@@ -30,6 +30,7 @@ import {
   eventTowerErrorReply,
   parseEventTowerCall,
 } from "../game-data/event-tower-data.js";
+import { TowerPetCatalog, parseTowerPetCall } from "../game-data/tower-pet-data.js";
 import {
   AnniversaryCatalog,
   anniversaryErrorReply,
@@ -171,6 +172,7 @@ import {
   makeLive2DHXNotification,
   makeMoneyUpdateNotification,
   makePhoneMessageNotification,
+  makeTowerPetUpdateNotification,
   makeServerLuaCall,
   makeTaskValueSync,
   makeVerifyResponse,
@@ -773,6 +775,10 @@ export function createGatewayServer({
   if (!EventTowerCatalog.tryLoadDefault())
     logger.warn("event_tower.tables_unavailable", {
       message: String(EventTowerCatalog.loadError),
+    });
+  if (!TowerPetCatalog.tryLoadDefault())
+    logger.warn("tower_pet.tables_unavailable", {
+      message: String(TowerPetCatalog.loadError),
     });
   if (!NamedTowerCatalog.tryLoadDefault())
     logger.warn("named_tower.tables_unavailable", {
@@ -3693,6 +3699,51 @@ export function createGatewayServer({
             );
             logger.warn("cafe.pet.rejected", { reason: error.reason });
           }
+          return;
+        }
+        // 190 to 193: the node towers' partner (No.7). Items, task values and the reply go out
+        // first (AddExpRes re-reads the item counts), then the changed pet in PetUpdateNtf.
+        const towerPet =
+          call?.method === "LuaCall" && TowerPetCatalog.tryLoadDefault()
+            ? parseTowerPetCall(call.parameters)
+            : null;
+        if (towerPet) {
+          const result = await players.handleTowerPetRequest(context.account, towerPet);
+          context.player = result.player;
+          if (result.updatedItems.length > 0)
+            send(
+              COMMAND.ITEM_UPDATE_NTF,
+              0,
+              makeItemUpdateNotification(result.updatedItems),
+            );
+          if (result.taskValuesChanged)
+            send(
+              COMMAND.TASK_VALUE_RSP,
+              0,
+              makeTaskValueSync(result.player.taskValues),
+            );
+          if (result.response !== null)
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: towerPet.command,
+                tbParam: result.response,
+              }),
+            );
+          if (result.updatedPets.length > 0)
+            send(
+              COMMAND.PET_UPDATE_NTF,
+              0,
+              makeTowerPetUpdateNotification(result.updatedPets),
+            );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            method: "LuaCall",
+            command: towerPet.command,
+            feature: "tower.pet",
+          });
           return;
         }
         const eventTower =
