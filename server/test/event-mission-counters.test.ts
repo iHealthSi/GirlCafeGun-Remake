@@ -173,6 +173,21 @@ describe("event page missions fed by mission counters", () => {
     expect(progress(state, 526)).toBe(30); // Kill 50 targets [50, 4]
   });
 
+  it("counts a tower's missions on its own page only, as every past event stays open", () => {
+    const state = player();
+    // Coastal Surveillance (page 27) and the ninth tower (page 73) are both activity type 2.
+    count(state, { type: "mission.counted", counts: { "99:2": 150 }, page: 27 });
+    expect(progress(state, 191)).toBe(150);
+    expect(progress(state, 1387)).toBe(0);
+    // War Chess 1 (page 276) and 2 (page 285) have the same boards.
+    count(state, { type: "mission.counted", counts: { "261:1:1": 1 }, page: 276 });
+    expect(progress(state, 5815)).toBe(1);
+    expect(progress(state, 5866)).toBe(0);
+    // A key that is not page-bound still counts everywhere (co-op battles).
+    count(state, { type: "mission.counted", counts: { "104": 1 }, page: 27 });
+    expect(progress(state, 234)).toBe(1);
+  });
+
   it("finds the limits a result meets for types 232 and 233", () => {
     expect(
       missionLimitCounts(

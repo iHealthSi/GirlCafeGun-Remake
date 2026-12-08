@@ -979,7 +979,10 @@ export function towerClearIncrement(
     case 65:
       return event.activityType === 2 && act ? 1 : 0;
     case 101:
-      return act && isStage(first, undefined, second) ? 1 : 0;
+      // "通过指定Act关卡(小塔)": a small tower (activity type 2) stage.
+      return act && event.activityType === 2 && isStage(first, undefined, second)
+        ? 1
+        : 0;
     case 110:
       return act && event.activityType === second ? 1 : 0;
     case 181:
@@ -1035,6 +1038,16 @@ export function missionLimitCounts(
   return counts;
 }
 
+/**
+ * The tower mission types that name the event only by its activity type or by
+ * nothing (the original game ran one event of a type at a time). An event that
+ * names its page counts them on that page only.
+ */
+export const PAGE_BOUND_TYPES: ReadonlySet<number> = new Set([
+  65, 99, 101, 108, 110, 112, 113, 114, 115, 138, 181, 192, 219, 222, 223, 231, 232,
+  233, 261,
+]);
+
 export function countedAchievementIncrement(
   config: AchievementConfig,
   event: DomainEvent,
@@ -1075,7 +1088,8 @@ export function countedAchievementIncrement(
     case 15:
       return event.type === "girl.head_patted" ? 1 : 0;
     case 90:
-      return event.type === "diamonds.spent" ? event.amount : 0;
+      // Coins and paid diamonds spent; unlike 149, a ticket pull is not a spend here.
+      return event.type === "diamonds.spent" && !event.ticket ? event.amount : 0;
     case 51:
       return event.type === "girl.head_patted" && config.counts[1] === event.girlId
         ? 1
@@ -1135,15 +1149,27 @@ export function countActivityAchievements(
     addAchievementCount(player, config, countedAchievementIncrement(config, event));
   }
   const counted = new Set<number>();
+  const page =
+    event.type === "mission.counted" || event.type === "tower.cleared"
+      ? event.page
+      : undefined;
   for (const activityId of catalog.shownActivityIds(now, player.registerTime)) {
     for (const achievementId of catalog.activityAchievementIds(activityId)) {
       if (counted.has(achievementId)) continue;
-      counted.add(achievementId);
       const config = catalog.achievement(
         ACTIVITY_ACHIEVEMENT_TASK_GROUP,
         achievementId,
       );
       if (!config) continue;
+      // Every past event page stays open, and many share an activity type: a
+      // tower's missions count on its own page only.
+      if (
+        page !== undefined &&
+        page !== activityId &&
+        PAGE_BOUND_TYPES.has(config.type)
+      )
+        continue;
+      counted.add(achievementId);
       addAchievementCount(player, config, countedAchievementIncrement(config, event));
     }
   }

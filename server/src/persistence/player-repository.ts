@@ -2709,7 +2709,15 @@ interface TowerOutcome {
   note?: Record<string, unknown>;
   /** Domain events of the request, dispatched inside the store update. */
   events?: DomainEvent[];
+  /** The mission page of the event played (Tower.txt NormalActivityId), for page-bound missions. */
+  missionPage?: number;
 }
+
+/** War Chess 1 and 2 (ChessMap Id) and their mission pages (ActivityList dates 2022-02-23, 2022-04-27). */
+const CHESS_MISSION_PAGES: ReadonlyMap<number, number> = new Map([
+  [1, 276],
+  [2, 285],
+]);
 
 /** The girls of the cards (a card's detail is its girl). */
 function cardGirlIds(player: Player, guids: readonly number[]): number[] {
@@ -2741,6 +2749,7 @@ function towerCleared(
     type: "tower.cleared",
     activityType: run.activityType,
     girlIds: cardGirlIds(player, run.cardGuids),
+    ...(outcome.missionPage ? { page: outcome.missionPage } : {}),
     ...(clear.period !== undefined ? { period: clear.period } : {}),
     ...(clear.levelId !== undefined ? { levelId: clear.levelId } : {}),
     ...(clear.sp !== undefined ? { sp: clear.sp } : {}),
@@ -2790,7 +2799,11 @@ function countTowerMissions(
       entry.type === "mission.counted",
   );
   if (!event) {
-    event = { type: "mission.counted", counts: {} };
+    event = {
+      type: "mission.counted",
+      counts: {},
+      ...(outcome.missionPage ? { page: outcome.missionPage } : {}),
+    };
     events.push(event);
   }
   const merged = event.counts as Record<string, number>;
@@ -2979,10 +2992,13 @@ function applyEventTowerRequest(
     experience: null,
   };
   const cardTower = catalog.cardTowers.get(request.towerId);
-  if (cardTower)
+  if (cardTower) {
+    outcome.missionPage = cardTower.page;
     return applyCardTowerRequest(player, request, cardTower, catalog, random, outcome);
+  }
   const tower = catalog.towers.get(request.towerId);
   if (!tower) throw refuse(TOWER_ERROR.invalid, "unknown_tower");
+  outcome.missionPage = tower.page;
   const { group, offset } = tower.layout;
 
   const finishAwards = (): void => {
@@ -3182,9 +3198,10 @@ function applyEventTowerRequest(
           sp: towerLevelSp(level.type),
           kill: request.kill ?? null,
         });
-        // The sixteenth tower's TSP stage reports its time in the kill block (type 232).
+        // The sixteenth tower's TSP stage (type 3) reports its time in the kill block
+        // (type 232); its SP stages (type 1) are counted by the result popup (513).
         const useTime = whole(request.kill?.useTime);
-        if (useTime !== null && useTime > 0)
+        if (level.type === 3 && useTime !== null && useTime > 0)
           countTowerMissions(
             outcome,
             missionLimitCounts(
@@ -3708,7 +3725,7 @@ function applyCardTowerRequest(
   /** The boss level is won: pay the difficulty, open the next one, show the round's summary. */
   const endRound = (playedDiff: number): void => {
     // Round missions: 113 [rounds, difficulty], 114 [rounds], 112 [box cards, rounds]
-    // (a round with at least N box cards), 115 [draws, rounds] (at most N draws).
+    // (a round with at least N box cards), 115 [draws, rounds] (fewer than N draws).
     let boxes = 0;
     for (let slot = 0; slot < CARD_SLOTS; slot++) {
       const value = get(CARD_TASK.cards + slot);
@@ -3717,8 +3734,8 @@ function applyCardTowerRequest(
     const draws = get(CARD_TASK.drawCount);
     const counts: Record<string, number> = { [`113:${playedDiff}`]: 1, "114": 1 };
     for (let need = 1; need <= boxes; need++) counts[`112:${need}`] = 1;
-    // Mission 546 [3, 2] reads "within less than 4 draws": a round of N draws meets limits N and up.
-    for (let limit = Math.max(1, draws); limit <= CARD_DRAW_LIMIT_MAX; limit++)
+    // "在抽卡数少于X次": fewer than X draws (mission 546 [3, 2]: 少于三次).
+    for (let limit = draws + 1; limit <= CARD_DRAW_LIMIT_MAX; limit++)
       counts[`115:${limit}`] = 1;
     countTowerMissions(outcome, counts);
     const award = catalog.cardDiffAwards.get(info.id)?.get(playedDiff) ?? [];
@@ -4545,6 +4562,8 @@ function chessBossWon(
   }
   chessSet(player, CHESS_TASK.fightCache, 0);
   if (!bossesLeft) {
+    const chessPage = CHESS_MISSION_PAGES.get(map.id);
+    if (chessPage !== undefined) outcome.missionPage = chessPage;
     const scoreKey = CHESS_TASK.mapScore + map.mapId;
     const bestBefore = chessTask(player, scoreKey);
     chessWin(player, map);
@@ -5553,20 +5572,30 @@ function applyNamedTowerRequest(
       if (level.type !== 2) {
         const kill = killBlock(request.body.tbKillMonster);
         const seconds = whole(request.body.nUseTime) ?? 0;
-        towerCleared(player, outcome, run, {
-          period: level.tower,
-          levelId: level.levelId,
-          sp: towerLevelSp(level.type),
-          kill,
-          ...(seconds > 0 ? { seconds } : {}),
-        });
+        // A coop SP boss level (type 3) is also sent after a loss
+        // (CoopClientEvent:FailTower): no level, time or stats for the missions then.
+        const lost = family.key === "coop" && level.type === 3;
+        towerCleared(
+          player,
+          outcome,
+          run,
+          lost
+            ? { period: level.tower }
+            : {
+                period: level.tower,
+                levelId: level.levelId,
+                sp: towerLevelSp(level.type),
+                kill,
+                ...(seconds > 0 ? { seconds } : {}),
+              },
+        );
         const counts: Record<string, number> = {};
         if (family.key === "coop" && level.type !== 3) {
           // An Armed Survey stage is a co-op battle (type 104). Its SP boss level (type 3)
           // is also sent after a loss (CoopClientEvent:FailTower), so it does not count.
           counts["104"] = 1;
         }
-        if (family.key === "coop")
+        if (family.key === "coop" && !lost)
           // Enemies defeated in one survey (type 202 [count, period]).
           counts[`202:${level.tower}`] = whole(kill?.totalkillMonster) ?? 0;
         if (family.key === "mix" && (level.type === 1 || level.type === 3))
@@ -11864,7 +11893,7 @@ export class PlayerRepository {
       // The balance wrapper sees no diamond leave for a ticket pull: count it here.
       if (ticketDiamonds > 0)
         this.#activities.dispatch(player, [
-          { type: "diamonds.spent", amount: ticketDiamonds },
+          { type: "diamonds.spent", amount: ticketDiamonds, ticket: true },
         ]);
       const roll =
         typeof resolveRoll === "function" ? resolveRoll(player) : resolveRoll;
@@ -13647,6 +13676,8 @@ export class PlayerRepository {
       if (roll.firstClear) player.taskValues[coopPassTaskId(id, diff)] = 1;
       // A stage of this week's online event also moves the event on (online-events-data.ts).
       reconcileOnlineEvents(player, now);
+      // A daily mission counted below must not be reset by the dispatch after it.
+      reconcileEventPageDailies(player, ActivityAchievementCatalog.loadDefault(), now);
       const onlineEvent = onlineEventCatalog().current(now);
       if (onlineEvent && onlineEventPass(player, onlineEvent, id, diff, awards)) {
         // Its mission page counts the clear (activity-achievement-data.ts onlineClearIncrement).
@@ -13718,7 +13749,7 @@ export class PlayerRepository {
       if (energyCost > 0) events.push({ type: "vigour.spent", amount: energyCost });
       if (experienceUpdate.levelsGained > 0)
         events.push({ type: "player.level_changed", level: player.level });
-      this.#activities.dispatch(player, events);
+      this.#activities.dispatch(player, events, now);
       const girlReconciliation = reconcileGirlAppearanceState(player, updatedItemGuids);
       for (const girlId of girlReconciliation.updatedGirlIds) {
         updatedGirlIds.add(girlId);

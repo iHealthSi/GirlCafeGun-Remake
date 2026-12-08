@@ -4228,6 +4228,8 @@ export function createGatewayServer({
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
             }
             sendGirlUpdates(result.updatedGirls);
+            // The decompose missions (type 55) moved.
+            sendTaskValues(0, result.player.taskValues);
             send(
               COMMAND.NTF_S2C_CALL,
               0,
@@ -5961,6 +5963,9 @@ export function createGatewayServer({
                 (Number(bountyCall.parameters.totalkillMonster) || 0) * active.run.runs,
               killElite:
                 (Number(bountyCall.parameters.killElite) || 0) * active.run.runs,
+              killBoss: (Number(bountyCall.parameters.killBoss) || 0) * active.run.runs,
+              breakDown:
+                (Number(bountyCall.parameters.breakDown) || 0) * active.run.runs,
             });
           } catch (error) {
             if (error instanceof InsufficientVigourError) {

@@ -411,6 +411,8 @@ export interface TowerInfo {
   money1: readonly [number, number, number, number] | null;
   /** Wallet id of the event currency (autouse.txt ExtParam2), null for score items. */
   moneyId: number | null;
+  /** Tower.txt NormalActivityId: the event's mission page (ActivityList id), 0 when none. */
+  page: number;
 }
 
 export interface TowerLevel {
@@ -485,6 +487,8 @@ export interface CardTowerInfo {
   layout: CardTowerLayout;
   /** Tower.txt Money1GDPL, the score item. */
   money1: readonly [number, number, number, number] | null;
+  /** Tower.txt NormalActivityId: the event's mission page (ActivityList id), 0 when none. */
+  page: number;
 }
 export interface CardTowerScoreAward {
   id: number;
@@ -604,6 +608,7 @@ export class EventTowerCatalog {
         layout: layoutOfClass,
         money1,
         moneyId: effect?.kind === "money" ? effect.moneyId : null,
+        page: int(row.NormalActivityId),
       });
     }
 
@@ -775,6 +780,7 @@ export class EventTowerCatalog {
           gdpl.length === 4
             ? ([gdpl[0]!, gdpl[1]!, gdpl[2]!, gdpl[3]!] as const)
             : null,
+        page: int(row.NormalActivityId),
       });
       for (const level of file("level")) {
         const levelId = int(level.LevelId);

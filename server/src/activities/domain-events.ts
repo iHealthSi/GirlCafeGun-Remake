@@ -58,6 +58,8 @@ export interface TowerClearedEvent {
   girlIds?: readonly number[];
   /** The event's period (期数) as the missions name it; omitted when unknown. */
   period?: number;
+  /** The event page (ActivityList id) of the event played: its own missions only (PAGE_BOUND_TYPES). */
+  page?: number;
   levelId?: number;
   /** True for an SP (challenge) stage, false for an Act stage; omitted when unknown. */
   sp?: boolean;
@@ -72,6 +74,8 @@ export interface TowerClearedEvent {
 export interface DiamondsSpentEvent {
   type: "diamonds.spent";
   amount: number;
+  /** The diamond price a gacha ticket stood in for (type 149 counts it, type 90 does not). */
+  ticket?: boolean;
 }
 
 export interface VigourSpentEvent {
@@ -138,6 +142,8 @@ export interface FightPowerChangedEvent {
 export interface MissionCountedEvent {
   type: "mission.counted";
   counts: Readonly<Record<string, number>>;
+  /** The event page (ActivityList id) of the event played: its own missions only (PAGE_BOUND_TYPES). */
+  page?: number;
 }
 
 export type DomainEvent =
