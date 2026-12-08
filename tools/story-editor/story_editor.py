@@ -20,6 +20,21 @@ the tool, never by hand.
                     the phone's map/, setting.u and lang.u): the stage talk as the phone build shows it. A line a stage
                     calls with no row or no text is shown with the phone build's key and its text "MESSAGE NOT FOUND
                     [<key>]"; rows no stage calls go to "No stage calls these" under Event stories
+  --gcg1-apk FILE   your copy of the 2017 client 少女咖啡枪 1.12.1 (GCG-1). The editor unpacks it into work/gcg1 with
+                    tools/gcg1 (text, our English from tools/gcg1/translations, pictures, music, Live2D characters) and
+                    shows it in the tab "GCG-1"; it remembers the APK. Without it (and without the files below) the
+                    editor hides everything about GCG-1. --gcg1-tools DIR: the GCG-1 tools (default ../gcg1)
+  --gcg1 FILE       instead of --gcg1-apk: a text file of tools/gcg1/gcg1.py extract: its scenes and tables in the tab
+                    "GCG-1", keys gcg1.*
+  --gcg1-en FILE    its English (translation-en.json of gcg1.py translate); --gcg1-official FILE: official-en.json
+                    of gcg1.py match (English of the same Chinese line in the later game, tagged original English).
+                    Edits of gcg1.* keys stay in work/edits.json; gcg1.py patch reads them, Export lang.u skips them
+  --gcg1-art DIR    its pictures (dist/gcg1/art of gcg1.py art): talk backgrounds, CGs and Live2D character poses
+  --vgmstream FILE  vgmstream-cli: decodes the game's music and sounds (Wwise .wem, GCG-1 FSB5). Default:
+                    work/vendor/vgmstream (start.py offers the download), then PATH. --ffmpeg FILE|off: WAV -> Ogg
+  --l2d-viewer DIR  the Live2D viewer (default ../l2d-viewer): its unpack of the models (--l2d-cache, default
+                    <viewer>/work) is used first, and Unpack > Characters runs its unpack of every model
+  --prepare KINDS   unpack what the stories use (all, or pictures,characters,audio,gcg1), then exit
   --port N          default 4310          --open     open the page in the default browser
   --rebuild         read the data again   --export   write work/export/lang.u and story-edits.json, then exit
 
@@ -33,21 +48,30 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import moc3_repair  # noqa: E402
+import game_audio  # noqa: E402
+import l2d_bundle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
-CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "calls": None, "label": "data"}   # set by configure()
+CFG = {"data": None, "archive": None, "lang": None, "official": [], "source": None, "calls": None, "label": "data",
+       "gcg1": None, "gcg1_en": None, "gcg1_official": None, "gcg1_art": None,
+       "vgmstream": None, "ffmpeg": None, "l2d_viewer": None, "l2d_cache": None,
+       "gcg1_apk": None, "gcg1_tools": None}   # set by configure()
+GCG1 = "gcg1."      # text keys of the 2017 client; its scene ids start with "gcg1/"
+GCG1_DIR = os.path.join(WORK, "gcg1")      # the unpack of the user's GCG-1 APK (--gcg1-apk)
 SEED = 0x166920ED
-CACHE_VERSION = 14
+CACHE_VERSION = 15
 SOURCE_MEMBERS = ("assets/_lang_bundle.bin", "assets/lang.u")   # Chinese table of the Remake APK first
 
 CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]")
@@ -351,7 +375,8 @@ def image_attrs(tokens):
 
 
 def parse_scene(text, funcs, texts):
-    """-> list of sections {name, steps}. Step types: line, cg, text, title, choice, goto, img, note."""
+    """-> list of sections {name, steps}. Step types: line, cg, text, title, choice, goto, img, note, bgm, sfx.
+    bgm {"id": audio key, "" = silence}: the music from here on. sfx {"id": audio key, "" = stop the sounds}."""
     sections = []
     cur = None
     speaker = "-1"
@@ -435,9 +460,11 @@ def parse_scene(text, funcs, texts):
                 add({"t": "img", "op": "hide", "n": b})
             elif a == "play" and b == "movie" and len(w) > 2:
                 add({"t": "note", "x": "video " + w[2]})
-            elif a == "play" and b == "music" and len(w) > 2:
-                add({"t": "note", "x": "music " + w[2]})
-            elif a == "play" and b in ("live2dvoice", "voice", "sound"):
+            elif a == "play" and b in ("music", "sound") and len(w) > 2:
+                add({"t": "bgm" if b == "music" else "sfx", "id": "" if w[2] == "stop" else w[2]})
+            elif (a == "set" and b in ("music", "sound") and w[2:3] == ["stop"]) or (a == "setmusic" and b == "stop"):
+                add({"t": "sfx" if b == "sound" else "bgm", "id": ""})
+            elif a == "play" and b in ("live2dvoice", "voice"):
                 pass
             else:
                 for k in texts.key_tokens(cmd):
@@ -1174,7 +1201,66 @@ def build(setname, log=print):
     return data
 
 
+# ------------------------------------------------------------------ GCG-1: the 2017 client 少女咖啡枪 1.12.1
+def gcg1_audio_step(st):
+    """A talk row's music cue of gcg1.py ("music Prefab/Music/<name>.prefab", "music -1") -> a bgm step with the audio
+    key g1:<prefab path in lower case>; Prefab/Other/... (rain) loops like music in the game's talk."""
+    if st.get("t") != "note" or not st.get("x", "").startswith("music "):
+        return st
+    v = st["x"][6:].strip().replace("\\", "/")
+    if v == "-1":
+        return {"t": "bgm", "id": ""}
+    return {"t": "bgm", "id": "g1:" + re.sub(r"\.prefab$", "", v.lower()), "label": v}
+
+
+def gcg1_stamps():
+    return [source_stamp(p) for p in (CFG["gcg1"], CFG["gcg1_en"], CFG["gcg1_official"]) if p and os.path.exists(p)]
+
+
+def attach_gcg1(data):
+    """Puts the GCG-1 text file into the data set: scenes gcg1/..., text keys gcg1.*, the English of the translation
+    file and the official match file, the Chinese as the source line. Read at each start and whenever one of its files
+    changes (never cached: the translation file grows while a translation runs)."""
+    for k in [k for k in data["scenes"] if k.startswith("gcg1/")]:
+        del data["scenes"][k]
+    for name in ("texts", "source"):
+        for k in [k for k in data.get(name, {}) if k.startswith(GCG1)]:
+            del data[name][k]
+    data["gcg1Stamps"] = gcg1_stamps()
+    data["gcg1Info"], data["nav"]["gcg1"] = {}, []
+    if not CFG["gcg1"] or not os.path.exists(CFG["gcg1"]):
+        return data
+
+    def items(p):
+        if not p or not os.path.exists(p):
+            return {}
+        with open(p, encoding="utf-8") as f:
+            return json.load(f).get("items", {})
+    with open(CFG["gcg1"], encoding="utf-8") as f:
+        g = json.load(f)
+    en, official = items(CFG["gcg1_en"]), items(CFG["gcg1_official"])
+    data.setdefault("source", {})
+    for k, u in g["units"].items():
+        zh = u["zh"]
+        machine, off = en.get(zh), official.get(zh)
+        data["texts"][k] = [off or machine or zh]
+        data["source"][k] = zh
+        data["gcg1Info"][k] = {"m": machine, "o": off, "file": u["file"], "dev": bool(u.get("dev")),
+                               "same": bool(u.get("noTranslate")) or not is_cjk_text(zh)}
+    for sid, s in g["scenes"].items():
+        data["scenes"][sid] = dict(s, kind="cutscene")      # dialogue with choices and jumps: the script and play views
+        for sec in s.get("sections", []):
+            sec["steps"] = [gcg1_audio_step(st) for st in sec["steps"]]
+    data["nav"]["gcg1"] = g["nav"]
+    data["gcg1Apk"] = g.get("apk", {}).get("name", "")
+    return data
+
+
 def load_data(setname, rebuild=False, log=print):
+    return attach_gcg1(load_remake_data(setname, rebuild, log))
+
+
+def load_remake_data(setname, rebuild=False, log=print):
     cache = os.path.join(WORK, "cache", "story-%s.json" % hashlib.sha1(setname.encode()).hexdigest()[:10])
     src = sources_for(setname)
     stamps = [source_stamp(s) for s in src.values()]
@@ -1227,6 +1313,8 @@ class Store:
         """The line as the page shows it. The tag follows from the text alone:
         missing (no text) > original (equals an official English text, also after an edit) > human (saved edit)
         > untranslated (Chinese) > untagged (no official table given) > machine (any other table text)."""
+        if key.startswith(GCG1):
+            return self.gcg1_info(key)
         vals = self.base(key)
         cur, refs = vals[0], vals[1:]
         e = self.edits.get(key, {})
@@ -1257,6 +1345,36 @@ class Store:
         return {"key": key, "text": text, "tag": tag, "edited": "text" in e, "base": cur, "refs": shown,
                 "source": source, "sourceFrom": self.data.get("sourceFrom", {}).get(key) or self.data.get("sourceName"),
                 "updated": e.get("updated")}
+
+    def gcg1_info(self, key):
+        """A GCG-1 line: original (the official match, or a line with nothing to translate such as "……") > human (saved
+        edit) > untranslated (still Chinese) > machine (the translation file)."""
+        g = self.data.get("gcg1Info", {}).get(key, {})
+        cur = self.base(key)[0]
+        e = self.edits.get(key, {})
+        text = e["text"] if "text" in e else cur
+        source = self.data.get("source", {}).get(key)
+        off = g.get("o")
+        if text is None:
+            tag = "missing"
+        elif off and text == off:
+            tag = "original"
+        elif "text" in e and e["text"] != cur:
+            tag = "human"
+        elif is_cjk_text(text):
+            tag = "untranslated"
+        elif g.get("same") and text == source:
+            tag = "original"
+        else:
+            tag = "machine"
+        refs = []
+        if off and off != text:
+            refs.append({"label": "Official text, EN 1.0.9 (same Chinese line in the later game)", "text": off, "source": False})
+        if g.get("m") and g["m"] not in (text, off):
+            refs.append({"label": "Machine translation", "text": g["m"], "source": False})
+        where = "GCG-1, " + (g.get("file") or "?") + (" (not shown in the game)" if g.get("dev") else "")
+        return {"key": key, "text": text, "tag": tag, "edited": "text" in e, "base": cur, "refs": refs,
+                "source": source, "sourceFrom": where, "updated": e.get("updated")}
 
     def save(self, key, text=None):
         with self.lock:
@@ -1352,12 +1470,22 @@ def nav_payload(store):
     for g in phone:
         if seen[(g["kind"], g["title"])] > 1:           # two contacts with one name ("Unknown"): add the contact id
             g["title"] += " #%s" % g["npc"]
-    allkeys = set()
-    for s in d["scenes"].values():
-        allkeys.update(s["keys"])
+    allkeys, gkeys = set(), set()
+    for sid, s in d["scenes"].items():
+        (gkeys if sid.startswith("gcg1/") else allkeys).update(s["keys"])
+
+    def gcg1_label(x):
+        t = title(x.get("labelKey")) if x.get("labelKey") else ""
+        return x["label"] + (" · " + t if t and t != x["label"] else "")
+    gcg1 = [{"part": g["part"], "title": title(g.get("titleKey"), g["title"]),
+             "scenes": [sc(x, gcg1_label(x)) for x in g["scenes"]]} for g in d["nav"].get("gcg1", [])]
     rev = hashlib.sha1(json.dumps(d["stamps"]).encode()).hexdigest()[:12]
-    return {"set": os.path.basename(CFG["data"] or CFG["archive"] or ""), "official": len(d.get("official", [])), "source": d.get("sourceName"), "rev": rev, "sources": d["sources"], "main": main, "events": events, "unlisted": unlisted,
-            "phone": phone, "totals": store.counts(allkeys), "edits": len(store.edits)}
+    return {"set": os.path.basename(CFG["data"] or CFG["archive"] or ""), "official": len(d.get("official", [])),
+            "source": d.get("sourceName") or ("GCG-1 Chinese" if gcg1 else None), "rev": rev, "sources": d["sources"],
+            "main": main, "events": events, "unlisted": unlisted, "phone": phone, "totals": store.counts(allkeys),
+            "gcg1": gcg1, "gcg1Totals": store.counts(gkeys), "gcg1Apk": d.get("gcg1Apk", ""),
+            "edits": sum(1 for k in store.edits if not k.startswith(GCG1)),
+            "gcg1Edits": sum(1 for k in store.edits if k.startswith(GCG1))}
 
 
 def scene_payload(store, sid):
@@ -1377,14 +1505,22 @@ def scene_payload(store, sid):
                 st["toNameZh"] = speaker_name(store, st["to"], chinese=True)
             steps.append(st)
         sections.append({"name": sec["name"], "steps": steps})
-    return {"id": sid, "kind": s.get("kind", "cutscene"), "sections": sections, "texts": {k: store.info(k) for k in s["keys"]}}
+    audio = {}
+    if AUDIO.ready:
+        for sec in sections:
+            for st in sec["steps"]:
+                if st["t"] in ("bgm", "sfx") and st.get("id") and not st["id"].startswith("g1:"):
+                    audio[st["id"]] = AUDIO.name(st["id"]) or ""
+    return {"id": sid, "kind": s.get("kind", "cutscene"), "sections": sections, "audio": audio,
+            "texts": {k: store.info(k) for k in s["keys"]}}
 
 
 def search(store, q, limit=200):
     q = q.lower()
     out = []
-    rank = {"cutscene": 0, "talk": 1}                  # story scenes first, then stage talk, then the phone
-    for sid, s in sorted(store.data["scenes"].items(), key=lambda x: rank.get(x[1].get("kind", "cutscene"), 2)):
+    rank = {"cutscene": 0, "talk": 1}                  # story scenes first, then stage talk, the phone, then GCG-1
+    for sid, s in sorted(store.data["scenes"].items(),
+                         key=lambda x: 3 if x[0].startswith("gcg1/") else rank.get(x[1].get("kind", "cutscene"), 2)):
         for k in s["keys"]:
             i = store.info(k)
             if q in k.lower() or (i["text"] and q in i["text"].lower()) or (i["source"] and q in i["source"].lower()):
@@ -1404,7 +1540,7 @@ def export(store, log=print):
     pos = {k: i for i, k in enumerate(keys)}
     changed = added = 0
     for k, e in sorted(store.edits.items()):
-        if "text" not in e:
+        if "text" not in e or k.startswith(GCG1):         # GCG-1 lines go into the 2017 APK (gcg1.py patch)
             continue
         if k in pos:
             if values[pos[k]] != e["text"]:
@@ -1423,7 +1559,7 @@ def export(store, log=print):
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "lang.u"), "wb") as f:
         f.write(out)
-    rows = [{"key": k, **store.info(k)} for k in sorted(store.edits)]
+    rows = [{"key": k, **store.info(k)} for k in sorted(store.edits) if not k.startswith(GCG1)]
     with open(os.path.join(d, "story-edits.json"), "w", encoding="utf-8") as f:
         json.dump({"exported": datetime.datetime.now().isoformat(timespec="seconds"), "data": os.path.basename(CFG["data"] or ""),
                    "base": source_name(src), "edits": [{"key": r["key"], "text": r["text"], "tag": r["tag"], "was": r["base"]}
@@ -1522,14 +1658,60 @@ def find_texture(key):
     return None
 
 
+def gcg1_file(rel):
+    """A file of the GCG-1 picture folder (gcg1.py art), or None."""
+    if not CFG["gcg1_art"] or not re.match(r"^[a-z0-9_/.\-]+$", rel) or ".." in rel:
+        return None
+    f = os.path.join(CFG["gcg1_art"], *rel.split("/"))
+    return f if os.path.isfile(f) else None
+
+
+def gcg1_image(rel):
+    """gcg1/<path below the art folder> -> (file, content type); a background is a .jpg or a .png."""
+    stem = re.sub(r"\.(png|jpg)$", "", rel.lower())
+    for ext, ctype in ((".jpg", "image/jpeg"), (".png", "image/png")):
+        f = gcg1_file(stem + ext)
+        if f:
+            return f, ctype
+    return None
+
+
+def gcg1_pose(npc, exp):
+    """A Live2D character of the 2017 client in one expression: its info, meshes and the pose (computed by the game's
+    own Live2D runtime in gcg1.py art). An expression the model does not have gives the default pose."""
+    if not re.match(r"^[a-z0-9_]+$", npc) or not re.match(r"^[a-z0-9_]*$", exp):
+        return None
+    info, base = gcg1_file("l2d/%s/info.json" % npc), gcg1_file("l2d/%s/base.json" % npc)
+    pose = gcg1_file("l2d/%s/pose/%s.json" % (npc, exp)) if exp else None
+    pose = pose or gcg1_file("l2d/%s/pose/_default.json" % npc)
+    if not (info and base and pose):
+        return None
+    out = {}
+    for k, f in (("info", info), ("base", base), ("pose", pose)):
+        with open(f, encoding="utf-8") as fh:
+            out[k] = json.load(fh)
+    out["exp"] = exp if os.path.basename(pose) == exp + ".json" else ""
+    return out
+
+
+def img_base(path):
+    """Cache file of a game picture, without the extension (.jpg or .png)."""
+    key = path.lower()
+    if not re.search(r"\.(png|jpg)$", key):
+        key += ".png"
+    return os.path.join(WORK, "cache", "img", hashlib.sha1(key.encode()).hexdigest()[:16])
+
+
 def game_image(path):
     """Game path such as BG/bg_x.png or Boss/body_npc121 -> (cache file, content type), or None."""
     if not re.match(r"^[A-Za-z0-9_/.\-]+$", path) or ".." in path or "/" not in path:
         return None
+    if path.lower().startswith("gcg1/"):
+        return gcg1_image(path[5:])
     key = path.lower()
     if not re.search(r"\.(png|jpg)$", key):
         key += ".png"
-    base = os.path.join(WORK, "cache", "img", hashlib.sha1(key.encode()).hexdigest()[:16])
+    base = img_base(path)
     for ext, ctype in ((".jpg", "image/jpeg"), (".png", "image/png")):
         if os.path.exists(base + ext):
             return base + ext, ctype
@@ -1555,6 +1737,513 @@ def game_image(path):
             f.write(buf.getvalue())
         os.replace(base + ext + ".tmp", base + ext)
         return base + ext, ctype
+
+
+# ------------------------------------------------------------------ music and sound
+AUDIO_LOCK = threading.Lock()
+AUDIO_KEY = re.compile(r"^(?:\d{1,9}|g1:prefab/[a-z0-9_/]+)$")
+AUDIO_DIR = os.path.join(WORK, "cache", "audio")
+
+
+class AudioToolMissing(Exception):
+    pass
+
+
+class AudioNotYet(LookupError):
+    """The sound file is not unpacked yet (GCG-1 before its art step): ask again later, no lasting failure."""
+
+
+def audio_tools():
+    """-> (vgmstream-cli command or None, ffmpeg command or None): --vgmstream, else work/vendor/vgmstream (start.py
+    downloads it), else PATH; --ffmpeg, else PATH ("off": none, the cache then holds WAV files)."""
+    vgm = CFG.get("vgmstream")
+    if not vgm:
+        for n in ("vgmstream-cli.exe", "vgmstream-cli"):
+            f = os.path.join(WORK, "vendor", "vgmstream", n)
+            if os.path.isfile(f):
+                vgm = f
+                break
+        else:
+            vgm = shutil.which("vgmstream-cli")
+    ff = CFG.get("ffmpeg")
+    ff = None if ff == "off" else (ff or shutil.which("ffmpeg"))
+    return vgm, ff
+
+
+def audio_status():
+    vgm, ff = audio_tools()
+    return {"ok": bool(vgm), "ffmpeg": bool(ff),
+            "why": "" if vgm else "vgmstream is not installed: run start.py once (it offers the download), or give "
+                                  "--vgmstream <vgmstream-cli>"}
+
+
+def audio_base(key, music):
+    """Cache file of an audio key, without the extension (.ogg, or .wav without ffmpeg)."""
+    if key.startswith("g1:"):
+        return os.path.join(AUDIO_DIR, "g1-" + key[3:].replace("/", "~"))
+    return os.path.join(AUDIO_DIR, ("m" if music else "s") + key)
+
+
+def audio_cached(key, music):
+    base = audio_base(key, music)
+    for ext, ctype in ((".ogg", "audio/ogg"), (".wav", "audio/wav")):
+        if os.path.exists(base + ext):
+            return base + ext, ctype
+    return None
+
+
+class AudioLibrary:
+    """Music and sound keys of the scripts -> files the browser plays, decoded once into work/cache/audio.
+    Remake: audio.asset (key -> Wwise event) -> soundbanksinfo.txt (event -> bank) -> the bank's objects
+    (game_audio.event_sources) -> the .wem in the bank or streamed in AutoAudio/Android.
+    GCG-1: g1:prefab/... -> <gcg1 art>/audio/prefab/....fsb (gcg1.py art)."""
+
+    def __init__(self):
+        self.ready = False
+        self.table, self.event_bank, self.bank_name, self.banks, self.bad = {}, {}, {}, {}, {}
+        self.index = None
+        self.load_lock = threading.Lock()
+
+    def load(self):
+        with self.load_lock:
+            if self.ready:
+                return
+            data = game_file("setting.u")
+            if data:
+                env = load_env(data)
+                try:
+                    items = dict(list(env.container.items()))
+                except RuntimeError:                     # UnityPy fills the container while it is read
+                    items = dict(list(env.container.items()))
+                o = items.get("assets/_game/settinggen/audio/audio.asset")
+                if o is not None:
+                    o = o.deref() if hasattr(o, "deref") else o
+                    self.table = game_audio.audio_table(o.get_raw_data())
+                sbi = text_assets(env, "assets/_game/settinggen/audio/").get("soundbanksinfo.txt")
+                if sbi:
+                    j = json.loads(sbi)
+                    self.event_bank, self.bank_name = j.get("eventBank", {}), j.get("bankIDName", {})
+            self.index = game_audio.AudioIndex(CFG["data"]) if CFG["data"] else None
+            self.ready = True
+
+    def name(self, key):
+        return self.table.get(key) if self.ready else None
+
+    def bank(self, name):
+        if name not in self.banks:
+            raw = self.index.bank(name) if self.index else None
+            if raw is None:
+                self.banks[name] = None
+            else:
+                secs = game_audio.bank_sections(raw)
+                self.banks[name] = (game_audio.hirc_objects(secs.get("HIRC", b"")), game_audio.bank_media(secs))
+        return self.banks[name]
+
+    def source(self, key, music):
+        """-> bytes of the .wem to play. Music: the largest file the event plays (the long loop, not an intro or a
+        sting); sound: the first."""
+        self.load()
+        ev = self.table.get(key)
+        if not ev or ev == "None":
+            raise LookupError("audio key %s is not in audio.asset" % key)
+        eid = game_audio.fnv1(ev)
+        bid = self.event_bank.get(str(eid))
+        bname = self.bank_name.get(str(bid)) if bid is not None else None
+        if not bname:
+            raise LookupError("no sound bank holds the event %s" % ev)
+        b = self.bank(bname)
+        if not b:
+            raise LookupError("%s.bnk is not in the game data" % bname)
+        objs, media = b
+        found = []
+        for src in game_audio.event_sources(objs, eid, set(media)):
+            raw = media.get(src["id"]) if src["embedded"] else self.index.wem(src["id"])
+            if raw:
+                found.append(raw)
+                if not music:
+                    break
+        if not found:
+            raise LookupError("%s plays no audio file the game data has" % ev)
+        return max(found, key=len) if music else found[0]
+
+    def file(self, key, music):
+        """-> (file, content type) of an audio key; decodes it on the first request."""
+        if not AUDIO_KEY.match(key or ""):
+            raise LookupError("bad audio key")
+        hit = audio_cached(key, music)
+        if hit:
+            return hit
+        if (key, music) in self.bad:
+            raise LookupError(self.bad[(key, music)])
+        vgm, ff = audio_tools()
+        if not vgm:
+            raise AudioToolMissing(audio_status()["why"])
+        with AUDIO_LOCK:
+            hit = audio_cached(key, music)
+            if hit:
+                return hit
+            try:
+                if key.startswith("g1:"):
+                    f = gcg1_file("audio/" + key[3:] + ".fsb")
+                    if not f:
+                        raise AudioNotYet("no GCG-1 sound %s.fsb in the GCG-1 art folder (gcg1.py art)" % key[3:])
+                    with open(f, "rb") as fh:
+                        src, ext = fh.read(), ".fsb"
+                else:
+                    src, ext = self.source(key, music), ".wem"
+                out = game_audio.decode(src, audio_base(key, music), vgm, ff, ext=ext)
+            except (LookupError, RuntimeError, OSError) as ex:
+                if not isinstance(ex, AudioNotYet):
+                    self.bad[(key, music)] = str(ex)
+                raise LookupError(str(ex))
+        return out, "audio/ogg" if out.endswith(".ogg") else "audio/wav"
+
+    def forget_gcg1(self):
+        """New GCG-1 sound files (art step done, or cleared): their old failures do not hold any more."""
+        for k in [k for k in self.bad if k[0].startswith("g1:")]:
+            del self.bad[k]
+
+
+AUDIO = AudioLibrary()
+
+
+# ------------------------------------------------------------------ unpack (the page's Unpack dialog, --prepare)
+def scene_assets(store):
+    """What the stories show and play: {"pictures": [path], "characters": [(girl, outfit)], "audio": [(key, music)]}."""
+    pics, chars, sounds = set(), set(), set()
+    for sc in list(store.data["scenes"].values()):      # a copy: attach_gcg1 may change the scenes meanwhile
+        for sec in sc.get("sections", []):
+            for st in sec.get("steps", []):
+                t = st.get("t")
+                if t == "img" and st.get("op") == "load":
+                    if st.get("l2d"):
+                        try:
+                            chars.add((int(st["l2d"][0]), int(st["l2d"][1])))
+                        except (TypeError, ValueError):
+                            pass
+                    elif st.get("p") and not st["p"].lower().startswith("gcg1/"):
+                        pics.add(st["p"])
+                elif t in ("bgm", "sfx") and st.get("id"):
+                    sounds.add((st["id"], t == "bgm"))
+    return {"pictures": sorted(pics), "characters": sorted(chars), "audio": sorted(sounds)}
+
+
+UNPACK_KINDS = ("pictures", "characters", "audio", "gcg1")
+
+
+def unpack_kinds():
+    """The kinds this editor can unpack now: gcg1 only with the user's GCG-1 APK and the GCG-1 tools."""
+    return [k for k in UNPACK_KINDS if k != "gcg1" or gcg1_ready()]
+
+
+def gcg1_ready():
+    return bool(CFG.get("gcg1_apk") and CFG.get("gcg1_tools"))
+
+
+def gcg1_paths():
+    return {"text": os.path.join(GCG1_DIR, "gcg1-text.json"), "en": os.path.join(GCG1_DIR, "translation-en.json"),
+            "official": os.path.join(GCG1_DIR, "official-en.json"), "art": os.path.join(GCG1_DIR, "art"),
+            "artwork": os.path.join(GCG1_DIR, "art-work"), "state": os.path.join(GCG1_DIR, "unpacked.json"),
+            "source": os.path.join(GCG1_DIR, "source.json")}
+
+
+def apk_stamp(path):
+    st = os.stat(path)
+    return "%d:%d" % (st.st_size, int(st.st_mtime))
+
+
+def gcg1_state():
+    try:
+        with open(gcg1_paths()["state"], encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+DOTNET = {}
+
+
+def dotnet_sdk_ok():
+    """True when `dotnet --list-sdks` lists the .NET SDK 10 or newer: the GCG-1 characters need it (gcg1.py art
+    builds tools/gcg1/l2d_dump, net10.0). Asked once per run."""
+    if "ok" not in DOTNET:
+        ok, exe = False, shutil.which("dotnet")
+        if exe:
+            try:
+                r = subprocess.run([exe, "--list-sdks"], capture_output=True, text=True, errors="replace",
+                                   timeout=60)
+                ok = any(int(m.group(1)) >= 10 for m in re.finditer(r"^(\d+)\.", r.stdout or "", re.M))
+            except (OSError, subprocess.SubprocessError, ValueError):
+                ok = False
+        DOTNET["ok"] = ok
+    return DOTNET["ok"]
+
+
+GCG1_KEYS = {"text": "text", "official English": "official", "our English": "en"}
+# Exit codes of a tool that Ctrl+C or a closed console window ended (Windows STATUS_CONTROL_C_EXIT, SIGINT, SIGTERM)
+INTERRUPTED = {0xC000013A, -1073741510, -2, 130, -15, 143}
+
+
+def gcg1_step_mark(name, cmd, stamp):
+    """-> (key in unpacked.json, value that marks the step done for this APK)."""
+    if name in GCG1_KEYS:
+        return GCG1_KEYS[name], stamp
+    return "art", "%s|%s" % (stamp, cmd[-1] if cmd else "")
+
+
+def gcg1_pending():
+    """True when a GCG-1 step can run, is not done, and did not fail for this APK before: the server start runs the
+    unpack only then (a step that fails, e.g. with no .NET SDK, would else run at every start). The dialog's Unpack
+    runs every step that is not done."""
+    steps, stamp = gcg1_steps()
+    st = gcg1_state()
+    for name, done, cmd, why in steps:
+        if cmd and not done:
+            key, value = gcg1_step_mark(name, cmd, stamp)
+            if st.get("failed-" + key) != value:
+                return True
+            if key == "text":                            # every later step needs the text
+                return False
+    return False
+
+
+def gcg1_steps():
+    """The GCG-1 unpack, step by step: (name, done now?, command or None when it cannot run, why not).
+    Each step is done when its output is there for this APK (unpacked.json keeps the APK stamp of each step)."""
+    p, st = gcg1_paths(), gcg1_state()
+    apk, tools = CFG.get("gcg1_apk"), CFG.get("gcg1_tools")
+    stamp = apk_stamp(apk) if apk and os.path.exists(apk) else None
+    gcg1_py, pack_py = os.path.join(tools or "", "gcg1.py"), os.path.join(tools or "", "translation_pack.py")
+    lang = CFG["lang"] or (data_path("lang.u") if CFG["data"] else None)
+    en_tables = [f for f in list(CFG["official"]) + [lang] if f and os.path.exists(f)]
+    steps = [("text", st.get("text") == stamp and os.path.exists(p["text"]),
+              [gcg1_py, "extract", "--apk", apk, "--out", p["text"]], "")]
+    if CFG["source"] and en_tables:
+        steps.append(("official English", st.get("official") == stamp and os.path.exists(p["official"]),
+                      [gcg1_py, "match", "--text", p["text"], "--story-editor", HERE, "--zh", CFG["source"],
+                       "--en"] + en_tables + ["--out", p["official"]], ""))
+    else:
+        steps.append(("official English", False, None, "needs the Chinese table (--source) and an English lang.u"))
+    steps.append(("our English", st.get("en") == stamp and os.path.exists(p["en"]),
+                  [pack_py, "unpack", "--text", p["text"], "--out", p["en"]], ""))
+    parts = "bg,audio,l2d" if dotnet_sdk_ok() else "bg,audio"
+    steps.append(("pictures, music" + (", characters" if "l2d" in parts else ""),
+                  st.get("art") == "%s|%s" % (stamp, parts) and os.path.isdir(p["art"]),
+                  [gcg1_py, "art", "--apk", apk, "--out", p["art"], "--work", p["artwork"], "--parts", parts],
+                  "" if "l2d" in parts else "characters need the .NET SDK 10 (dotnet)"))
+    return steps, stamp
+
+
+def gcg1_mark(key, value):
+    st = gcg1_state()
+    st[key] = value
+    if not key.startswith("failed-"):
+        st.pop("failed-" + key, None)
+    os.makedirs(GCG1_DIR, exist_ok=True)
+    with open(gcg1_paths()["state"] + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(st, f)
+    os.replace(gcg1_paths()["state"] + ".tmp", gcg1_paths()["state"])
+
+
+def viewer_script():
+    v = CFG.get("l2d_viewer")
+    f = os.path.join(v, "l2d_viewer.py") if v else None
+    return f if f and os.path.isfile(f) else None
+
+
+class Unpack:
+    """One unpack at a time, in a thread; the page polls GET /api/unpack. Each kind unpacks what the stories use and
+    skips what is in the cache already. Characters with the Live2D viewer (--l2d-viewer): the viewer's own bulk
+    unpack (l2d_viewer.py prepare: every model, into the cache both tools read)."""
+    lock = threading.Lock()
+    state = {"state": "idle", "kind": "", "done": 0, "total": 0, "current": "", "errors": [], "seconds": 0}
+    stop = False
+    t0 = 0.0
+    runs = 0
+
+    @classmethod
+    def start(cls, store, kind):
+        with cls.lock:
+            if cls.state["state"] == "running":
+                return False
+            cls.stop = False
+            cls.runs += 1
+            cls.state = {"state": "running", "kind": kind, "done": 0, "total": 0, "current": "", "errors": [],
+                         "seconds": 0, "id": cls.runs}
+        threading.Thread(target=cls.run, args=(store, kind), daemon=True).start()
+        return True
+
+    @classmethod
+    def run(cls, store, kind, log=None):
+        t0, st = time.time(), cls.state
+        cls.t0 = t0
+        try:
+            if kind == "characters" and viewer_script() and CFG["data"]:
+                cls.run_viewer(st, log)
+            elif kind == "gcg1":
+                cls.run_gcg1(st, log)
+            else:
+                items = scene_assets(store)[kind]
+                st["total"] = len(items)
+                for it in items:
+                    if cls.stop:
+                        st["state"] = "stopped"
+                        return
+                    st["current"] = it if isinstance(it, str) else " ".join(str(x) for x in it)
+                    try:
+                        if kind == "pictures":
+                            if not any(os.path.exists(img_base(it) + e) for e in (".jpg", ".png")) and not game_image(it):
+                                raise LookupError("no such picture")
+                        elif kind == "characters":
+                            if not l2d_cached(*it) and not l2d_model(it[0], it[1]):
+                                raise LookupError("no such Live2D model")
+                        elif kind == "audio":
+                            AUDIO.file(it[0], it[1])
+                    except AudioToolMissing as ex:
+                        st["errors"].append(str(ex))
+                        st["state"] = "failed"
+                        return
+                    except Exception as ex:              # one broken file must not stop the rest
+                        st["errors"].append("%s: %s" % (st["current"], ex))
+                    st["done"] += 1
+                    st["seconds"] = round(time.time() - t0, 1)
+                    if log and (st["done"] % 25 == 0 or st["done"] == st["total"]):
+                        log("  %s: %d of %d" % (kind, st["done"], st["total"]))
+            if st["state"] == "running":
+                st["state"] = "done"
+        except Exception as ex:
+            st["errors"].append("%s: %s" % (type(ex).__name__, ex))
+            st["state"] = "failed"
+        finally:
+            if st["state"] == "running":
+                st["state"] = "failed"
+            st["current"], st["seconds"] = "", round(time.time() - t0, 1)
+
+    @classmethod
+    def run_viewer(cls, st, log):
+        """l2d_viewer.py prepare --data <data> --cache <l2d cache>; its lines "[n/N] key ..." are the progress."""
+        cmd = [sys.executable, viewer_script(), "prepare", "--data", CFG["data"]]
+        if CFG.get("l2d_cache"):
+            cmd += ["--cache", CFG["l2d_cache"]]
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                             errors="replace", cwd=os.path.dirname(viewer_script()))
+        last = ""
+        for line in p.stdout:
+            line = line.strip()
+            last = line or last
+            m = re.match(r"^\[(\d+)/(\d+)\] (\S+)(.*)$", line)
+            if m:
+                st["done"], st["total"], st["current"] = int(m.group(1)), int(m.group(2)), m.group(3)
+                if "FAILED" in m.group(4):
+                    st["errors"].append(line[:300])
+            if log and line:
+                log("  " + line)
+            if cls.stop:
+                p.terminate()
+                p.wait()
+                st["state"] = "stopped"
+                return
+        if p.wait() and not st["errors"]:
+            st["errors"].append(last[:300] or "l2d_viewer.py prepare exited with %d" % p.returncode)
+        m = re.search(r"(\d+) of (\d+) models", last) if last.startswith("PREPARE") else None
+        if m:                                            # "PREPARE OK 343 of 343 models unpacked, ..."
+            st["done"], st["total"] = int(m.group(1)), int(m.group(2))
+
+    @classmethod
+    def run_gcg1(cls, st, log):
+        """Runs the GCG-1 tools on the user's APK, one step after the other (gcg1_steps); skips a step that is done."""
+        steps, stamp = gcg1_steps()
+        st["total"] = len(steps)
+        for name, done, cmd, why in steps:
+            if cls.stop:
+                st["state"] = "stopped"
+                return
+            st["current"] = name
+            if not done and cmd:
+                if log:
+                    log("  GCG-1 %s ..." % name)
+                p = subprocess.Popen([sys.executable, "-X", "utf8"] + cmd, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                                     cwd=CFG["gcg1_tools"], env=dict(os.environ, PYTHONUTF8="1", GCG1_DIR=GCG1_DIR))
+                tail = collections.deque(maxlen=8)
+                for line in p.stdout:
+                    line = line.rstrip()
+                    if line:
+                        tail.append(line)
+                        st["current"] = "%s: %s" % (name, line[:120])
+                        if log:
+                            log("    " + line)
+                    if cls.stop:
+                        p.terminate()
+                        p.wait()
+                        st["state"] = "stopped"
+                        return
+                key, value = gcg1_step_mark(name, cmd, stamp)
+                if p.wait() in INTERRUPTED:              # stopped from outside: the next start runs it again
+                    st["errors"].append("GCG-1 %s was stopped (exit %d)" % (name, p.returncode))
+                    st["state"] = "stopped"
+                    return
+                if p.returncode:
+                    st["errors"].append("GCG-1 %s failed (exit %d): %s" % (name, p.returncode, " | ".join(tail)))
+                    gcg1_mark("failed-" + key, value)
+                    if name == "text":
+                        return                          # every later step needs the text file
+                    st["done"] += 1
+                    continue
+                gcg1_mark(key, value)
+                if key == "art":
+                    AUDIO.forget_gcg1()
+            elif not cmd and log:
+                log("  GCG-1 %s skipped: %s" % (name, why))      # the dialog shows the reason as a note
+            st["done"] += 1
+            st["seconds"] = round(time.time() - cls.t0, 1)
+
+    @classmethod
+    def counts(cls, store):
+        """-> {kind: {"total", "done", "note"}} for the dialog."""
+        a = scene_assets(store)
+        outfits = {}
+        chars = [(g, o) for g, o in a["characters"] if o in outfits.setdefault(g, l2d_outfits(g))]
+        lack = len(a["characters"]) - len(chars)
+        out = {
+            "pictures": {"total": len(a["pictures"]),
+                         "done": sum(1 for p in a["pictures"] if any(os.path.exists(img_base(p) + e) for e in (".jpg", ".png")))},
+            "characters": {"total": len(chars), "done": sum(1 for g, o in chars if l2d_cached(g, o))},
+            "audio": {"total": len(a["audio"]), "done": sum(1 for k, m in a["audio"] if audio_cached(k, m))},
+        }
+        out["characters"]["note"] = ("Unpack runs the Live2D viewer's unpack of every model (%s), which both tools read"
+                                     % CFG["l2d_cache"]) if viewer_script() else "this editor's cache (work/cache/l2d)"
+        if lack:
+            out["characters"]["note"] += "; %d outfits the scenes name are not in the game data: a near outfit stands in" % lack
+        if not audio_status()["ok"]:
+            out["audio"]["note"] = audio_status()["why"]
+        if gcg1_ready():
+            steps, _ = gcg1_steps()
+            notes = [w for n, d, c, w in steps if w]
+            out["gcg1"] = {"total": len(steps), "done": sum(1 for n, d, c, w in steps if d), "unit": "steps",
+                           "note": "; ".join([os.path.basename(CFG["gcg1_apk"])] + notes)}
+        return out
+
+    @staticmethod
+    def clear(kind):
+        """Deletes this editor's cache of one kind (never the Live2D viewer's unpack). GCG-1: everything unpacked from
+        the APK (work/gcg1), except the note of where the APK is."""
+        if kind == "gcg1":
+            for name in os.listdir(GCG1_DIR) if os.path.isdir(GCG1_DIR) else []:
+                f = os.path.join(GCG1_DIR, name)
+                if name != "source.json":
+                    shutil.rmtree(f, ignore_errors=True) if os.path.isdir(f) else os.remove(f)
+            for name in os.listdir(AUDIO_DIR) if os.path.isdir(AUDIO_DIR) else []:
+                if name.startswith("g1-"):                                       # sounds decoded from it
+                    os.remove(os.path.join(AUDIO_DIR, name))
+            AUDIO.forget_gcg1()
+            return
+        sub = {"pictures": "img", "characters": "l2d", "audio": "audio"}[kind]
+        shutil.rmtree(os.path.join(WORK, "cache", sub), ignore_errors=True)
+        if kind == "audio":
+            AUDIO.bad.clear()
+        if kind == "characters":
+            L2D_MAP.clear()
 
 
 # ------------------------------------------------------------------ Live2D characters
@@ -1584,8 +2273,8 @@ def l2d_bad(add=None):
                 bad = json.load(fh)
         except ValueError:
             bad = {}
-    if bad.get("repair") != moc3_repair.VERSION:
-        bad = {"repair": moc3_repair.VERSION, "keys": []}
+    if bad.get("repair") != l2d_bundle.VERSION:
+        bad = {"repair": l2d_bundle.VERSION, "keys": []}
     if add and add not in bad["keys"]:
         bad["keys"].append(add)
         os.makedirs(os.path.dirname(f), exist_ok=True)
@@ -1613,11 +2302,88 @@ def l2d_model(girl, clothes, avoid=()):
     return None
 
 
+L2D_TABLES = {}
+
+
+def l2d_tables():
+    """The text tables of setting.u that say what a model idles with (live2d/action, sequence, motions)."""
+    if "t" not in L2D_TABLES:
+        data = game_file("setting.u")
+        t = text_assets(data, "assets/_game/settinggen/live2d/") if data else {}
+        L2D_TABLES["t"] = {"action": t.get("action.txt", ""), "sequence": t.get("sequence.txt", ""),
+                           "motions": t.get("motions.txt", "")}
+    return L2D_TABLES["t"]
+
+
+L2D_MAP = {}     # key -> (folder of the Live2D viewer's unpack, {file name the page asks for: file in that folder})
+
+
+def l2d_viewer_dir(girl, use):
+    """The Live2D viewer's unpack of this model (<l2d cache>/models/girlNN/l2dMM, unity_l2d.extract), or None while
+    there is none or the viewer is writing it."""
+    root = CFG.get("l2d_cache")
+    if not root:
+        return None
+    d = os.path.join(root, "models", "girl%02d" % girl, "l2d%02d" % use)
+    if not os.path.isfile(os.path.join(d, "extract.json")) or os.path.exists(d + ".lock"):
+        return None
+    return d
+
+
+def l2d_from_viewer(girl, use, d):
+    """-> the info l2d_extract gives, for the files of the viewer's unpack (the same moc3, textures, start.json,
+    physics and motion3 clips under the viewer's file names; /api/l2d/file maps the names)."""
+    key = "%d_%d" % (girl, use)
+    try:
+        with open(os.path.join(d, "extract.json"), encoding="utf-8") as f:
+            rep = json.load(f)
+        with open(os.path.join(d, rep["model3"]), encoding="utf-8") as f:
+            refs = json.load(f)["FileReferences"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    motions = rep.get("motions") or {}
+    idle = l2d_bundle.idle_steps(girl, use, set(motions), l2d_tables())
+    idle = [s for s in ([o for o in step if o["clip"] in motions] for step in idle) if s]
+    fmap = {"model.moc3": refs.get("Moc", ""), "start.json": "start.json"}
+    tex = refs.get("Textures") or []
+    for n, t in enumerate(tex):
+        fmap["tex%d.png" % n] = t
+    if refs.get("Physics"):
+        fmap["physics.json"] = refs["Physics"]
+    files = {}
+    for n, name in enumerate(sorted({o["clip"] for step in idle for o in step})):
+        files[name] = "mo%d.json" % n
+        fmap[files[name]] = motions[name]["file"]
+    if not tex or not all(f and os.path.isfile(os.path.join(d, f)) for f in fmap.values()):
+        return None
+    L2D_MAP[key] = (d, fmap)
+    return {"v": "viewer", "key": key, "girl": girl, "outfit": use, "textures": len(tex),
+            "mocBytes": rep.get("moc3Bytes", 0), "encrypted": bool(rep.get("mocEncrypted")),
+            "physics": "physics.json" in fmap, "idle": idle, "clips": files, "warnings": rep.get("warnings", []),
+            "from": "l2d-viewer"}
+
+
+def l2d_cached(girl, use):
+    """True when the model is unpacked: by the Live2D viewer or in this editor's cache."""
+    if l2d_viewer_dir(girl, use):
+        return True
+    return os.path.exists(os.path.join(WORK, "cache", "l2d", "%d_%d" % (girl, use), "meta.json"))
+
+
 def l2d_extract(girl, use, have):
+    """Unpacks a model into the cache: model.moc3 (unscrambled), tex<N>.png, start.json (prefab parameter values and
+    part opacities), physics.json, and the clips of the game's idle as mo<N>.json (motion3). meta.json says what
+    plays: idle = steps of weighted clips (as in l2d-viewer catalog.behaviour). The Live2D viewer's unpack of the
+    model, when there is one (--l2d-cache), is used instead."""
+    vd = l2d_viewer_dir(girl, use)
+    if vd:
+        info = l2d_from_viewer(girl, use, vd)
+        if info:
+            return info
     key = "%d_%d" % (girl, use)
     d = os.path.join(WORK, "cache", "l2d", key)
     meta = os.path.join(d, "meta.json")
-    want = [2, moc3_repair.VERSION]
+    want = [3, l2d_bundle.VERSION]
 
     def cached():
         if os.path.exists(meta):
@@ -1638,25 +2404,47 @@ def l2d_extract(girl, use, have):
         if data is None:
             return None
         env = load_env(data)
-        moc = None
-        for o in env.objects:
-            if o.type.name == "MonoBehaviour":
-                raw = o.get_raw_data()
-                i = raw.find(b"MOC3")
-                if i >= 4:
-                    n = struct.unpack_from("<i", raw, i - 4)[0]
-                    if 0 < n <= len(raw) - i and (moc is None or n > len(moc)):
-                        moc = raw[i:i + n]
-        tex = sorted((c, o) for c, o in env.container.items() if o.type.name == "Texture2D" and "texture_" in c)
-        if moc is None or not tex:
+        try:
+            b = l2d_bundle.Bundle(env, "girl%02d/l2d%02d.u" % (girl, use))
+            moc = b.moc3()
+        except l2d_bundle.NoModelError:
             return None
-        moc, notes = moc3_repair.repair_moc(moc, len(tex))
+        tex = sorted((c, o) for c, o in env.container.items() if o.type.name == "Texture2D" and "texture_" in c)
+        if not tex:
+            return None
+        names = set()
+        for o in b.objs:
+            if o.type.name == "AnimationClip":
+                try:
+                    names.add(o.peek_name())
+                except Exception:
+                    names.add(o.read_typetree()["m_Name"])
+        idle = l2d_bundle.idle_steps(girl, use, names, l2d_tables())
+        wanted = sorted({o["clip"] for step in idle for o in step})
+        clips = b.clips(b.paths(), set(wanted)) if wanted else {}
+        idle = [[o for o in step if o["clip"] in clips] for step in idle]
+        idle = [step for step in idle if step]
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "model.moc3"), "wb") as f:
             f.write(moc)
         for n, (_, o) in enumerate(tex):
             o.read().image.save(os.path.join(d, "tex%d.png" % n), "PNG")
-        info = {"v": want, "key": key, "girl": girl, "outfit": use, "textures": len(tex), "mocBytes": len(moc), "repaired": notes}
+        with open(os.path.join(d, "start.json"), "w", encoding="utf-8") as f:
+            json.dump(b.start_values(), f)
+        phys = b.physics()
+        if phys:
+            with open(os.path.join(d, "physics.json"), "w", encoding="utf-8") as f:
+                json.dump(phys, f)
+        files = {}
+        for n, name in enumerate(sorted(clips)):
+            m = clips[name][1]
+            m.pop("_unknownBindings", None)
+            files[name] = "mo%d.json" % n
+            with open(os.path.join(d, files[name]), "w", encoding="utf-8") as f:
+                json.dump(m, f, separators=(",", ":"))
+        info = {"v": want, "key": key, "girl": girl, "outfit": use, "textures": len(tex), "mocBytes": len(moc),
+                "encrypted": bool(getattr(b, "moc_encrypted", False)), "physics": bool(phys), "idle": idle,
+                "clips": files, "warnings": b.warnings}
         with open(meta + ".tmp", "w", encoding="utf-8") as f:
             json.dump(info, f)
         os.replace(meta + ".tmp", meta)
@@ -1678,6 +2466,9 @@ def fresh_store(handler):
             if st is None or st.data["set"] != setname or st.data["stamps"] != stamps:
                 Handler.store = Store(load_data(setname, log=lambda *a: None))
                 print("game data loaded again", flush=True)
+            elif st.data.get("gcg1Stamps") != gcg1_stamps():
+                attach_gcg1(st.data)                      # the GCG-1 translation grew: read only its files again
+                print("GCG-1 text loaded again", flush=True)
             Handler.warning = None
         except (Exception, SystemExit) as ex:   # a bundle may be half written during a build: keep the old data
             Handler.warning = "cannot read the game data again: %s" % ex
@@ -1713,13 +2504,36 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/nav":
                 p = nav_payload(fresh_store(self))
                 p["warning"] = Handler.warning
+                p["audio"] = audio_status()
+                p["gcg1Unpack"] = Unpack.state["state"] == "running" and Unpack.state["kind"] == "gcg1"
                 return self.send(200, p)
+            if u.path == "/api/audio":
+                try:
+                    f, ctype = AUDIO.file(q.get("id", [""])[0], q.get("kind", ["bgm"])[0] != "sfx")
+                except AudioToolMissing as ex:
+                    return self.send(503, {"error": str(ex)})
+                except LookupError as ex:
+                    return self.send(404, {"error": str(ex)})
+                with open(f, "rb") as fh:
+                    return self.send(200, fh.read(), ctype, cache=True)
+            if u.path == "/api/unpack":
+                return self.send(200, {"kinds": Unpack.counts(self.store), "job": Unpack.state})
             if u.path == "/api/scene":
                 p = scene_payload(self.store, q.get("id", [""])[0])
                 return self.send(200, p) if p else self.send(404, {"error": "no such scene"})
             if u.path == "/l2d-worker.js":
                 with open(os.path.join(HERE, "l2d-worker.js"), "rb") as fh:
                     return self.send(200, fh.read(), "text/javascript; charset=utf-8")
+            if u.path in ("/l2d-live.js", "/l2d-shim.js"):
+                with open(os.path.join(HERE, u.path[1:]), "rb") as fh:
+                    return self.send(200, fh.read(), "text/javascript; charset=utf-8")
+            if u.path.startswith(("/fw/", "/shaders/")):      # the Cubism Web Framework build in work/vendor
+                root = os.path.abspath(os.path.join(WORK, "vendor", "framework" if u.path.startswith("/fw/") else "shaders"))
+                f = os.path.abspath(os.path.join(root, urllib.parse.unquote(u.path.split("/", 2)[2])))
+                if not f.startswith(root + os.sep) or not os.path.isfile(f):
+                    return self.send(404, {"error": "Cubism framework not installed", "file": root})
+                with open(f, "rb") as fh:
+                    return self.send(200, fh.read(), "text/javascript; charset=utf-8" if f.endswith(".js") else "text/plain; charset=utf-8", cache=True)
             if u.path == "/vendor/live2dcubismcore.min.js":
                 if not os.path.exists(CORE_FILE):
                     return self.send(404, {"error": "Live2D runtime not installed", "file": CORE_FILE, "url": CORE_URL})
@@ -1735,15 +2549,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, info) if info else self.send(404, {"error": "no such Live2D model"})
             if u.path == "/api/l2d/file":
                 key, name = q.get("key", [""])[0], q.get("f", [""])[0]
-                if not re.match(r"^\d+_\d+$", key) or not re.match(r"^(model\.moc3|tex\d+\.png)$", name):
+                if not re.match(r"^\d+_\d+$", key) or not re.match(r"^(model\.moc3|start\.json|physics\.json|tex\d+\.png|mo\d+\.json)$", name):
                     return self.send(400, {"error": "bad file"})
-                f = os.path.join(WORK, "cache", "l2d", key, name)
+                hit = L2D_MAP.get(key)
+                if hit and name in hit[1]:
+                    root = os.path.normpath(hit[0])
+                    f = os.path.normpath(os.path.join(root, hit[1][name]))
+                    if not f.startswith(root + os.sep):
+                        return self.send(400, {"error": "bad file"})
+                else:
+                    f = os.path.join(WORK, "cache", "l2d", key, name)
                 if not os.path.exists(f):
                     return self.send(404, {"error": "not extracted"})
                 with open(f, "rb") as fh:
-                    return self.send(200, fh.read(), "image/png" if name.endswith(".png") else "application/octet-stream", cache=True)
+                    return self.send(200, fh.read(), "image/png" if name.endswith(".png") else "application/json" if name.endswith(".json") else "application/octet-stream", cache=True)
             if u.path == "/api/search":
                 return self.send(200, search(self.store, q.get("q", [""])[0]))
+            if u.path == "/api/gcg1/l2d":
+                out = gcg1_pose(q.get("npc", [""])[0], q.get("exp", [""])[0])
+                return self.send(200, out, cache=True) if out else self.send(404, {"error": "no such character"})
             if u.path in ("/api/img", "/api/bg"):
                 f = game_image(q.get("path", [""])[0])
                 if not f:
@@ -1773,6 +2597,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, self.store.revert(body.get("key", "")))
             if u.path == "/api/export":
                 return self.send(200, export(self.store, log=lambda *a: None))
+            if u.path == "/api/unpack":
+                kind, act = body.get("kind"), body.get("action")
+                if act == "stop":
+                    Unpack.stop = True
+                    return self.send(200, {"job": Unpack.state})
+                if kind not in unpack_kinds():
+                    return self.send(400, {"error": "kind must be one of " + ", ".join(unpack_kinds())})
+                if act == "clear":
+                    if Unpack.state["state"] == "running":
+                        return self.send(409, {"error": "an unpack is running"})
+                    Unpack.clear(kind)
+                elif act == "start":
+                    if not Unpack.start(self.store, kind):
+                        return self.send(409, {"error": "an unpack is running"})
+                else:
+                    return self.send(400, {"error": "action must be start, stop or clear"})
+                return self.send(200, {"kinds": Unpack.counts(self.store), "job": Unpack.state})
             self.send(404, {"error": "not found"})
         except SystemExit as ex:
             self.send(500, {"error": str(ex)})
@@ -1780,20 +2621,62 @@ class Handler(BaseHTTPRequestHandler):
             self.send(500, {"error": "%s: %s" % (type(ex).__name__, ex)})
 
 
+def configure_gcg1(a):
+    """GCG-1 files: the flags, else the unpack of the user's APK in work/gcg1 (--gcg1-apk, remembered in
+    work/gcg1/source.json). No APK and no files: CFG["gcg1"] stays None and the page shows nothing of GCG-1."""
+    tools = a.gcg1_tools or os.path.join(HERE, "..", "gcg1")
+    CFG["gcg1_tools"] = os.path.abspath(tools) if os.path.isfile(os.path.join(tools, "gcg1.py")) else None
+    src = gcg1_paths()["source"]
+    apk = a.gcg1_apk
+    if apk:
+        os.makedirs(GCG1_DIR, exist_ok=True)
+        with open(src, "w", encoding="utf-8") as f:
+            json.dump({"apk": os.path.abspath(apk)}, f)
+    else:
+        try:
+            with open(src, encoding="utf-8") as f:
+                apk = json.load(f).get("apk")
+        except (OSError, ValueError):
+            apk = None
+        if apk and not os.path.exists(apk):
+            print("GCG-1: the APK %s is gone; its unpack in work/gcg1 is still used" % apk, flush=True)
+            apk = None
+    if a.gcg1 and apk:
+        print("GCG-1: --gcg1 names the text file: the APK is not unpacked (Unpack shows no GCG-1 row)", flush=True)
+        apk = None
+    CFG["gcg1_apk"] = os.path.abspath(apk) if apk else None
+    p = gcg1_paths()
+    own = bool(CFG["gcg1_apk"]) or os.path.exists(p["text"])      # the unpack in work/gcg1 is used
+    pick = lambda flag, mine: os.path.abspath(flag) if flag else (mine if own else None)
+    CFG.update(gcg1=pick(a.gcg1, p["text"]), gcg1_en=pick(a.gcg1_en, p["en"]),   # may not exist yet: read when they do
+               gcg1_official=pick(a.gcg1_official, p["official"]), gcg1_art=pick(a.gcg1_art, p["art"]))
+
+
 def configure(a):
     data = a.data or os.environ.get("GCG_DATA")
     if not data and not a.archive:
         sys.exit("Give the game data folder: --data <folder with com.u, setting.u, lang.u> (or set GCG_DATA).\n" + __doc__)
     src_arc, _, src_member = (a.source or "").partition("::")
-    for f in [data, a.archive, a.lang, src_arc, a.stage_calls] + list(a.official or []):
+    for f in [data, a.archive, a.lang, src_arc, a.stage_calls, a.gcg1, a.gcg1_art, a.gcg1_apk, a.gcg1_tools] \
+            + list(a.official or []):
         if f and not os.path.exists(f):
             sys.exit("not found: " + f)
+    configure_gcg1(a)
     CFG.update(data=os.path.abspath(data) if data else None, archive=os.path.abspath(a.archive) if a.archive else None,
                lang=os.path.abspath(a.lang) if a.lang else None, official=[os.path.abspath(f) for f in a.official or []])
     CFG["source"] = (os.path.abspath(src_arc) + ("::" + src_member if src_member else "")) if src_arc else default_source()
     if CFG["source"]:
         source_table(CFG["source"])     # stops here when the archive holds no Chinese table
     CFG["calls"] = os.path.abspath(a.stage_calls) if a.stage_calls else None
+    for f in (a.vgmstream, a.ffmpeg if a.ffmpeg != "off" else None, a.l2d_viewer, a.l2d_cache):
+        if f and not os.path.exists(f) and not shutil.which(f):
+            sys.exit("not found: " + f)
+    CFG["vgmstream"] = a.vgmstream
+    CFG["ffmpeg"] = a.ffmpeg
+    viewer = a.l2d_viewer or os.path.join(HERE, "..", "l2d-viewer")
+    CFG["l2d_viewer"] = os.path.abspath(viewer) if os.path.isfile(os.path.join(viewer, "l2d_viewer.py")) else None
+    cache = a.l2d_cache or os.environ.get("L2D_VIEWER_CACHE") or (os.path.join(CFG["l2d_viewer"], "work") if CFG["l2d_viewer"] else None)
+    CFG["l2d_cache"] = os.path.abspath(cache) if cache else None
     CFG["label"] = "|".join(str(x) for x in (CFG["data"], CFG["archive"], CFG["lang"], CFG["official"], CFG["source"])
                             + ((CFG["calls"],) if CFG["calls"] else ()))
 
@@ -1808,6 +2691,21 @@ def main():
     ap.add_argument("--archive", help=".obb or .zip with assets/<path>, for files the data folder does not have")
     ap.add_argument("--stage-calls", help="stage-message-calls.json of stage_message_calls.py on the phone's data: "
                                           "show the stage talk as the phone build shows it")
+    ap.add_argument("--gcg1-apk", help="your copy of the 2017 client 少女咖啡枪 1.12.1 (GCG-1): unpacked into work/gcg1 "
+                                       "and shown in the tab GCG-1 (remembered)")
+    ap.add_argument("--gcg1-tools", help="the GCG-1 tools folder (default: ../gcg1 next to this tool)")
+    ap.add_argument("--gcg1", help="gcg1-text.json of tools/gcg1/gcg1.py extract: the 2017 client in the tab GCG-1")
+    ap.add_argument("--gcg1-en", help="translation-en.json of gcg1.py translate (its English)")
+    ap.add_argument("--gcg1-official", help="official-en.json of gcg1.py match (official English of the same line)")
+    ap.add_argument("--gcg1-art", help="pictures of gcg1.py art (dist/gcg1/art): backgrounds, CGs, Live2D poses")
+    ap.add_argument("--vgmstream", help="vgmstream-cli that decodes the game's music and sounds (default: "
+                                        "work/vendor/vgmstream, then PATH)")
+    ap.add_argument("--ffmpeg", help="ffmpeg that turns the decoded WAV into Ogg Vorbis (default: PATH; off: keep WAV)")
+    ap.add_argument("--l2d-viewer", help="the Live2D viewer folder (default: ../l2d-viewer next to this tool): its "
+                                         "unpack of the Live2D models is used, and Unpack runs its unpack")
+    ap.add_argument("--l2d-cache", help="the Live2D viewer's cache (default: L2D_VIEWER_CACHE, else <viewer>/work)")
+    ap.add_argument("--prepare", metavar="KINDS", help="unpack what the stories use, then exit: all, or a comma list "
+                                                       "of pictures, characters, audio, gcg1")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 4310))
     ap.add_argument("--rebuild", action="store_true")
     ap.add_argument("--export", action="store_true")
@@ -1824,7 +2722,34 @@ def main():
     if a.export:
         export(store)
         return
+    if a.prepare:
+        kinds = unpack_kinds() if a.prepare == "all" else tuple(k.strip() for k in a.prepare.split(","))
+        if "gcg1" in kinds and kinds[0] != "gcg1":
+            kinds = ("gcg1",) + tuple(k for k in kinds if k != "gcg1")    # its pictures and sounds count for the rest
+        bad = [k for k in kinds if k not in unpack_kinds()]
+        if bad:
+            sys.exit("--prepare: cannot unpack %s (can: all, %s)" % (", ".join(bad), ", ".join(unpack_kinds())))
+        errors = 0
+        for k in kinds:
+            print("unpack %s ..." % k, flush=True)
+            Unpack.state = {"state": "running", "kind": k, "done": 0, "total": 0, "current": "", "errors": [], "seconds": 0}
+            Unpack.run(store, k, log=lambda *x: print(*x, flush=True))
+            st = Unpack.state
+            for e in st["errors"][:20]:
+                print("  error: " + e)
+            errors += len(st["errors"])
+            print("  %s: %s, %d of %d in %.0f s, %d errors" % (k, st["state"], st["done"], st["total"], st["seconds"],
+                                                              len(st["errors"])), flush=True)
+            if k == "gcg1":
+                attach_gcg1(store.data)
+        print("PREPARE OK" if not errors else "PREPARE DONE WITH %d ERRORS" % errors)
+        sys.exit(1 if errors else 0)
+    threading.Thread(target=AUDIO.load, daemon=True).start()      # the audio table, for the cue names
     Handler.store = store
+    if gcg1_ready() and gcg1_pending():
+        Unpack.start(store, "gcg1")
+        print("GCG-1: unpacking %s in the background (text and English first; the tab GCG-1 appears when they are in)"
+              % os.path.basename(CFG["gcg1_apk"]), flush=True)
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     print("story editor: http://127.0.0.1:%d  (Ctrl+C to stop)" % a.port, flush=True)
     if a.open:

@@ -100,7 +100,7 @@ main{display:grid;grid-template-columns:1fr 384px;min-height:0;min-width:0}
 #stage{position:relative;width:100%;max-width:1100px;aspect-ratio:16/9;background:#0b0c0f;border-radius:var(--r-card);
   overflow:hidden;box-shadow:0 0 0 1px var(--line),0 8px 24px rgba(0,0,0,.4);cursor:pointer;user-select:none;flex:none;container-type:size}
 #layers{position:absolute;inset:0;overflow:hidden;z-index:0;isolation:isolate}
-#layers img{position:absolute;left:50%;top:50%;max-width:none;pointer-events:none}
+#layers img,#layers canvas{position:absolute;left:50%;top:50%;max-width:none;pointer-events:none}
 #stage:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.05) 45%,rgba(0,0,0,.6));pointer-events:none}
 #sttitle{position:absolute;left:16px;top:16px;z-index:2;display:flex;align-items:center;gap:8px;background:rgba(10,12,16,.76);border-radius:8px;padding:4px 12px;font-size:14px;font-weight:500}
 #sttitle:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
@@ -166,6 +166,35 @@ main{display:grid;grid-template-columns:1fr 384px;min-height:0;min-width:0}
 .ref .b{white-space:pre-wrap;overflow-wrap:anywhere}
 .help{font-size:12px;color:var(--dim);margin-top:auto;border-top:1px solid var(--line);padding-top:12px;line-height:1.9}
 .help p{margin:8px 0 0;line-height:1.5}
+/* music and sound: Mute, volume, cue rows */
+.audio{display:flex;align-items:center;gap:4px;position:relative}
+#mute{padding:4px 8px}
+#mute .off,#mute.on .on{display:none}
+#mute.on .off{display:inline}
+#mute.on{color:var(--untranslated);border-color:rgba(226,106,106,.4)}
+#vol summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:4px 12px;border:1px solid var(--line);
+  border-radius:var(--r-ctl);background:var(--raise);color:var(--text2)}
+#vol summary::-webkit-details-marker{display:none}
+#vol summary:hover{background:var(--hover);border-color:var(--line2)}
+#vol .pop{position:absolute;right:0;top:40px;z-index:30;background:var(--panel);border:1px solid var(--line2);border-radius:var(--r-card);padding:12px 16px;
+  display:grid;gap:8px;width:300px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+#vol label{display:grid;grid-template-columns:104px 1fr 32px;align-items:center;gap:8px;font-size:12px;color:var(--text2)}
+#vol label output{text-align:right;color:var(--dim)}
+#audioWhy{margin:0;font-size:12px;color:var(--machine)}
+.row.cue .play{min-height:20px;height:20px;width:28px;padding:0;justify-self:end}
+.row.cue .play .ic{width:12px;height:12px}
+.row.cue .play.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+dialog#unpack{background:var(--panel);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-card);padding:20px 24px;width:min(680px,94vw)}
+dialog#unpack::backdrop{background:rgba(0,0,0,.6)}
+#unpack h2{margin:0 0 4px;font-size:16px}
+#unpack .lead{margin:0 0 12px;color:var(--text2);font-size:13px}
+.uk{display:grid;grid-template-columns:1fr auto auto;gap:4px 12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.uk small{display:block;color:var(--dim);font-size:12px}
+.uk b{font-weight:600}
+#ukJob{font-size:12px;color:var(--text2);min-height:20px;margin-top:8px;overflow-wrap:anywhere}
+#ukJob progress{width:100%;height:6px;accent-color:var(--accent);display:block;margin:4px 0}
+#ukErr{max-height:120px;overflow:auto;font:12px var(--mono);color:var(--untranslated);white-space:pre-wrap;margin:4px 0 0}
+#unpack .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
 kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var(--line);border-radius:4px;padding:1px 6px;font:12px var(--mono);color:var(--text2)}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--select);box-shadow:0 0 0 1px var(--line2),0 8px 24px rgba(0,0,0,.4);padding:8px 16px;border-radius:var(--r-ctl);
   display:none;z-index:20;max-width:80vw;overflow-wrap:anywhere}
@@ -238,6 +267,18 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
   <span class="totals" id="totals"></span>
   <span class="spacer"></span>
   <input id="search" placeholder="Search text or key" title="Press Enter to search" autocomplete="off">
+  <div class="audio">
+    <button id="mute" title="Mute all music and sounds (M)" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path class="on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="off" d="m16 9 6 6m0-6-6 6"/></svg></button>
+    <details id="vol"><summary title="Volume of music and sound effects">Volume</summary>
+      <div class="pop">
+        <label>All <input type="range" id="volAll" min="0" max="100" value="80"><output></output></label>
+        <label>Music <input type="range" id="volMusic" min="0" max="100" value="70"><output></output></label>
+        <label>Sound effects <input type="range" id="volSfx" min="0" max="100" value="80"><output></output></label>
+        <p id="audioWhy" hidden></p>
+      </div>
+    </details>
+  </div>
+  <button id="unpackBtn" title="Unpack the pictures, characters, music and sounds the stories use, so scenes open at once">Unpack</button>
   <button id="export" title="Write work/export/lang.u with the edited text">Export lang.u</button>
 </header>
 
@@ -247,6 +288,7 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
     <button data-tab="events">Event stories</button>
     <button data-tab="phone" title="Private chats and moments of the phone">Phone</button>
     <button data-tab="unlisted" title="Scripts in the story folders that the stage map and the story archive do not list">Unlisted</button>
+    <button data-tab="gcg1" id="tabGcg1" hidden title="The 2017 client 少女咖啡枪 1.12.1: every story scene, stage line, table and UI text">GCG-1</button>
   </div>
   <div class="navtools">Show
     <select id="filter">
@@ -292,7 +334,7 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
         <div class="opts">
           <label title="Full-screen scene backgrounds"><input type="checkbox" id="optBg" checked> Backgrounds</label>
           <label title="CG illustrations and other pictures the scene shows, with their zoom and position"><input type="checkbox" id="optCg" checked> CG and pictures</label>
-          <label title="Live2D characters in their default pose (no motion, no expression)"><input type="checkbox" id="optCh" checked> Characters</label>
+          <label title="Live2D characters: they play the idle of the game (needs the Cubism framework in work/vendor, see README; without it they stand in their start pose)"><input type="checkbox" id="optCh" checked> Characters</label>
           <label title="Character size">Size <input type="range" id="chSize" min="40" max="200" value="100"></label>
           <label title="Character height on the screen">Height <input type="range" id="chShift" min="-60" max="60" value="0"></label>
           <label><input type="checkbox" id="optType" checked> Typewriter</label>
@@ -319,7 +361,7 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
       <div id="refs"></div>
     </div>
     <div class="help">
-      <kbd>Space</kbd> <kbd>→</kbd> next line &nbsp; <kbd>←</kbd> back &nbsp; <kbd>E</kbd> edit &nbsp; <kbd>L</kbd> EN / CN<br>
+      <kbd>Space</kbd> <kbd>→</kbd> next line &nbsp; <kbd>←</kbd> back &nbsp; <kbd>E</kbd> edit &nbsp; <kbd>L</kbd> EN / CN &nbsp; <kbd>M</kbd> mute<br>
       <kbd>Ctrl</kbd> <kbd>Enter</kbd> save &nbsp; <kbd>Esc</kbd> leave the text box
       <p>The tag is set by the tool: original English = the text equals an official English text; machine translated = other text of the table; human translated = a text you saved.</p>
       <p>Stage talk, chats and moments: View shows the whole conversation, with the lines after each reply side by side. Click a line to edit it.</p>
@@ -327,6 +369,13 @@ kbd{background:var(--raise);box-shadow:inset 0 -1px 0 var(--line2),0 0 0 1px var
   </section>
 </main>
 <div id="toast"></div>
+<dialog id="unpack">
+  <h2>Unpack game assets</h2>
+  <p class="lead">The editor unpacks a picture, a character or a sound the first time a scene needs it. Unpack does that for every scene at once.</p>
+  <div id="ukRows"></div>
+  <div id="ukJob"></div>
+  <div class="foot"><button id="ukStop" hidden>Stop</button><button id="ukClose" class="primary">Close</button></div>
+</dialog>
 
 <script>
 "use strict";
@@ -381,6 +430,7 @@ function buildFlat() {
   n.events.forEach(e => e.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "events", path: [e.title, sc.label]})));
   n.unlisted.forEach(u => u.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "unlisted", path: [u.title, sc.label]})));
   (n.phone || []).forEach(g => g.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "phone", path: [KIND_LABEL[g.kind], g.title, sc.label]})));
+  (n.gcg1 || []).forEach(g => g.scenes.forEach(sc => S.flat.push({id: sc.id, tab: "gcg1", path: [g.part, g.title, sc.label]})));
 }
 const KIND_LABEL = {chat: "Private chats", moment: "Moments"};
 function sceneRow(sc, idx) {
@@ -414,6 +464,15 @@ function renderTree() {
       if (g.kind !== last) { h += '<div class="kindh">' + esc(KIND_LABEL[g.kind]) + "</div>"; last = g.kind; }
       h += group("p" + g.kind + g.npc, g.title, "", rows, g.scenes.length + (g.kind === "chat" ? " chats" : " posts"));
     });
+  } else if (S.tab === "gcg1") {
+    let last = null;
+    (S.nav.gcg1 || []).forEach((g, j) => {
+      const path = [g.part, g.title];
+      const rows = g.scenes.filter(sceneMatches).map(sc => sceneRow(sc, ix("gcg1", path.concat([sc.label]), sc.id))).join("");
+      if (!rows) return;
+      if (g.part !== last) { h += '<div class="kindh">' + esc(g.part) + "</div>"; last = g.part; }
+      h += group("g" + j + g.title, g.title, "", rows, g.scenes.length + (g.scenes.length === 1 ? " scene" : " scenes"));
+    });
   } else {
     const list = S.tab === "events" ? S.nav.events : S.nav.unlisted;
     list.forEach((e, j) => {
@@ -426,9 +485,11 @@ function renderTree() {
   if (on) { const d = on.closest("details"); if (d) d.open = true; }
 }
 function renderTotals() {
-  const t = S.nav.totals;
+  const g1 = S.tab === "gcg1", t = g1 ? S.nav.gcg1Totals || {} : S.nav.totals;
+  $("#tabGcg1").hidden = !(S.nav.gcg1 || []).length;
   $("#totals").innerHTML = TAG_ORDER.filter(k => t[k]).map(k => '<span class="chip"><i class="dot t-' + k + '"></i>' + t[k].toLocaleString() + " " + esc(TAG_LABEL[k].toLowerCase()) + "</span>").join("");
-  $("#setinfo").textContent = "data: " + S.nav.set + " · " + S.nav.edits + " edited" + (S.nav.official ? "" : " · no official table (--official): lines have no tag") +
+  $("#setinfo").textContent = g1 ? "GCG-1: " + S.nav.gcg1Apk + " · " + S.nav.gcg1Edits + " edited" :
+    "data: " + S.nav.set + " · " + S.nav.edits + " edited" + (S.nav.official ? "" : " · no official table (--official): lines have no tag") +
     (S.nav.source ? "" : " · no Chinese table (--source)");
   $("#lang").hidden = !S.nav.source;
   if (!S.nav.source) S.lang = "en";
@@ -457,7 +518,7 @@ async function openScene(idx, key) {
   if (!f) return;
   S.scene = await api("/api/scene?id=" + encodeURIComponent(f.id));
   S.sceneId = f.id;
-  if (S.tab !== f.tab) { S.tab = f.tab; document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === S.tab)); }
+  if (S.tab !== f.tab) { S.tab = f.tab; document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === S.tab)); renderTotals(); }
   $("#crumb").innerHTML = f.path.map((p, i) => i === f.path.length - 1 ? "<b>" + esc(p) + "</b>" : "<span>" + esc(p) + " › </span>").join("") +
     ' <span class="sid">' + esc(f.id) + "</span>";
   try { localStorage.setItem("gcg-story-last", f.tab + "|" + f.id); } catch (e) {}
@@ -472,6 +533,7 @@ async function openScene(idx, key) {
     select(key || (first ? first.dataset.k : null));
     if (key) scrollThread(key);
   } else startPlay(key);
+  if (isThread()) setMusic("");
   if (key) { select(key); const r = $('#script .row[data-k="' + CSS.escape(key) + '"]'); if (r && S.mode === "script") r.scrollIntoView({block: "center"}); }
 }
 // ---------------------------------------------------------------- thread view: stage talk, private chats, moments
@@ -579,8 +641,14 @@ function renderScript() {
         h += '<div class="row note"><span></span><span>jump</span><span>go to section ' + esc(st.to) + "</span></div>";
       } else if (st.t === "img" && st.op === "load" && st.l2d) {
         h += '<div class="row note"><span></span><span>character</span><span>Live2D model ' + esc(st.l2d[0]) + ", outfit " + esc(st.l2d[1]) + " (" + esc(st.n) + ")</span></div>";
+      } else if (st.t === "img" && st.op === "load" && st.g1) {
+        h += '<div class="row note"><span></span><span>character</span><span>' + esc(st.g1[0]) + (st.g1[1] ? ", expression " + esc(st.g1[1]) : "") + " (" + esc(st.n) + ")</span></div>";
       } else if (st.t === "img" && st.op === "load") {
         h += '<div class="row note"><span></span><span>image</span><span>' + esc(st.p) + (st.full ? " (full screen)" : "") + "</span></div>";
+      } else if (st.t === "bgm" || st.t === "sfx") {
+        const nm = st.id ? ((S.scene.audio || {})[st.id] || st.label || "") : "";
+        h += '<div class="row note cue"><span>' + (st.id ? '<button class="play' + (st.t === "bgm" && AU.curId === st.id ? " on" : "") + '" data-au="' + esc(st.id) + '" data-kind="' + st.t + '" title="' + (st.t === "bgm" ? "Play or stop this music" : "Play this sound") + '"><svg class="ic" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></svg></button>' : "") +
+          "</span><span>" + (st.t === "bgm" ? "music" : "sound") + "</span><span>" + (st.id ? esc(st.id.replace(/^g1:/, "")) + (nm && nm !== st.id ? " · " + esc(nm) : "") : st.t === "bgm" ? "the music stops" : "the sounds stop") + "</span></div>";
       } else if (st.t === "note") {
         h += '<div class="row note"><span></span><span>cue</span><span>' + esc(st.x) + "</span></div>";
       }
@@ -611,18 +679,19 @@ function setLang(l) {
 
 // ---------------------------------------------------------------- play view
 function startPlay(key) {
-  S.p = {sec: 0, idx: -1, imgs: {}, seq: 0, title: null, trail: [], done: false, total: 0, shown: 0};
+  S.p = {sec: 0, idx: -1, imgs: {}, seq: 0, title: null, trail: [], done: false, total: 0, shown: 0, bgm: ""};
+  setMusic("");
   S.p.total = S.scene.sections.reduce((a, s) => a + s.steps.filter(t => t.t === "line" || t.t === "cg" || t.t === "text").length, 0);
   $("#endcard").hidden = true; $("#choices").hidden = true; $("#dlg").hidden = true; $("#sttitle").hidden = true; $("#stnote").hidden = true;
   renderLayers();
   if (key) { if (!jumpTo(key)) advance(); } else advance();
 }
-function snapshot() { const p = S.p; return {sec: p.sec, idx: p.idx, imgs: JSON.parse(JSON.stringify(p.imgs)), seq: p.seq, title: p.title, shown: p.shown}; }
-function restore(sn) { Object.assign(S.p, {sec: sn.sec, idx: sn.idx, imgs: JSON.parse(JSON.stringify(sn.imgs)), seq: sn.seq, title: sn.title, shown: sn.shown, done: false}); }
+function snapshot() { const p = S.p; return {sec: p.sec, idx: p.idx, imgs: JSON.parse(JSON.stringify(p.imgs)), seq: p.seq, title: p.title, shown: p.shown, bgm: p.bgm}; }
+function restore(sn) { Object.assign(S.p, {sec: sn.sec, idx: sn.idx, imgs: JSON.parse(JSON.stringify(sn.imgs)), seq: sn.seq, title: sn.title, shown: sn.shown, bgm: sn.bgm || "", done: false}); }
 function applyImg(st) {
   const p = S.p;
   if (st.op === "load") {
-    p.imgs[st.n] = {p: st.p, l2d: st.l2d, full: !!st.full, vis: true, seq: ++p.seq, o: st.o, s: st.s, x: st.x, y: st.y, w: st.w, h: st.h};
+    p.imgs[st.n] = {p: st.p, l2d: st.l2d, g1: st.g1, full: !!st.full, vis: true, seq: ++p.seq, o: st.o, s: st.s, x: st.x, y: st.y, w: st.w, h: st.h};
   } else if (p.imgs[st.n]) {
     const im = p.imgs[st.n];
     if (st.op === "attr") { ["o", "s", "x", "y", "w", "h"].forEach(k => { if (st[k] != null) im[k] = st[k]; }); im.d = st.d || 0; }
@@ -633,16 +702,41 @@ function applyImg(st) {
 // size in pixels of a 1280x720 screen (how the scripts place a full-screen CG: scale 1.6 with position 0.6 0.6).
 const BAD_IMG = new Set();
 
-// ---------------------------------------------------------------- Live2D characters (default pose, drawn once per model)
-const L2D = {core: null, models: new Map(), queue: Promise.resolve()};
+// ---------------------------------------------------------------- Live2D characters
+// Cubism 3 models (Remake): the Cubism framework plays the idle of the game ("live", l2d-live.js). Without the
+// framework in work/vendor, or when it fails on a model, the model stands in its start pose, drawn once ("still").
+// GCG-1 (Cubism 2) characters are always still: g1Model below.
+const L2D = {models: new Map(), queue: Promise.resolve()};
 function l2dModel(girl, clothes) {
   const k = girl + "_" + clothes;
   if (!L2D.models.has(k)) {
-    const job = L2D.queue.then(() => buildL2d(girl, clothes)).catch(e => { console.warn("Live2D model " + k + ": " + e.message); return null; });
+    const job = L2D.queue.then(() => buildL2d(girl, clothes)).then(m => { if (m && m.live) trackLive(k, m); return m; })
+      .catch(e => { console.warn("Live2D model " + k + ": " + e.message); return null; });
     L2D.queue = job;
     L2D.models.set(k, job);
   }
   return L2D.models.get(k);
+}
+// a live model holds its textures on the graphics card: keep few, drop the oldest ones no layer shows (they load again)
+const LIVE_KEEP = 8;
+function trackLive(k, m) {
+  const list = L2D.liveList || (L2D.liveList = []);
+  list.push({k: k, m: m});
+  for (let i = 0; list.length > LIVE_KEEP && i < list.length;) {
+    if (list[i].m.live.shown()) { i++; continue; }
+    list[i].m.live.dispose(); L2D.models.delete(list[i].k); list.splice(i, 1);
+  }
+}
+function loadScript(src) {
+  return new Promise((ok, no) => { const e = document.createElement("script"); e.src = src; e.onload = ok; e.onerror = () => no(new Error("missing " + src)); document.head.appendChild(e); });
+}
+// the Cubism Core and framework in the page itself: -> module, or "nocore" (no Core file), or null (no framework)
+async function liveLib() {
+  if (!L2D.lib) L2D.lib = (async () => {
+    try { await loadScript("/vendor/live2dcubismcore.min.js"); } catch (e) { return "nocore"; }
+    try { await loadScript("/l2d-shim.js"); return await import("/l2d-live.js"); } catch (e) { console.warn("Live2D framework: " + e.message); return null; }
+  })();
+  return L2D.lib;
 }
 async function buildL2d(girl, clothes) {
   if (L2D.off) return null;
@@ -652,13 +746,23 @@ async function buildL2d(girl, clothes) {
     if (!r.ok) return null;
     const info = await r.json();
     const file = f => "/api/l2d/file?key=" + info.key + "&f=" + f;
-    const moc = await (await fetch(file("model.moc3"))).arrayBuffer();
-    const data = await l2dMeshes(moc);
-    if (data === "nocore") {
+    const lib = await liveLib();
+    if (lib === "nocore") {
       L2D.off = true;
       toast("Characters are off: the Live2D runtime file is not in work/vendor (see README).", 7000);
       return null;
     }
+    if (lib) {
+      try {
+        const live = await lib.loadLive(info, file);
+        return {live: live, bw: live.bw, bh: live.bh, cx: live.cx, cy: live.cy, standin: info.standin, outfit: info.outfit};
+      } catch (e) { console.warn("Live2D model " + info.key + " (live): " + e.message + "; trying the still picture"); }
+    }
+    const moc = await (await fetch(file("model.moc3"))).arrayBuffer();
+    const start = await (await fetch(file("start.json"))).json();
+    const first = info.idle && info.idle[0] && info.idle[0][0] && info.clips[info.idle[0][0].clip];
+    const clip = first ? await (await fetch(file(first))).json() : null;
+    const data = await l2dMeshes(moc, start, clip);
     if (!data.ok) { console.warn("Live2D model " + info.key + ": " + data.error); avoid.push(info.outfit); continue; }
     const imgs = [];
     for (let i = 0; i < info.textures; i++) imgs.push(await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error("texture")); im.src = file("tex" + i + ".png"); }));
@@ -668,8 +772,39 @@ async function buildL2d(girl, clothes) {
   }
   return null;
 }
+// ---------------------------------------------------------------- GCG-1 characters (Cubism 2)
+// gcg1.py art ran the 2017 client's own Live2D runtime: its draw calls of one expression come as meshes, drawn here
+// like a Cubism 3 model. Canvas pixels (y down) -> units: the canvas is 10 units high, its centre at 0,0.
+function g1Model(npc, exp) {
+  const k = "g1:" + npc + ":" + exp;
+  if (!L2D.models.has(k)) {
+    const job = L2D.queue.then(() => buildG1(npc, exp)).catch(e => { console.warn("GCG-1 character " + k + ": " + e.message); return null; });
+    L2D.queue = job;
+    L2D.models.set(k, job);
+  }
+  return L2D.models.get(k);
+}
+async function buildG1(npc, exp) {
+  const r = await fetch("/api/gcg1/l2d?npc=" + encodeURIComponent(npc) + "&exp=" + encodeURIComponent(exp));
+  if (!r.ok) return null;
+  const d = await r.json(), W = d.base.canvas[0], H = d.base.canvas[1], ppu = H / 10, ms = d.base.meshes;
+  const dr = {count: d.pose.draws.length, canvas: {w: W, h: H, ppu: ppu, ox: W / 2, oy: H / 2}, indices: [], dynamicFlags: [],
+              opacities: [], textureIndices: [], uvs: [], positions: [], renderOrders: [], constantFlags: [], maskCounts: [], masks: []};
+  d.pose.draws.forEach(([id, op, pts], i) => {
+    const m = ms[id], pos = new Float32Array(pts.length);
+    for (let j = 0; j < pts.length; j += 2) { pos[j] = (pts[j] - W / 2) / ppu; pos[j + 1] = (H / 2 - pts[j + 1]) / ppu; }
+    dr.indices.push(new Uint16Array(m.idx)); dr.uvs.push(new Float32Array(m.uv)); dr.positions.push(pos);
+    dr.dynamicFlags.push(1); dr.opacities.push(op); dr.textureIndices.push(m.tex); dr.renderOrders.push(i);
+    dr.constantFlags.push(m.blend === 1 ? 1 : m.blend === 2 ? 2 : 0); dr.maskCounts.push(0); dr.masks.push([]);   // Cubism 2: 1 screen, 2 multiply
+  });
+  const imgs = [];
+  for (let i = 0; i < d.info.textures; i++) imgs.push(await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error("texture")); im.src = "/api/img?path=" + encodeURIComponent("gcg1/l2d/" + npc + "/tex" + i + ".png"); }));
+  const out = await drawL2d(dr, imgs);
+  if (out) { out.exp = d.exp; out.k = d.info.scale || 1; }
+  return out;
+}
 // the runtime works in a worker: a model file it cannot take ends there, not in the page
-function l2dMeshes(moc) {
+function l2dMeshes(moc, start, clip) {
   return new Promise(done => {
     let w;
     try { w = new Worker("/l2d-worker.js"); } catch (e) { done({ok: false, error: e.message}); return; }
@@ -677,9 +812,9 @@ function l2dMeshes(moc) {
     w.onmessage = e => { clearTimeout(timer); w.terminate(); done(e.data); };
     w.onerror = e => {
       clearTimeout(timer); w.terminate();
-      done(/importScripts|NetworkError|Failed to load/i.test(e.message || "") ? "nocore" : {ok: false, error: e.message || "worker error"});
+      done({ok: false, error: e.message || "worker error"});
     };
-    w.postMessage({moc: moc}, [moc]);
+    w.postMessage({moc: moc, start: start, clip: clip}, [moc]);
   });
 }
 function l2dProgram(gl) {
@@ -786,18 +921,18 @@ async function drawL2d(dr, imgs) {
     const cw = x1 - x0, chh = y1 - y0;
     const out = document.createElement("canvas"); out.width = cw; out.height = chh;
     out.getContext("2d").drawImage(cv, x0, H - y1, cw, chh, 0, 0, cw, chh);
-    const blob = await new Promise(ok => out.toBlob(ok, "image/png"));
-    return {url: URL.createObjectURL(blob), px: [cw, chh], drawn: order.length, flip: flip,
+    return {canvas: out, px: [cw, chh], drawn: order.length, flip: flip,
             cx: fx0 + (x0 + x1) / 2 / W * fw, cy: fy0 + (y0 + y1) / 2 / H * fh, bw: cw / W * fw, bh: chh / H * fh};
   } finally { const lose = gl.getExtension("WEBGL_lose_context"); if (lose) lose.loseContext(); }
 }
-function isBackdrop(im) { return im.full && /^BG\/(?!CG\/)/i.test(im.p); }
+function isBackdrop(im) { return im.full && (/^BG\/(?!CG\/)/i.test(im.p) || /^gcg1\/bg\/(?!cg_)/i.test(im.p)); }
 function renderLayers() {
   const box = $("#layers"), p = S.p;
   const want = new Map();
   if (p) Object.keys(p.imgs).forEach(name => {
     const im = p.imgs[name];
     if (!im.vis) return;
+    if (im.g1) { if ($("#optCh").checked && !BAD_IMG.has("g1:" + im.g1.join(":"))) want.set(name + "|g1:" + im.g1.join(":"), im); return; }
     if (im.l2d) { if ($("#optCh").checked && !BAD_IMG.has("l2d:" + im.l2d.join(":"))) want.set(name + "|l2d:" + im.l2d.join(":"), im); return; }
     if (!im.p || BAD_IMG.has(im.p)) return;
     if (isBackdrop(im) ? !$("#optBg").checked : !$("#optCg").checked) return;
@@ -807,14 +942,20 @@ function renderLayers() {
   want.forEach((im, k) => {
     let el = [...box.children].find(e => e.dataset.k === k);
     if (!el) {
-      el = document.createElement("img");
+      el = document.createElement(im.l2d || im.g1 ? "canvas" : "img");
       el.dataset.k = k; el.alt = ""; el.draggable = false;
       el.onload = () => placeLayer(el);
-      if (im.l2d) {
+      if (im.l2d || im.g1) {
         el.style.visibility = "hidden";
-        l2dModel(im.l2d[0], im.l2d[1]).then(m => {
-          if (!m) { BAD_IMG.add("l2d:" + im.l2d.join(":")); el.remove(); return; }
-          el._l2d = m; el.src = m.url; el.title = m.standin ? "outfit " + im.l2d[1] + " is not in the bundles; outfit " + m.outfit + " stands in" : "";
+        const bad = im.g1 ? "g1:" + im.g1.join(":") : "l2d:" + im.l2d.join(":");
+        (im.g1 ? g1Model(im.g1[0], im.g1[1]) : l2dModel(im.l2d[0], im.l2d[1])).then(m => {
+          if (!m) { BAD_IMG.add(bad); el.remove(); return; }
+          el._l2d = m;
+          if (m.live) m.live.attach(el);                       // the framework draws the idle into this canvas
+          else { el.width = m.canvas.width; el.height = m.canvas.height; el.getContext("2d").drawImage(m.canvas, 0, 0); }
+          el.title = im.g1 ? im.g1[0] + (m.exp ? " · " + m.exp : im.g1[1] ? " · expression " + im.g1[1] + " is not in the model: default pose" : "") :
+            m.standin ? "outfit " + im.l2d[1] + " is not in the bundles; outfit " + m.outfit + " stands in" : "";
+          placeLayer(el);
         });
       } else {
         el.onerror = () => { BAD_IMG.add(im.p); el.remove(); };
@@ -828,10 +969,10 @@ function renderLayers() {
 function placeLayer(el) {
   const im = el._im; if (!im) return;
   const sc = im.s == null ? 1 : im.s, x = im.x || 0, y = im.y || 0;
-  if (im.l2d) {
+  if (im.l2d || im.g1) {
     // one model unit = scale/10 of the screen height (the game camera shows 10 units) - a guess; the two sliders correct it
-    const m = el._l2d; if (!m || !el.naturalWidth) return;
-    const u = sc * 10 * (+$("#chSize").value / 100), shift = -(+$("#chShift").value);
+    const m = el._l2d; if (!m || !el.width) return;
+    const u = sc * 10 * (m.k || 1) * (+$("#chSize").value / 100), shift = -(+$("#chShift").value);
     el.style.visibility = "visible"; el.style.height = (m.bh * u) + "cqh"; el.style.width = "auto";
     el.style.zIndex = Math.round(im.o || 0) * 1000 + (im.seq % 1000);
     el.style.transition = "none";
@@ -858,6 +999,8 @@ function advance() {
     if (st.t === "img") applyImg(st);
     else if (st.t === "title") p.title = st.k;
     else if (st.t === "note") p.note = st.x;
+    else if (st.t === "bgm") p.bgm = st.id;
+    else if (st.t === "sfx") playSfx(st.id);
     else if (st.t === "goto") { if (!gotoSection(st.to)) { p.done = true; showEnd(); return false; } }
     else if (st.t === "choice") { if (st.opts.length) { p.trail.push(snapshot()); showStep(st); return true; } }
     else { p.shown++; p.trail.push(snapshot()); showStep(st); return true; }
@@ -872,7 +1015,7 @@ function gotoSection(name) {
 function jumpTo(key) {
   // play silently from the start (first option at each choice) until the line with this key shows
   const want = String(key);
-  S.p = Object.assign(S.p, {sec: 0, idx: -1, imgs: {}, seq: 0, title: null, trail: [], done: false, shown: 0});
+  S.p = Object.assign(S.p, {sec: 0, idx: -1, imgs: {}, seq: 0, title: null, trail: [], done: false, shown: 0, bgm: ""});
   const secs = S.scene.sections;
   const seen = new Set();
   for (let guard = 0; guard < 5000; guard++) {
@@ -882,6 +1025,7 @@ function jumpTo(key) {
     if (p.sec >= secs.length) break;
     const st = secs[p.sec].steps[p.idx];
     if (st.t === "img") applyImg(st);
+    else if (st.t === "bgm") p.bgm = st.id;
     else if (st.t === "title") { p.title = st.k; if (st.k === want) { p.trail.push(snapshot()); showStep(st, true); return true; } }
     else if (st.t === "goto") { if (!gotoSection(st.to)) break; }
     else if (st.t === "choice") {
@@ -908,6 +1052,7 @@ function showStep(st, titleOnly) {
   const p = S.p;
   $("#endcard").hidden = true;
   renderLayers();
+  setMusic(p.bgm || "");
   const tk = p.title, cn = playCn();
   $("#stage").classList.toggle("cn", cn); $("#stage").lang = cn ? "zh-Hans" : "en";
   $("#sttitle").hidden = !tk; if (tk) $("#sttitle").innerHTML = rich(lineText(tk) != null ? lineText(tk) : tk);
@@ -964,6 +1109,136 @@ function showEnd() {
   $("#dlg").hidden = true; $("#choices").hidden = true;
   e.hidden = false;
   e.innerHTML = "<div>End of the scene</div>" + (S.flat[i + 1] ? '<button class="primary" id="endNext">Next scene: ' + esc(S.flat[i + 1].path.slice(-2).join(" · ")) + "</button>" : "") + '<button id="endAgain">Play again</button>';
+}
+
+// ---------------------------------------------------------------- music and sound
+// The server decodes a cue once (vgmstream: Wwise .wem of the Remake, FSB5 of GCG-1) into work/cache/audio. Music
+// loops on one channel and changes when a step names other music; sounds play once. Web Audio: All x Music or
+// Sound effects, Mute sets All to 0. The browser starts audio only after a click or a key press.
+const AU = {ctx: null, all: null, music: null, sfx: null, buf: new Map(), cur: null, curId: "", want: "", nodes: new Set(), failed: new Map(), off: ""};
+function auVol(id) { return +$("#" + id).value / 100; }
+function auApply() {
+  document.querySelectorAll("#vol label").forEach(l => { const i = l.querySelector("input"); l.querySelector("output").textContent = i.value; });
+  const m = $("#mute").classList.contains("on");
+  $("#mute").setAttribute("aria-pressed", m ? "true" : "false");
+  $("#mute").title = (m ? "Sound is muted. Unmute (M)" : "Mute all music and sounds (M)") + (AU.off ? " · " + AU.off : "");
+  if (!AU.ctx) return;
+  const t = AU.ctx.currentTime;
+  AU.all.gain.setTargetAtTime(m ? 0 : auVol("volAll"), t, 0.03);
+  AU.music.gain.setTargetAtTime(auVol("volMusic"), t, 0.03);
+  AU.sfx.gain.setTargetAtTime(auVol("volSfx"), t, 0.03);
+}
+function auInit() {
+  if (AU.ctx) { if (AU.ctx.state === "suspended") AU.ctx.resume(); return; }
+  const C = window.AudioContext || window.webkitAudioContext;
+  if (!C) return;
+  AU.ctx = new C();
+  AU.all = AU.ctx.createGain(); AU.all.connect(AU.ctx.destination);
+  AU.music = AU.ctx.createGain(); AU.music.connect(AU.all);
+  AU.sfx = AU.ctx.createGain(); AU.sfx.connect(AU.all);
+  auApply();
+  const w = AU.want; AU.curId = ""; setMusic(w);
+}
+function auFail(id, kind, msg, status) {
+  AU.failed.set(kind + id, msg);
+  if (status === 503) { if (!AU.off) { AU.off = msg; auShowWhy(); toast("No music or sound: " + msg, 9000); } return; }
+  toast("Cannot play " + (kind === "bgm" ? "music " : "sound ") + id.replace(/^g1:/, "") + ": " + msg, 6000);
+}
+function auShowWhy() { $("#audioWhy").hidden = !AU.off; $("#audioWhy").textContent = AU.off; auApply(); }
+function auBuffer(id, kind) {
+  const k = kind + id;
+  if (AU.buf.has(k)) return AU.buf.get(k);
+  const pr = fetch("/api/audio?id=" + encodeURIComponent(id) + "&kind=" + kind).then(async r => {
+    if (!r.ok) { let m = "HTTP " + r.status; try { m = (await r.json()).error || m; } catch (e) {} const er = new Error(m); er.status = r.status; throw er; }
+    return r.arrayBuffer();
+  }).then(b => AU.ctx.decodeAudioData(b));
+  AU.buf.set(k, pr);
+  pr.catch(e => { AU.buf.delete(k); auFail(id, kind, e.message, e.status); });
+  while (AU.buf.size > 24) AU.buf.delete(AU.buf.keys().next().value);   // decoded music is large: keep the last 24
+  return pr;
+}
+function setMusic(id) {
+  AU.want = id || "";
+  if (AU.want === AU.curId) return;
+  const old = AU.cur; AU.cur = null; AU.curId = AU.want;
+  if (old) { const t = AU.ctx.currentTime; old.g.gain.setTargetAtTime(0, t, 0.25); old.src.stop(t + 1.5); }
+  markPlaying();
+  if (!AU.want || !AU.ctx || AU.off || AU.failed.has("bgm" + AU.want)) return;
+  const want = AU.want;
+  auBuffer(want, "bgm").then(b => {
+    if (AU.want !== want || AU.cur) return;
+    const src = AU.ctx.createBufferSource(), g = AU.ctx.createGain();
+    src.buffer = b; src.loop = true; src.connect(g); g.connect(AU.music);
+    g.gain.setValueAtTime(0, AU.ctx.currentTime); g.gain.setTargetAtTime(1, AU.ctx.currentTime, 0.15);
+    src.start();
+    AU.cur = {src, g};
+  }).catch(() => {});
+}
+function playSfx(id) {
+  if (!id) { AU.nodes.forEach(n => { try { n.stop(); } catch (e) {} }); AU.nodes.clear(); return; }
+  if (!AU.ctx || AU.off || AU.failed.has("sfx" + id)) return;
+  auBuffer(id, "sfx").then(b => {
+    const src = AU.ctx.createBufferSource(); src.buffer = b; src.connect(AU.sfx);
+    src.onended = () => AU.nodes.delete(src); AU.nodes.add(src); src.start();
+  }).catch(() => {});
+}
+function markPlaying() { document.querySelectorAll("#script .play[data-kind=bgm]").forEach(b => b.classList.toggle("on", !!AU.curId && b.dataset.au === AU.curId)); }
+function toggleMute() {
+  $("#mute").classList.toggle("on");
+  try { localStorage.setItem("gcg-story-mute", $("#mute").classList.contains("on") ? "1" : "0"); } catch (e) {}
+  auApply();
+}
+
+// ---------------------------------------------------------------- unpack dialog
+const UK_LABEL = {pictures: ["Pictures", "backgrounds, CGs and other pictures of the scenes"],
+                  characters: ["Characters", "Live2D models of the scenes"],
+                  audio: ["Music and sounds", "every music and sound cue, decoded for the browser"],
+                  gcg1: ["GCG-1", "from your copy of the 2017 APK: text, our English, pictures, music and characters"]};
+let ukTimer = null, ukWasRunning = "", g1Watching = false, g1LandedId = -1;
+function ukRender(r) {
+  const job = r.job, run = job.state === "running";
+  if (ukWasRunning === "gcg1" && !run) gcg1Landed(job);
+  ukWasRunning = run ? job.kind : "";
+  $("#ukRows").innerHTML = Object.keys(UK_LABEL).filter(k => r.kinds[k]).map(k => {
+    const c = r.kinds[k];
+    return '<div class="uk"><div><b>' + UK_LABEL[k][0] + "</b> · " + c.done + " of " + c.total + " " + (c.unit || "unpacked") + "<small>" + esc(UK_LABEL[k][1]) + (c.note ? " · " + esc(c.note) : "") + "</small></div>" +
+      '<button data-uk="' + k + '" data-act="start"' + (run ? " disabled" : "") + ">" + (c.done >= c.total && c.total ? "Check again" : "Unpack missing") + "</button>" +
+      '<button data-uk="' + k + '" data-act="clear"' + (run ? " disabled" : "") + ' title="Delete this editor\'s unpacked files of this kind">Clear</button></div>';
+  }).join("");
+  const name = job.kind ? UK_LABEL[job.kind][0] : "";
+  let h = "";
+  if (job.state !== "idle") {
+    h = esc(name) + ": " + esc(job.state) + " · " + job.done + " of " + (job.total || "?") + " · " + job.seconds + " s" + (job.current ? " · " + esc(job.current) : "");
+    if (run) h += '<progress max="' + (job.total || 1) + '" value="' + job.done + '"></progress>';
+    if (job.errors.length) h += '<pre id="ukErr">' + esc(job.errors.length + (job.errors.length === 1 ? " problem:\n" : " problems:\n") + job.errors.slice(-30).join("\n")) + "</pre>";
+  }
+  $("#ukJob").innerHTML = h;
+  $("#ukStop").hidden = !run;
+  clearTimeout(ukTimer);
+  if (run && $("#unpack").open) ukTimer = setTimeout(ukPoll, 800);
+}
+async function ukPoll() { try { ukRender(await api("/api/unpack")); } catch (e) { $("#ukJob").textContent = "Cannot read the unpack state: " + e.message; } }
+// GCG-1: the server unpacks the user's APK in the background (at start or from the dialog); the tab comes when it lands.
+// The dialog (while open) and gcg1Watch (also with the dialog closed) both see the end: the first one lands it.
+async function gcg1Landed(job) {
+  if (job.id === g1LandedId) return;                    // each unpack job (id from the server) lands once
+  g1LandedId = job.id;
+  for (const k of [...AU.failed.keys()]) if (k.includes("g1:")) AU.failed.delete(k);   // its sounds are there now
+  try { await loadNav(); } catch (e) { return; }
+  const n = (S.nav.gcg1 || []).length;
+  toast(n ? "GCG-1 is unpacked: see the tab GCG-1." : "GCG-1 unpack " + job.state + (job.errors.length ? ": " + job.errors[job.errors.length - 1] : ""), 8000);
+}
+async function gcg1Watch(again) {
+  if (g1Watching && !again) return;                     // one watcher at a time
+  g1Watching = true;
+  let job;
+  try { job = (await api("/api/unpack")).job; } catch (e) { g1Watching = false; return; }
+  if (job.state === "running" && job.kind === "gcg1") {
+    if (job.done >= 3 && !(S.nav.gcg1 || []).length) { try { await loadNav(); } catch (e) {} }   // text and English are in
+    return setTimeout(() => gcg1Watch(true), 4000);
+  }
+  g1Watching = false;
+  if (!$("#unpack").open) gcg1Landed(job);
 }
 
 // ---------------------------------------------------------------- editor
@@ -1026,7 +1301,7 @@ function setMode(m) {
   if (m === "script" && S.key) { const r = $('#script .row[data-k="' + CSS.escape(S.key) + '"]'); if (r) r.scrollIntoView({block: "center"}); }
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
-  S.tab = b.dataset.tab; document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b)); $("#tree").dataset.search = ""; renderTree();
+  S.tab = b.dataset.tab; document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b)); $("#tree").dataset.search = ""; renderTree(); renderTotals();
 });
 $("#filter").onchange = renderTree;
 $("#tree").onclick = e => {
@@ -1055,8 +1330,32 @@ $("#next").onclick = next; $("#back").onclick = back; $("#restart").onclick = ()
 $("#optBg").onchange = () => { renderLayers(); try { localStorage.setItem("gcg-story-bg", $("#optBg").checked ? "1" : "0"); } catch (e) {} };
 $("#optCg").onchange = () => { renderLayers(); try { localStorage.setItem("gcg-story-cg", $("#optCg").checked ? "1" : "0"); } catch (e) {} };
 $("#optCh").onchange = () => { renderLayers(); try { localStorage.setItem("gcg-story-ch", $("#optCh").checked ? "1" : "0"); } catch (e) {} };
-["chSize", "chShift"].forEach(id => { $("#" + id).oninput = () => { document.querySelectorAll("#layers img").forEach(placeLayer); try { localStorage.setItem("gcg-story-" + id, $("#" + id).value); } catch (e) {} }; });
-$("#script").onclick = e => { const r = e.target.closest(".row[data-k]"); if (r) select(r.dataset.k); };
+["chSize", "chShift"].forEach(id => { $("#" + id).oninput = () => { document.querySelectorAll("#layers img,#layers canvas").forEach(placeLayer); try { localStorage.setItem("gcg-story-" + id, $("#" + id).value); } catch (e) {} }; });
+$("#script").onclick = e => {
+  const b = e.target.closest("button.play");
+  if (b) { auInit(); if (b.dataset.kind === "bgm") setMusic(AU.curId === b.dataset.au ? "" : b.dataset.au); else playSfx(b.dataset.au); return; }
+  const r = e.target.closest(".row[data-k]"); if (r) select(r.dataset.k);
+};
+["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, auInit, true));   // the browser lets audio start on a gesture
+$("#mute").onclick = toggleMute;
+["volAll", "volMusic", "volSfx"].forEach(id => { $("#" + id).oninput = () => { auApply(); try { localStorage.setItem("gcg-story-" + id, $("#" + id).value); } catch (e) {} }; });
+document.addEventListener("click", e => { if ($("#vol").open && !e.target.closest("#vol")) $("#vol").open = false; });
+$("#unpackBtn").onclick = () => { $("#unpack").showModal(); $("#ukRows").innerHTML = '<div class="empty">Counting ...</div>'; ukPoll(); };
+$("#ukClose").onclick = () => { $("#unpack").close(); clearTimeout(ukTimer); };
+$("#ukStop").onclick = async () => { try { await api("/api/unpack", {action: "stop"}); } catch (e) {} ukPoll(); };
+$("#ukRows").onclick = async e => {
+  const b = e.target.closest("button[data-uk]"); if (!b) return;
+  const g1 = b.dataset.uk === "gcg1";
+  if (b.dataset.act === "clear" && !confirm(g1 ? "Delete everything this editor unpacked from your GCG-1 APK (work/gcg1)? Unpack it again to get it back." :
+    "Delete the unpacked " + UK_LABEL[b.dataset.uk][0].toLowerCase() + " of this editor? They are unpacked again when a scene needs them.")) return;
+  try {
+    ukRender(await api("/api/unpack", {kind: b.dataset.uk, action: b.dataset.act}));
+    if (b.dataset.uk === "audio" || g1) { AU.buf.clear(); AU.failed.clear(); }
+    if (g1 && b.dataset.act === "clear") await loadNav();
+    if (g1 && b.dataset.act === "start") gcg1Watch();    // the tab must come also when the dialog is closed meanwhile
+  }
+  catch (e) { toast("Unpack: " + e.message, 6000); }
+};
 $("#script").ondblclick = e => { const r = e.target.closest(".row[data-k]"); if (r) { setMode("play"); if (isThread()) scrollThread(r.dataset.k); else jumpTo(r.dataset.k); } };
 $("#save").onclick = save; $("#revert").onclick = revert;
 $("#lang").onclick = e => { const b = e.target.closest("button[data-lang]"); if (b) setLang(b.dataset.lang); };
@@ -1084,6 +1383,7 @@ document.addEventListener("keydown", e => {
   if (inText) return;
   if (e.key === "e" || e.key === "E") { e.preventDefault(); $("#edtext").focus(); return; }
   if ((e.key === "l" || e.key === "L") && zhOn()) { e.preventDefault(); setLang(S.lang === "zh" ? "en" : "zh"); return; }
+  if (e.key === "m" || e.key === "M") { e.preventDefault(); toggleMute(); return; }
   if (S.mode !== "play") return;
   if (e.key === " " || e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); next(); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); back(); }
@@ -1099,10 +1399,14 @@ window.addEventListener("beforeunload", e => {
     if (off || localStorage.getItem("gcg-story-bg") === "0") $("#optBg").checked = false;
     if (off || localStorage.getItem("gcg-story-cg") === "0") $("#optCg").checked = false;
     if (off || localStorage.getItem("gcg-story-ch") === "0") $("#optCh").checked = false;
-    ["chSize", "chShift"].forEach(id => { const v = localStorage.getItem("gcg-story-" + id); if (v != null) $("#" + id).value = v; });
+    ["chSize", "chShift", "volAll", "volMusic", "volSfx"].forEach(id => { const v = localStorage.getItem("gcg-story-" + id); if (v != null) $("#" + id).value = v; });
+    if (localStorage.getItem("gcg-story-mute") === "1") $("#mute").classList.add("on");
   } catch (e) {}
+  auApply();
   try {
     await loadNav();
+    if (S.nav.audio && !S.nav.audio.ok) { AU.off = S.nav.audio.why; auShowWhy(); }
+    if (S.nav.gcg1Unpack) { toast("GCG-1: unpacking your APK in the background. The tab GCG-1 comes when it is in.", 8000); gcg1Watch(); }
     let lang = null; try { lang = localStorage.getItem("gcg-story-lang"); } catch (e) {}
     if (lang === "zh") setLang("zh");
     let last = null; try { last = localStorage.getItem("gcg-story-last"); } catch (e) {}

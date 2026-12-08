@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Poses of the 2017 client's Live2D (Cubism 2) characters, computed by the game's own runtime DLL.
+       Build: dotnet build -c Release -p:Live2DDll=<Live2DUnity.dll of the APK> -o <out dir>
+       (gcg1.py art does this; the DLL is game code: it stays in the build folder, never in git). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- .NET 10 or newer: with only a later runtime installed, run on that one -->
+    <RollForward>Major</RollForward>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>CS0618;MSB3277</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Live2DUnity">
+      <HintPath>$(Live2DDll)</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
