@@ -1316,11 +1316,14 @@ export function createGatewayServer({
 
     /** Club missions 50008/50009: kill counts of a stage or bounty result. */
     async function syncClubBattle(parameters: Record<string, unknown>): Promise<void> {
-      const player = await players.recordClubBattle(
-        context.account,
-        Number(parameters.totalkillMonster) || 0,
-        Number(parameters.killElite) || 0,
-      );
+      // The achievement missions count the same fight stats (kills, shields, streak).
+      const counted = await players.recordBattleStats(context.account, parameters);
+      const player =
+        (await players.recordClubBattle(
+          context.account,
+          Number(parameters.totalkillMonster) || 0,
+          Number(parameters.killElite) || 0,
+        )) ?? counted;
       if (!player) return;
       context.player = player;
       sendTaskValues(0, player.taskValues);

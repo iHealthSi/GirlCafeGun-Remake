@@ -56,6 +56,16 @@ export interface TowerClearedEvent {
   type: "tower.cleared";
   activityType: number;
   girlIds?: readonly number[];
+  /** The event's period (期数) as the missions name it; omitted when unknown. */
+  period?: number;
+  levelId?: number;
+  /** True for an SP (challenge) stage, false for an Act stage; omitted when unknown. */
+  sp?: boolean;
+  /** From the result's tbKillMonster, when the client sent it. */
+  seconds?: number;
+  kills?: number;
+  fainted?: number;
+  dashes?: number;
 }
 
 /** Free and paid diamonds (money 3 and 12) left the wallet. */
@@ -121,7 +131,17 @@ export interface FightPowerChangedEvent {
   value: number;
 }
 
+/**
+ * Plain mission counters that one action adds to: counter key (see
+ * missionCounterKey in activity-achievement-data.ts) to amount.
+ */
+export interface MissionCountedEvent {
+  type: "mission.counted";
+  counts: Readonly<Record<string, number>>;
+}
+
 export type DomainEvent =
+  | MissionCountedEvent
   | LevelClearedEvent
   | WeaponEnhancedEvent
   | FormationUpdatedEvent
