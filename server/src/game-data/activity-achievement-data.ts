@@ -445,6 +445,8 @@ export interface ActivityAchievementPlayer extends ActivityPlayerState {
   eventPageDailyDay?: number;
   /** The best team power (type 102). */
   fightPower?: number;
+  /** The node towers' partners (tower-pet-data.ts; template = PetConfig Id, Tower.txt PetId). */
+  towerPets?: readonly { template: number; level: number }[];
   eightDaySignUp: { cumulativeDays: number };
   cafe?: {
     level?: number;
@@ -674,6 +676,12 @@ export function derivedAchievementProgress(
     case 21:
       // Girls met [count].
       return player.girls.length;
+    case 111:
+      // A node tower partner's level [pet, level] (No.7 = 1; towers 3, 7, 11 = pets 1, 2, 3).
+      if (counts[0] === undefined || !player.towerPets) return null;
+      return (
+        player.towerPets.find(({ template }) => template === counts[0])?.level ?? 0
+      );
     case 33:
       // Best kill streak of one fight [count], kept by recordBattleStats.
       return player.missionCounters?.["33"] ?? 0;

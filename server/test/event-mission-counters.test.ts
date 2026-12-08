@@ -216,6 +216,12 @@ describe("event page missions fed by mission counters", () => {
     expect(hasClaimedAchievement(fresh.taskValues[key(401)] ?? 0)).toBe(true);
   });
 
+  it("derives the node tower partner level (type 111)", () => {
+    const state = player({ towerPets: [{ template: 1, level: 23 }] });
+    expect(derivedAchievementProgress(state, config(481))).toBe(23); // No.7 reaches Lv.20
+    expect(derivedAchievementProgress(player(), config(481))).toBeNull();
+  });
+
   it("derives the module and listed-achievement types", () => {
     const rune = (enhanceLevel: number) => ({
       genre: 3,
