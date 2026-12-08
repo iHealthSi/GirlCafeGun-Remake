@@ -327,8 +327,9 @@ Counters added for the boards (sources: the GCG2-Offline C# build,
 
 ## Known gaps
 
-- Types 171 (card syncing, `Card_Refit` LuaCall 8), 193 and 230 (sync rate),
-  195-197 (weapon parts, LuaCall 351/352) and 111 (tower pets, LuaCall 190-193)
+- Type 111 reads `towerPets` (gcg2-tower-pets) and stays at its stored value
+  without it. Types 171 (card syncing, `Card_Refit` LuaCall 8), 193 and 230 (sync rate),
+  and 195-197 (weapon parts, LuaCall 351/352)
   have no progress source: this server does not serve those features.
 - 3P9C types 126, 128, 129, 133, 141, 144 and 163 need fight stats that the
   solo co-op settlement (LuaCall 9602) does not send.
