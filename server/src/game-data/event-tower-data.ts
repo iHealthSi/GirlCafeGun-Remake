@@ -884,6 +884,24 @@ export class EventTowerCatalog {
         this.allServiceScore.set(int(row.Id), int(row.Score));
   }
 
+  /**
+   * Offline target of the "Overall strategy progression" bar (swimwear, absorb peak; 0 = none): the score of
+   * the last personal score award. The original bar put the score of every player on the server against
+   * SwimwearServerScore.txt (2000000000, absorb peak 200000000), so one player alone kept it at 0% and its
+   * event buff (skill level = the percentage) at level 0. The personal award list spans the same event, so the
+   * bar now reaches 100% with its last award. Our choice: no client file holds an offline value.
+   */
+  progressTarget(towerId: number): number {
+    const scores = (this.scoreAwards.get(towerId) ?? []).map(({ score }) => score);
+    return scores.length > 0 ? Math.max(...scores) : 0;
+  }
+
+  /** The score the progression bar shows: the player's own score, at most progressTarget. */
+  progressScore(towerId: number, personal: number): number {
+    const target = this.progressTarget(towerId);
+    return target > 0 ? Math.min(personal, target) : personal;
+  }
+
   level(tower: number, levelId: number): TowerLevel | null {
     return this.levels.get(ATTEMPT_KEY(tower, levelId)) ?? null;
   }

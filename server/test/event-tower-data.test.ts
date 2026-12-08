@@ -170,6 +170,10 @@ describe("event tower tables", () => {
     ]);
     expect(catalog.allServiceScore.get(2)).toBe(2_000_000_000);
     expect(catalog.allServiceScore.get(6)).toBe(200_000_000);
+    // Offline target of the progression bar: the score of the last personal award.
+    expect(catalog.progressTarget(2)).toBe(30_000);
+    expect(catalog.progressTarget(6)).toBe(30_000);
+    expect(catalog.progressTarget(1)).toBe(0);
   });
 
   it("number variegated levels as area * 20 + position, with empty areas counted", () => {

@@ -502,7 +502,9 @@ describe("event tower score screens", () => {
     const get = await repository.handleEventTowerRequest(account, request(53, [2, 7]));
     expect(get.response).toEqual({
       TowerId: 2,
-      tbExpParam: { nSwimServerScore: 18, nAllSwimServerScore: 2_000_000_000 },
+      // Offline, the "Overall strategy progression" bar measures the player's own score against the last
+      // personal award (30000), not the score of a whole server against SwimwearServerScore.txt (2000000000).
+      tbExpParam: { nSwimServerScore: 18, nAllSwimServerScore: 30_000 },
     });
     expect(
       (await repository.handleEventTowerRequest(account, request(61, { nTowerId: 2 })))
@@ -547,15 +549,18 @@ describe("event tower score screens", () => {
     );
     expect(twice.rejected?.code).toBe(13);
 
-    // The server-wide awards need floor(1000 * score / 2000000000) >= Score, as the client shows them.
+    // The server-wide awards need floor(1000 * score / 30000) >= Score, as the client shows them:
+    // award 1 (250 per mille) at a score of 7500.
+    await store.update((state) => {
+      state.players[account]!.taskValues[String(makeTowerTaskId(34, 102))] = 7_499;
+    });
     const server = await repository.handleEventTowerRequest(
       account,
       request(63, { nTowerId: 2, Index: 1 }),
     );
     expect(server.rejected?.code).toBe(8);
     await store.update((state) => {
-      state.players[account]!.taskValues[String(makeTowerTaskId(34, 102))] =
-        500_000_000;
+      state.players[account]!.taskValues[String(makeTowerTaskId(34, 102))] = 7_500;
     });
     const granted = await repository.handleEventTowerRequest(
       account,
@@ -564,6 +569,22 @@ describe("event tower score screens", () => {
     expect(granted.rejected).toBeNull();
     expect(task(current(repository), 34, 150 + 1)).toBe(1);
     expect(money(current(repository), 3)).toBe(50);
+
+    // Past the last award the bar stays at 100%: the score sent for it stops at 30000.
+    await store.update((state) => {
+      state.players[account]!.taskValues[String(makeTowerTaskId(34, 102))] = 45_000;
+    });
+    expect(
+      (await repository.handleEventTowerRequest(account, request(53, [2, 7]))).response,
+    ).toEqual({
+      TowerId: 2,
+      tbExpParam: { nSwimServerScore: 30_000, nAllSwimServerScore: 30_000 },
+    });
+    expect(
+      (await repository.handleEventTowerRequest(account, request(61, { nTowerId: 2 })))
+        .response,
+    ).toEqual({ nTowerId: 2, Score: 30_000 });
+    expect(task(current(repository), 34, 102)).toBe(45_000);
   });
 
   it("refuses score awards for a tower without any", async () => {
