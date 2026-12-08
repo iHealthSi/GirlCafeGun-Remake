@@ -2922,9 +2922,11 @@ function applyEventTowerRequest(
           ? { TowerId: tower.id }
           : {
               TowerId: tower.id,
+              // The client shows round(100 * nSwimServerScore / nAllSwimServerScore) % and gives the event
+              // buff that skill level; it keeps the highest score it was sent (SwimwearLogic:OnGetTower).
               tbExpParam: {
-                nSwimServerScore: personal,
-                nAllSwimServerScore: catalog.allServiceScore.get(tower.id) ?? 0,
+                nSwimServerScore: catalog.progressScore(tower.id, personal),
+                nAllSwimServerScore: catalog.progressTarget(tower.id),
               },
             };
       return outcome;
@@ -3148,7 +3150,10 @@ function applyEventTowerRequest(
       outcome.response = {
         nTowerId: tower.id,
         Score: tower.layout.scoreTask
-          ? towerTask(player, group, tower.layout.scoreTask)
+          ? catalog.progressScore(
+              tower.id,
+              towerTask(player, group, tower.layout.scoreTask),
+            )
           : 0,
       };
       return outcome;
@@ -3166,10 +3171,11 @@ function applyEventTowerRequest(
       const flagBase =
         offset + (personal ? SWIMWEAR_TASK.scoreAward : SWIMWEAR_TASK.serverAward);
       const score = towerTask(player, group, scoreTask);
-      // UI_SecondTowerReward: a server award shows when floor(1000 * serverScore / allServiceScore) >= Score.
+      // UI_SecondTowerReward: a server award shows when floor(1000 * serverScore / allServiceScore) >= Score,
+      // with the offline target that the 53 reply sends as allServiceScore.
       const reached = (needed: number): boolean => {
         if (personal) return score >= needed;
-        const all = catalog.allServiceScore.get(tower.id) ?? 0;
+        const all = catalog.progressTarget(tower.id);
         return all > 0 && Math.floor((1000 * score) / all) >= needed;
       };
       // Index 0 is the "claim all" button of the personal list.
