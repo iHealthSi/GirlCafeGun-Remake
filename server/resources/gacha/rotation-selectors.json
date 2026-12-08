@@ -2583,6 +2583,580 @@
           1
         ]
       ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 1,
+      "itemGdpl": [
+        8,
+        10,
+        62002,
+        4
+      ],
+      "boxId": 811001,
+      "name": "Tactical Rotation Selection 02",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          1,
+          10,
+          4,
+          1
+        ],
+        [
+          1,
+          4,
+          81,
+          5,
+          1
+        ],
+        [
+          1,
+          8,
+          7,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 4,
+      "itemGdpl": [
+        8,
+        10,
+        62005,
+        4
+      ],
+      "boxId": 811004,
+      "name": "Tactical Rotation Selection 05",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          5,
+          11,
+          4,
+          1
+        ],
+        [
+          1,
+          8,
+          16,
+          4,
+          1
+        ],
+        [
+          1,
+          11,
+          81,
+          5,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 5,
+      "itemGdpl": [
+        8,
+        10,
+        62006,
+        4
+      ],
+      "boxId": 811005,
+      "name": "Tactical Rotation Selection 06",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          1,
+          26,
+          4,
+          1
+        ],
+        [
+          1,
+          5,
+          18,
+          5,
+          1
+        ],
+        [
+          1,
+          12,
+          6,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 6,
+      "itemGdpl": [
+        8,
+        10,
+        62007,
+        4
+      ],
+      "boxId": 811006,
+      "name": "Tactical Rotation Selection 07",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          1,
+          81,
+          5,
+          1
+        ],
+        [
+          1,
+          5,
+          20,
+          4,
+          1
+        ],
+        [
+          1,
+          8,
+          29,
+          4,
+          1
+        ],
+        [
+          1,
+          12,
+          8,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 7,
+      "itemGdpl": [
+        8,
+        10,
+        62008,
+        4
+      ],
+      "boxId": 811007,
+      "name": "Tactical Rotation Selection 08",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          2,
+          16,
+          4,
+          1
+        ],
+        [
+          1,
+          8,
+          81,
+          5,
+          1
+        ],
+        [
+          1,
+          12,
+          20,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 8,
+      "itemGdpl": [
+        8,
+        10,
+        62009,
+        4
+      ],
+      "boxId": 811008,
+      "name": "Tactical Rotation Selection 09",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          2,
+          19,
+          4,
+          1
+        ],
+        [
+          1,
+          5,
+          25,
+          4,
+          1
+        ],
+        [
+          1,
+          9,
+          4,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 9,
+      "itemGdpl": [
+        8,
+        10,
+        62010,
+        4
+      ],
+      "boxId": 811009,
+      "name": "Tactical Rotation Selection 10",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          5,
+          30,
+          4,
+          1
+        ],
+        [
+          1,
+          9,
+          6,
+          4,
+          1
+        ],
+        [
+          1,
+          12,
+          27,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 12,
+      "itemGdpl": [
+        8,
+        10,
+        62013,
+        4
+      ],
+      "boxId": 811012,
+      "name": "Tactical Rotation Selection 13",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          3,
+          6,
+          4,
+          1
+        ],
+        [
+          1,
+          6,
+          15,
+          4,
+          1
+        ],
+        [
+          1,
+          13,
+          14,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 13,
+      "itemGdpl": [
+        8,
+        10,
+        62014,
+        4
+      ],
+      "boxId": 811013,
+      "name": "Tactical Rotation Selection 14",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          3,
+          7,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 17,
+      "itemGdpl": [
+        8,
+        10,
+        62018,
+        4
+      ],
+      "boxId": 811017,
+      "name": "Tactical Rotation Selection 18",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          7,
+          7,
+          4,
+          1
+        ],
+        [
+          1,
+          10,
+          4,
+          4,
+          1
+        ],
+        [
+          1,
+          14,
+          14,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 19,
+      "itemGdpl": [
+        8,
+        10,
+        62020,
+        4
+      ],
+      "boxId": 811019,
+      "name": "Tactical Rotation Selection 20",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          3,
+          82,
+          5,
+          1
+        ],
+        [
+          1,
+          7,
+          10,
+          4,
+          1
+        ],
+        [
+          1,
+          10,
+          12,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 21,
+      "itemGdpl": [
+        8,
+        10,
+        62022,
+        4
+      ],
+      "boxId": 811021,
+      "name": "Tactical Rotation Selection 22",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          4,
+          12,
+          4,
+          1
+        ],
+        [
+          1,
+          7,
+          13,
+          4,
+          1
+        ],
+        [
+          1,
+          15,
+          6,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 23,
+      "itemGdpl": [
+        8,
+        10,
+        62024,
+        4
+      ],
+      "boxId": 811023,
+      "name": "Tactical Rotation Selection 24",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          4,
+          20,
+          4,
+          1
+        ],
+        [
+          1,
+          10,
+          81,
+          5,
+          1
+        ],
+        [
+          1,
+          15,
+          14,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "version": 2,
+      "kind": "character",
+      "cohort": 24,
+      "itemGdpl": [
+        8,
+        10,
+        62025,
+        4
+      ],
+      "boxId": 811024,
+      "name": "Tactical Rotation Selection 25",
+      "donorGdpl": [
+        8,
+        10,
+        9,
+        4
+      ],
+      "choices": [
+        [
+          1,
+          7,
+          28,
+          4,
+          1
+        ],
+        [
+          1,
+          10,
+          82,
+          5,
+          1
+        ]
+      ]
     }
   ],
   "legacyDefinitions": [
