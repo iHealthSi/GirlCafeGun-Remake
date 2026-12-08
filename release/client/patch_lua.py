@@ -15,6 +15,7 @@ import patch_bounty_multi
 import patch_data_drill
 import patch_team_duplicate_guard
 import patch_team_names
+import patch_guide_teacher
 import patch_selectors
 import patch_title
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,6 +84,7 @@ def patch_script(name, data):
     if name in patch_team_duplicate_guard.LUA_NAMES:result=patch_team_duplicate_guard.lua_script(name,result)
     # Name functions of UI_Formation: no other recipe touches them.
     if name in patch_team_names.LUA_NAMES:result=patch_team_names.lua_script(name,result)
+    if name in patch_guide_teacher.LUA_NAMES:result=patch_guide_teacher.lua_script(name,result)
     return result
 
 NAMES={'UI_Login.lua','GameManager.lua','Preload.lua','GM.lua','UI_GM.lua','LuaHotFixCSharp.lua','develop.lua','S2CCall.lua','LuaCall.lua','UI_User.lua','GMActivity.lua','GachaCommon.lua','UI_GachaHistory.lua'}
@@ -101,6 +103,7 @@ NAMES |= patch_bounty_multi.LUA_NAMES
 NAMES |= patch_data_drill.LUA_NAMES
 NAMES |= patch_team_duplicate_guard.LUA_NAMES
 NAMES |= patch_team_names.LUA_NAMES
+NAMES |= patch_guide_teacher.LUA_NAMES
 
 def build(source):
     cipher,unity,builder=load_reviewed_parsers()
