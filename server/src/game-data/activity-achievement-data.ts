@@ -787,6 +787,8 @@ export interface OnlineEventClear {
   knockedDown: number;
   /** moveSkillCount: dashes used. */
   dashes: number;
+  /** Free revives the run used (LuaCall 9602 nRevive; at most 1 in solo). */
+  revives: number;
   /** The Rescue Operation node cleared (RescueOperationLevels.txt NodeId and Type), else null. */
   rescue: { node: number; type: number } | null;
 }
@@ -801,10 +803,12 @@ export interface OnlineEventClear {
  * - 132 within a time: [count, seconds, lowest difficulty, 1]
  * - 164 without Dash: [count, 0, lowest difficulty, 2] [INFER] 0 = dashes allowed
  * - 139 enemies killed in the event: adds the run's kills
+ * - 921 revive and clear: a clear that used the run's free revive (the original spent Earth Coins; solo
+ *   revives are free, Alex 2026-12-08)
  * - 254 clear node N, 256 clear a node of type T N times: Rescue Operation
  * Not countable alone: 126, 255, 257 (other players), 127 (event points of
  * 3P9C), 128, 129, 133, 140, 141, 144, 163, 165 (need stats the client does
- * not send), 921 (revive).
+ * not send).
  */
 export function onlineClearIncrement(
   config: AchievementConfig,
@@ -826,6 +830,8 @@ export function onlineClearIncrement(
       return clear.dashes <= second && clear.difficulty >= third ? 1 : 0;
     case 139:
       return clear.kills;
+    case 921:
+      return clear.revives > 0 ? 1 : 0;
     case 254:
       return clear.rescue?.node === second ? 1 : 0;
     case 256:

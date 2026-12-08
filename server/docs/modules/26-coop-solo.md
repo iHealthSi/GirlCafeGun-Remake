@@ -35,6 +35,9 @@ Errors: 1 unknown stage (or Type other than 1, 2), 2 difficulty locked,
   code. Daily missions count the clear (101) and the vigour (109), as chapter
   and bounty clears do. CardExp is only reported (addCardExperience is not wired);
   every row has 0. [INFER]
+- Revive: LuaCall 9602 may carry `nRevive` (0 or 1, capped at 1): the run used its one free revive (client
+  `coop_solo.lua`, docs/19 3.11 of the main repo). A clear with `nRevive` 1 counts online event mission type 921
+  (`OnlineEventClear.revives`). The server charges nothing and trusts the number like the kill counts. [INFER]
 - Oath: Enter also stores the main cards of team `nFormationId` in the run
   (`cardGuids`, from `promiseFightRoster`, as chapter and bounty entries do).
   Pass counts one Coordinated Attack clear (`kind: "pvp"`, `activityId` = Id,

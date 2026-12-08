@@ -983,6 +983,8 @@ export interface CoopSoloStats {
   fainted: number;
   knockedDown: number;
   dashes: number;
+  /** Free revives used (nRevive); 0 or 1. */
+  revives: number;
 }
 
 /** `error` is 0 on success; a refusal carries the client error number. */
@@ -13392,6 +13394,7 @@ export class PlayerRepository {
               fainted: stats?.fainted ?? 0,
               knockedDown: stats?.knockedDown ?? 0,
               dashes: stats?.dashes ?? 0,
+              revives: stats?.revives ?? 0,
               rescue: rescue ? { node: rescue.node, type: rescue.type } : null,
             },
           );

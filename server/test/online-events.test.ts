@@ -246,6 +246,7 @@ const clearStats = {
   fainted: 0,
   knockedDown: 0,
   dashes: 0,
+  revives: 0,
 };
 
 it("counts a Rescue Operation clear for the missions of its page", async () => {
@@ -321,6 +322,7 @@ it("counts a no-faint, no-knockdown, time-limit or no-dash clear only when its s
     fainted: 0,
     knockedDown: 0,
     dashes: 0,
+    revives: 0,
     rescue: null,
   };
   expect(onlineClearIncrement(config(131, [1, 3, 1]), clear)).toBe(1);
@@ -347,6 +349,8 @@ it("counts a no-faint, no-knockdown, time-limit or no-dash clear only when its s
       dashes: 3,
     }),
   ).toBe(0);
+  expect(onlineClearIncrement(config(921, [1]), clear)).toBe(0);
+  expect(onlineClearIncrement(config(921, [1]), { ...clear, revives: 1 })).toBe(1);
   for (const type of [126, 127, 128, 129, 133, 140, 141, 144, 163, 165, 255, 257]) {
     expect(onlineClearIncrement(config(type, [1, 2, 1]), clear)).toBe(0);
   }

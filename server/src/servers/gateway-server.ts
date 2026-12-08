@@ -5617,6 +5617,7 @@ export function createGatewayServer({
               fainted: count(killed.playerDeath),
               knockedDown: count(killed.breakDown),
               dashes: count(killed.moveSkillCount),
+              revives: Math.min(1, count(tbParam.nRevive)),
             },
           );
           context.player = result.player;
