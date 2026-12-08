@@ -21,6 +21,9 @@ download and verification finish. Choosing **Not now** postpones the download;
 an interrupted download can be resumed. Once the initial data is installed,
 ordinary play does not require an Internet connection.
 
+On a Windows PC with MuMu Player 12, [tools/emulator-install](tools/emulator-install/README.md) installs the
+APK and any update packages on the emulator from one double-click.
+
 The local server also works with Wi-Fi and mobile data switched off. Internet
 access is needed for the initial automatic data download and manual online update
 checks, rather than for ordinary login or play.
