@@ -591,6 +591,26 @@
       "source": "setting.u:assets/_game/settinggen/activities/online/rescueoperation/rescueoperationlevels.txt",
       "sha256": "5968165ebb20d8a3ffd5672aa370e8b951e83ab308e0a37353e10c07be90a4dd",
       "bytes": 777
+    },
+    "pet/petconfig.txt": {
+      "source": "setting.u:assets/_game/settinggen/pet/petconfig.txt",
+      "sha256": "52de81462c88c5d5c13bfe5466c0c4090630e50f7babe7903b94966da2dae5f6",
+      "bytes": 650
+    },
+    "pet/petupgradeconfig.txt": {
+      "source": "setting.u:assets/_game/settinggen/pet/petupgradeconfig.txt",
+      "sha256": "83126d0df1ad3273c2406b37bb429c90767bdd3d9449c0d77b7a0ccdfd7bc8f1",
+      "bytes": 2966
+    },
+    "pet/petskillconfig.txt": {
+      "source": "setting.u:assets/_game/settinggen/pet/petskillconfig.txt",
+      "sha256": "e988d6e2d70d4a6ca7effb4f508039277cd6cdd628ff565105cffdf6b6e8af6e",
+      "bytes": 1537
+    },
+    "pet/petskillupgradeconfig.txt": {
+      "source": "setting.u:assets/_game/settinggen/pet/petskillupgradeconfig.txt",
+      "sha256": "406ed1edf3562f2ca039ec2aeaba0879b5edcd32f4de5fed1c994dac6b4252ac",
+      "bytes": 3215
     }
   }
 }

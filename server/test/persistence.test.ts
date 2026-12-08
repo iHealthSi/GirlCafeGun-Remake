@@ -100,6 +100,10 @@ it("persists player and task changes atomically", async () => {
       "4131769": 1,
       "4849665": 1,
       "4457449": 1,
+      // The node towers' partners (tower-pet-data.ts): task 30/tower holds the pet guid, 30000 + PetId.
+      [String((30 << 16) | 3)]: 30001,
+      [String((30 << 16) | 7)]: 30002,
+      [String((30 << 16) | 11)]: 30003,
       "1507329": 256,
       "1507330": 256,
       "1507331": 256,

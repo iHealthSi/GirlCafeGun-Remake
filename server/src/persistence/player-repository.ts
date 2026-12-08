@@ -129,6 +129,22 @@ import {
   type TowerInfo,
 } from "../game-data/event-tower-data.js";
 import {
+  LUA_COMMAND_PET_ADD,
+  LUA_COMMAND_PET_ADD_EXP,
+  LUA_COMMAND_PET_CHANGE_WEAPON,
+  LUA_COMMAND_PET_UPGRADE_SKILL,
+  PET_REPLY,
+  PET_TASK_GROUP,
+  TowerPetCatalog,
+  addTowerPetExp,
+  changeTowerPetWeapon,
+  createTowerPet,
+  reconcileTowerPets,
+  upgradeTowerPetSkill,
+  type TowerPet,
+  type TowerPetRequest,
+} from "../game-data/tower-pet-data.js";
+import {
   EventMissionCatalog,
   EVENT_MISSION_GROUP,
   MISSION_COUNTER,
@@ -900,6 +916,8 @@ export interface Player {
   clubBossFlagsStage?: number;
   /** The open or last event tower run (resent settlements replay its reply). */
   eventTower?: EventTowerState;
+  /** The node towers' partners (No.7 and the others; tower-pet-data.ts), one per Tower.txt PetId. */
+  towerPets?: TowerPet[];
   /** The same for the named-field event towers (micro, armed survey, mixed online, buff, linkage, anniversary). */
   namedTower?: NamedTowerState;
   /** Counters behind the concert and anniversary missions (event-mission-data.ts). */
@@ -993,6 +1011,17 @@ export interface CoopSoloResult {
   player: Player;
   tasksChanged: boolean;
   settlement?: CoopSoloPassSettlement;
+}
+
+export interface TowerPetResult {
+  player: Player;
+  /** The LuaCall reply body, or null when the client waits for none (190). */
+  response: unknown;
+  updatedItems: InventoryItemState[];
+  /** Pets to push in PetUpdateNtf (pf 1063). */
+  updatedPets: TowerPet[];
+  /** Whether task values changed (the pet guid of task 30/tower). */
+  taskValuesChanged: boolean;
 }
 
 export interface ChapterStarAwardResult {
@@ -4032,6 +4061,16 @@ function refreshLinkageMissions(
  * the mixed online event id 68/1001. Idempotent; does nothing when the tables
  * are not loaded.
  */
+/**
+ * Gives each Tower.txt tower with a PetId its pet and its guid in task 30/tower
+ * (tower-pet-data.ts). Idempotent; does nothing when the tables are not loaded.
+ */
+function reconcileTowerPetSeeds(player: Player): void {
+  const catalog = TowerPetCatalog.tryLoadDefault();
+  if (!catalog) return;
+  reconcileTowerPets((player.towerPets ??= []), player.taskValues, catalog);
+}
+
 function reconcileNamedTowerSeeds(player: Player): void {
   const catalog = NamedTowerCatalog.tryLoadDefault();
   if (!catalog) return;
@@ -8191,6 +8230,7 @@ export class PlayerRepository {
         );
         this.#activities.reconcile(player);
         reconcileNamedTowerSeeds(player);
+        reconcileTowerPetSeeds(player);
         if (player.cafe.pets)
           new CafePetRuntime(
             player,
@@ -8258,6 +8298,7 @@ export class PlayerRepository {
       );
       this.#activities.reconcile(player);
       reconcileNamedTowerSeeds(player);
+      reconcileTowerPetSeeds(player);
       reconcileHeadpatCharges(player.taskValues, now);
       state.players[safeAccount] = player;
       if (this.#welcomeGifts) {
@@ -8340,6 +8381,7 @@ export class PlayerRepository {
       reconcileMainThemes(player.taskValues, Math.floor(now / 1000));
       this.#activities.reconcile(player, now);
       reconcileNamedTowerSeeds(player);
+      reconcileTowerPetSeeds(player);
       queueSurplusOpenLetters(player.phone);
       reconcilePlayerPhoneEvents(player, now, undefined, true);
       player.lastLoginAt = new Date(now).toISOString();
@@ -13743,6 +13785,119 @@ export class PlayerRepository {
       updatedGirls: snapshot.girls.filter(({ girlId }) => girlIds.has(girlId)),
       experienceUpdate: outcome.experience,
       rejected: null,
+    };
+  }
+
+  /**
+   * The node towers' partner (190 to 193, tower-pet-data.ts). A refusal is a reply
+   * code, not an error: the client shows its message box for isok 2 to 6.
+   */
+  async handleTowerPetRequest(
+    account: string,
+    request: TowerPetRequest,
+  ): Promise<TowerPetResult> {
+    const catalog = TowerPetCatalog.loadDefault();
+    let response: unknown = null;
+    let updatedPets: TowerPet[] = [];
+    let taskValuesChanged = false;
+    const itemGuids = new Set<number>();
+    let player: Player | undefined;
+    await this.#store.update((state) => {
+      const draft = state.players[account];
+      if (!draft) throw new Error(`Unknown player account: ${account}`);
+      player = draft;
+      const pets = (draft.towerPets ??= []);
+      if (request.command === LUA_COMMAND_PET_ADD) {
+        // PetLogic:OnAddPet. The client never sends it (GetNewPet has no caller); it waits for no reply.
+        if (!catalog.pets.has(request.template)) return;
+        let pet = pets.find(({ template }) => template === request.template);
+        if (!pet) {
+          pet = createTowerPet(request.template, catalog);
+          pets.push(pet);
+        }
+        if (request.taskId > 0) {
+          const key = String((PET_TASK_GROUP << 16) | request.taskId);
+          if (draft.taskValues[key] !== pet.guid) {
+            draft.taskValues[key] = pet.guid;
+            taskValuesChanged = true;
+          }
+        }
+        updatedPets = [pet];
+        return;
+      }
+      const pet = pets.find(({ guid }) => guid === request.guid);
+      switch (request.command) {
+        case LUA_COMMAND_PET_ADD_EXP: {
+          if (!pet) {
+            response = { isok: PET_REPLY.noItems };
+            return;
+          }
+          const held = (item: readonly number[]): number =>
+            draft.inventory
+              .filter(
+                (entry) =>
+                  !isInventoryInstance(entry) &&
+                  entry.genre === item[0] &&
+                  entry.detail === item[1] &&
+                  entry.particular === item[2] &&
+                  entry.templateLevel === item[3],
+              )
+              .reduce((total, entry) => total + Math.max(0, entry.count), 0);
+          const before = pet.level;
+          const result = addTowerPetExp(pet, catalog, held);
+          if (result.isok !== PET_REPLY.ok) {
+            response = { isok: result.isok };
+            return;
+          }
+          const taken = { itemGuids } as TowerOutcome;
+          for (const { item, count } of result.used) {
+            if (!takeTowerItem(draft, item, count, taken))
+              throw new Error(`Pet experience items vanished: ${item.join("-")}`);
+          }
+          if (pet.level > before) updatedPets = [pet];
+          response = {
+            isok: PET_REPLY.ok,
+            Level: pet.level,
+            Exp: pet.exp,
+            TalentPoint: pet.talent,
+          };
+          return;
+        }
+        case LUA_COMMAND_PET_CHANGE_WEAPON: {
+          if (!pet) {
+            response = { isok: PET_REPLY.weaponLocked, unlockLv: 0 };
+            return;
+          }
+          const reply = changeTowerPetWeapon(pet, request.index, catalog);
+          if (reply.isok === PET_REPLY.ok) updatedPets = [pet];
+          response = reply;
+          return;
+        }
+        case LUA_COMMAND_PET_UPGRADE_SKILL: {
+          if (!pet) {
+            response = { isok: PET_REPLY.skillMax };
+            return;
+          }
+          const reply = upgradeTowerPetSkill(pet, request.skill, catalog);
+          if (reply.isok === PET_REPLY.ok) updatedPets = [pet];
+          response = reply;
+          return;
+        }
+      }
+    });
+    if (!player) throw new Error(`Failed to handle tower pet request: ${account}`);
+    const snapshot = structuredClone(player);
+    this.#logger.info("player.tower_pet", {
+      account,
+      command: request.command,
+      reply: (response as { isok?: number } | null)?.isok ?? null,
+    });
+    return {
+      player: snapshot,
+      response,
+      updatedItems: snapshot.inventory.filter(({ guid }) => itemGuids.has(guid)),
+      updatedPets: structuredClone(updatedPets),
+      taskValuesChanged,
     };
   }
 
