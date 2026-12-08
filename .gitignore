@@ -15,3 +15,4 @@ server/dist/
 *.keystore
 .env
 tools/save-tool/saves/
+tools/save-tool/work/
