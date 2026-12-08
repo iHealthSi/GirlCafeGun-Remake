@@ -10,6 +10,11 @@ local tbClass = UI.Register('UI_GirlTest');
 local STAGES = 5
 local GOALS = 6
 local PLAYER_AREA = '角色试练'
+-- Canvas order of the screen. uiconfig.txt gives UI_GirlTest layer 101 and UI_Player (the top bar with Back and
+-- Home) 99, and UI.Open sets the canvas order to the layer before OnOpen: the full-screen trial page covered the bar.
+-- 82 is the layer of UI_FightMode, the event list this screen replaces: under the bar, under the pages the screen
+-- opens (UI_Challenge 102, UI_CafeImgHelp 201, UI_ItemNormal 995).
+local SCREEN_ORDER = 82
 local LIST = 'Node/List/'
 local BELOW = LIST .. 'Below/'
 
@@ -83,6 +88,8 @@ function tbClass:OnOpen()
 	UI.Call('UI_Background', 'Change', 'BG/bg_activity.png')
 	-- The area key of UI_Player:ShowOrHide, not a text: only this key shows the Back and Home buttons.
 	UI.Call('UI_Player', 'ShowOrHide', PLAYER_AREA)
+	local canvas = self.pRoot and self.pRoot:GetComponent('Canvas')
+	if canvas then canvas.sortingOrder = SCREEN_ORDER end
 	self:ShowStage(self.nIdx or 1)
 end
 

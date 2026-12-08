@@ -13,10 +13,21 @@ stage button and on the arrow, the start button and TryReturn.
   arrow shows the next stage and the fifth wraps to the first, the start button hides the screen, sets the level and
   opens UI_LevelInfoNew as a child with LevelType 5 and that stage's row, TryReturn closes the stage page and
   shows the screen again; OnOpen gives UI_Player the area key that shows the Back and Home buttons.
+- the canvas of the screen: UI.Open sets its sortingOrder to the layer of uiconfig.txt (the release's own table,
+  read from setting.u) before OnOpen. UI_GirlTest has layer 101, UI_Player (the top bar with Back and Home) 99,
+  so the screen covered the bar (the bug). The patched OnOpen puts the canvas under UI_Player and under the
+  pages the screen opens (UI_Challenge, UI_CafeImgHelp, UI_ItemNormal).
 The goal texts have the placeholders of the release text table (Text is string.format): goal 4 of stage 1 is
 "34 | 1", a status with no count.
 check_stage_pages runs Update_GirlTest of UI_LevelInfoNew.lua (the stage page) for the five stages: the stock one
 raises on that goal and keeps the placeholder text of goals 4-6; the patched one writes every goal.
+check_result_pages runs GirlTestShow of UI_MissionSuccess.lua (the result page after a trial fight, opened by
+activity.lua OnPass with type 5) with the real GetStarGoalText of Lib.lua, on the nodes of its prefab: the stock
+one raises on goal 4 of stage 1 before its last line, the stage clear LuaCall 203, so no clear, no star and no
+first-clear prize was stored (the bug); the patched one writes every goal and sends one 203 per stage, and when the
+page itself fails (the card list raises here) it still sends 203, lets the page close and reports the error (9605).
+check_pause_pages runs UpdateStarGold_GirlTest of UI_MissionPause.lua (the pause menu in a trial fight): the stock
+one raises on the same goal, the patched one writes every goal.
 check_settings: the five trial map rows of setting.u get scenes that map/scenepath.txt and bundlescene.txt of the
 same setting.u list (the GirlTest1_N scenes are in neither); nothing else of the map table changes.
 run_tile(event_list_lua) loads event_list.lua and reads the Girl Trial row: it must carry the sprite of an
@@ -316,8 +327,15 @@ local function text(path) local c = NODES[path] and NODES[path].comp.Text; retur
 local function active(path) return NODES[path].active end
 
 GirlTestLogic:OnReceive_GirlTest_OpenQi_Now({ Result = 1 })
+-- UI.Open: UI.__SetCamera sets the canvas order to the layer of uiconfig.txt, then DoOpen runs OnOpen.
+local LAYERS = {}
+for _, row in ipairs(LoadTabFile('uiconfig.txt', 2)) do LAYERS[row.Name] = tonumber(row.Layer) end
+out.layers = { girlTest = LAYERS.UI_GirlTest, player = LAYERS.UI_Player, challenge = LAYERS.UI_Challenge,
+  help = LAYERS.UI_CafeImgHelp, item = LAYERS.UI_ItemNormal }
+root.comp.Canvas = { sortingOrder = LAYERS.UI_GirlTest }
 try('init', function() ui:OnInit() end)
 try('open', function() ui:OnOpen() end)
+out.canvasOrder = root.comp.Canvas.sortingOrder
 out.playerArea = PLAYER_AREA
 local B = 'Node/List/Below/'
 out.titleAfterOpen = text(B .. 'TitleBg/Text') or ''
@@ -400,6 +418,103 @@ function runStagePages(src)
 end
 '''
 
+# Node paths that GirlTestShow (UI_MissionSuccess.lua) and UpdateStarGold_GirlTest (UI_MissionPause.lua) use; every
+# one is in the prefab of the release (ui/ui_missionsuccess_prefab.u, ui/ui_missionpause_prefab.u). A path not listed
+# here is nil, as Transform.Find gives it in the game.
+RESULT_NODES = ['Panel/TxtLevel/Text', 'Panel/Exp', 'Panel/TxtDes1', 'Panel/Stars', 'Panel/ActMission',
+                'Panel/ActMission/Line1', 'Panel/ActMission/Line2', 'Panel/ActMission/Score',
+                'Panel/ActMission/Line1/Item'] + [
+    'Panel/ActMission/Line1/Item/Rank%d%s' % (k, part) for k in range(1, 7)
+    for part in ('', '/Text', '/Mask/Get', '/Mask/LatestGet')]
+PAUSE_NODES = ['Panel/Stars', 'Panel/Stars2'] + [
+    'Panel/%s/Star%d%s' % (row, k, part) for row in ('Stars', 'Stars2') for k in (1, 2, 3)
+    for part in ('', '/Text', '/Blank/Full')]
+
+# The result page and the pause menu of a trial fight, stage by stage. LuaCall:CallServer is recorded.
+FIGHT_PAGES = r'''
+LuaCall = { GirlTest_LevelPass = 203, CallServer = function(self, cmd, tb) SENT[#SENT + 1] = { cmd = cmd, tb = tb } end }
+
+local function pageNodes(list)
+  local set, nodes = {}, {}
+  for line in list:gmatch('[^\n]+') do set[line] = true end
+  local function node(path)
+    if not set[path] then return nil end
+    local n = nodes[path]
+    if not n then
+      n = { path = path, text = 'placeholder' }
+      n.gameObject = { SetActive = function(_, v) n.active = v end }
+      function n:Find(rel) return node(self.path .. '/' .. rel) end
+      nodes[path] = n
+    end
+    return n
+  end
+  return node, nodes
+end
+
+local function loadFunctions(src, pattern)
+  local tbClass, n = {}, 0
+  for body in ('\n' .. src):gmatch(pattern) do
+    assert(load('local tbClass = ...\n' .. body))(tbClass)
+    n = n + 1
+  end
+  assert(n > 0, 'no function ' .. pattern)
+  return tbClass
+end
+
+-- GirlTestShow of UI_MissionSuccess.lua with GetStarGoalText of Lib.lua. failCard: ShowCard raises.
+function runResultPages(src, lib, failCard)
+  local tbClass = loadFunctions(src, '\n(function tbClass:GirlTestShow%a*%(%)\n.-\nend)\n')
+  local fn = ('\n' .. lib):match('\n(function GetStarGoalText%(.-\nend)\n')
+  assert(fn, 'no GetStarGoalText')
+  assert(load(fn))()
+  GirlTestLogic:OnReceive_GirlTest_OpenQi_Now({ Result = 1 })
+  local out = {}
+  for stage = 1, 5 do
+    SENT = {}
+    CURRENT_LEVEL = stage
+    local node, nodes = pageNodes(RESULT_NODES)
+    local page = setmetatable({}, { __index = tbClass })
+    function page:Find(path, from) return node((from and from.path .. '/' or '') .. path) end
+    function page:GetComponent(_, path, from) return node((from and from.path .. '/' or '') .. path) end
+    function page:ShowCard() if failCard then error('card list failed') end end
+    function page:ShowObjOk(v) self.okShown = v end
+    local ok, err = pcall(page.GirlTestShow, page)
+    local texts, calls = {}, {}
+    for k = 1, 6 do
+      local t = nodes['Panel/ActMission/Line1/Item/Rank' .. k .. '/Text']
+      texts[k] = t and t.text or 'not reached'
+    end
+    for i, c in ipairs(SENT) do
+      calls[i] = { cmd = c.cmd, level = c.tb.levelID, pass = c.tb.passType, info = c.tb.info, where = c.tb.sWhere }
+    end
+    out[stage] = { result = ok and 'ok' or tostring(err), texts = texts, calls = calls, okShown = page.okShown == true }
+  end
+  return out
+end
+
+-- UpdateStarGold_GirlTest of UI_MissionPause.lua.
+function runPausePages(src)
+  local tbClass = loadFunctions(src, '\n(function tbClass:UpdateStarGold_GirlTest%(%)\n.-\nend)\n')
+  GirlTestLogic:OnReceive_GirlTest_OpenQi_Now({ Result = 1 })
+  local out = {}
+  for stage = 1, 5 do
+    CURRENT_LEVEL = stage
+    local node, nodes = pageNodes(PAUSE_NODES)
+    local page = setmetatable({ reward = { gameObject = { SetActive = function() end } } }, { __index = tbClass })
+    function page:Find(path, from) return node((from and from.path .. '/' or '') .. path) end
+    function page:GetComponent(_, path, from) return node((from and from.path .. '/' or '') .. path) end
+    local ok, err = pcall(page.UpdateStarGold_GirlTest, page)
+    local texts = {}
+    for k = 1, 6 do
+      local t = nodes['Panel/' .. (k <= 3 and 'Stars/Star' .. k or 'Stars2/Star' .. (k - 3)) .. '/Text']
+      texts[k] = t and t.text or 'not reached'
+    end
+    out[stage] = { result = ok and 'ok' or tostring(err), texts = texts }
+  end
+  return out
+end
+'''
+
 
 def lua_table(rt, value):
     """A Python dict as a Lua table of strings."""
@@ -413,7 +528,8 @@ def to_python(table):
 
 
 def table_texts(setting):
-    """The five Girl Trial tables of a release setting.u, read once: {lower-case Lua path: text}."""
+    """The five Girl Trial tables and uiconfig.txt (the layer of each UI) of a release setting.u, read once:
+    {lower-case Lua path: text}."""
     import asset_tools as w
     _, _, _, plain = w.unity.decode(setting)
     env = w.unity.UnityPy.load(plain)
@@ -421,6 +537,8 @@ def table_texts(setting):
     for path in TABLES.values():
         text = env.container['assets/_game/settinggen/' + path].deref().read_typetree()['m_Script']
         out['activities/' + path.split('activities/')[1]] = text
+    text = env.container['assets/_game/settinggen/uiconfig.txt'].deref().read_typetree()['m_Script']
+    out['uiconfig.txt'] = text if isinstance(text, str) else text.decode('utf8')
     return out
 
 
@@ -462,6 +580,68 @@ def check_stage_pages(texts, scripts, stock_page, patched_page):
     return {'stockStage1': stock[1]['result'][:80], 'goals': {s: r['texts'] for s, r in got.items()}}
 
 
+def fight_runtime(texts, scripts):
+    rt = make_runtime(texts, scripts)
+    rt.globals().RESULT_NODES = '\n'.join(RESULT_NODES)
+    rt.globals().PAUSE_NODES = '\n'.join(PAUSE_NODES)
+    # As in replay: stage 1 cleared, goals 1 and 2 of stage 1 won before this fight.
+    rt.execute('TASKS[33 * 100000 + 3] = 1; TASKS[33 * 100000 + 11] = 1 | (2 << 2)')
+    rt.execute(FIGHT_PAGES)
+    return rt
+
+
+def result_pages(texts, scripts, result_script, lib_script, fail_card=False):
+    rt = fight_runtime(texts, scripts)
+    out = to_python(rt.eval('runResultPages')(result_script.decode('utf8').replace('\r\n', '\n'),
+                                              lib_script.decode('utf8').replace('\r\n', '\n'), fail_card))
+    return {stage: {'result': r['result'], 'texts': [r['texts'][k] for k in range(1, 7)],
+                    'calls': [r['calls'][i] for i in sorted(r['calls'])], 'okShown': r['okShown']}
+            for stage, r in out.items()}
+
+
+def check_result_pages(texts, scripts, stock_result, patched_result, lib_script):
+    """Stock: goal 4 of stage 1 raises before the stage clear call; patched: every stage sends it once, also when
+    the page fails."""
+    stock = result_pages(texts, scripts, stock_result, lib_script)
+    assert stock[1]['result'] != 'ok' and 'format' in stock[1]['result'], stock[1]
+    assert stock[1]['calls'] == [] and stock[1]['okShown'] is False, stock[1]
+    assert stock[2]['result'] == 'ok' and [c['cmd'] for c in stock[2]['calls']] == [203], stock[2]
+    got = result_pages(texts, scripts, patched_result, lib_script)
+    for stage, r in got.items():
+        assert r['result'] == 'ok' and r['okShown'] is True, (stage, r)
+        assert all(t.startswith('goal ') for t in r['texts']), (stage, r)
+        assert r['calls'] == [{'cmd': 203, 'level': stage, 'pass': 1, 'info': '221111' if stage == 1 else '111111'}], \
+            (stage, r)
+    assert got[1]['texts'][3] == 'goal 34_1 x', got[1]
+    stock_fail = result_pages(texts, scripts, stock_result, lib_script, fail_card=True)
+    assert all(r['calls'] == [] for r in stock_fail.values()), stock_fail
+    failed = result_pages(texts, scripts, patched_result, lib_script, fail_card=True)
+    for stage, r in failed.items():
+        assert r['result'] == 'ok' and r['okShown'] is True, (stage, r)
+        clear, report = r['calls']
+        assert clear == {'cmd': 203, 'level': stage, 'pass': 1, 'info': '221111' if stage == 1 else '111111'}, r
+        assert report['cmd'] == 9605 and report['where'] == 'girl trial result', r
+    return {'stockStage1': stock[1]['result'][:80], 'calls': {s: r['calls'][0]['info'] for s, r in got.items()},
+            'goals1': got[1]['texts'], 'pageFailedStillSends': True}
+
+
+def pause_pages(texts, scripts, pause_script):
+    rt = fight_runtime(texts, scripts)
+    out = to_python(rt.eval('runPausePages')(pause_script.decode('utf8').replace('\r\n', '\n')))
+    return {stage: {'result': r['result'], 'texts': [r['texts'][k] for k in range(1, 7)]} for stage, r in out.items()}
+
+
+def check_pause_pages(texts, scripts, stock_pause, patched_pause):
+    stock = pause_pages(texts, scripts, stock_pause)
+    assert stock[1]['result'] != 'ok' and 'format' in stock[1]['result'], stock[1]
+    assert all(t in ('placeholder', 'not reached') for t in stock[1]['texts'][3:]), stock[1]
+    got = pause_pages(texts, scripts, patched_pause)
+    for stage, r in got.items():
+        assert r['result'] == 'ok' and all(t.startswith('goal ') for t in r['texts']), (stage, r)
+    assert got[1]['texts'][3] == 'goal 34_1 x', got[1]
+    return {'stockStage1': stock[1]['result'][:80], 'goals1': got[1]['texts']}
+
+
 def run_tile(event_list_lua):
     rt = LuaRuntime(unpack_returned_tuples=False)
     rt.execute(r'''
@@ -481,14 +661,24 @@ end''')()
     return to_python(row)
 
 
-def check_all(texts, scripts, stock_script, patched_script, event_list_lua, stock_page, patched_page):
-    stock = replay(texts, scripts, stock_script)
+# The scripts the recipe changes and the ones the checks read.
+SCREEN, STAGE_PAGE_NAME, RESULT, PAUSE = 'UI_GirlTest.lua', 'UI_LevelInfoNew.lua', 'UI_MissionSuccess.lua',     'UI_MissionPause.lua'
+READ = {'GirlTestConfig.lua', 'GirlTestLogic.lua', 'Lib.lua'}
+
+
+def check_all(texts, scripts, stock_scripts, patched_scripts, event_list_lua):
+    """stock_scripts, patched_scripts: {name: bytes} of SCREEN, STAGE_PAGE_NAME, RESULT, PAUSE; scripts: READ."""
+    stock = replay(texts, scripts, stock_scripts[SCREEN])
     assert stock['init'] != 'ok' and stock['open'] != 'ok', stock
     assert stock['titleAfterOpen'] == '' and stock['startListeners'] == 0, stock
-    got = replay(texts, scripts, patched_script)
+    got = replay(texts, scripts, patched_scripts[SCREEN])
     assert got['init'] == 'ok' and got['open'] == 'ok', got
     # The top bar: only this area key shows the Back and Home buttons (UI_Player:ShowOrHide).
     assert got['playerArea'] == g.PLAYER_AREA, got['playerArea']
+    # ... and the screen must not cover the bar: the release's layers put it over UI_Player (the bug).
+    layers = got['layers']
+    assert layers['girlTest'] > layers['player'] and stock['canvasOrder'] == layers['girlTest'], (layers, stock)
+    assert got['canvasOrder'] < min(layers['player'], layers['challenge'], layers['help'], layers['item']),         (layers, got['canvasOrder'])
     s1 = got['stage1']
     assert s1['title'] == 'Trial Stage 1' and s1['short'] == 'Stage 1', s1
     assert s1['button'] == 'Stage 1  >' and s1['boss'] is False, s1
@@ -511,24 +701,27 @@ def check_all(texts, scripts, stock_script, patched_script, event_list_lua, stoc
     icon = row.get('Icon') or ''
     assert icon.startswith('UI/UI_GirlTest/') and icon.endswith('.png'), row
     assert icon[len('UI/UI_GirlTest/'):-4] in ATLAS, icon
-    pages = check_stage_pages(texts, scripts, stock_page, patched_page)
+    pages = check_stage_pages(texts, scripts, stock_scripts[STAGE_PAGE_NAME], patched_scripts[STAGE_PAGE_NAME])
+    result = check_result_pages(texts, scripts, stock_scripts[RESULT], patched_scripts[RESULT], scripts['Lib.lua'])
+    pause = check_pause_pages(texts, scripts, stock_scripts[PAUSE], patched_scripts[PAUSE])
     return {'stockInit': stock['init'][:60], 'stage1': s1['title'], 'goals1': [s1['goal%d' % k] for k in (1, 4, 6)],
-            'tileIcon': icon, 'stagePage': pages}
+            'tileIcon': icon, 'canvas': {'stock': stock['canvasOrder'], 'patched': got['canvasOrder'],
+                                         'player': layers['player']},
+            'stagePage': pages, 'resultPage': result, 'pauseMenu': pause}
 
 
 def run_bundle(built, stock_bundle, setting):
-    """The same checks on the scripts of a built lua.u (UI_GirlTest.lua, UI_LevelInfoNew.lua; the tile's row sits
-    in UI_FightMode.lua)."""
+    """The same checks on the scripts of a built lua.u (the scripts of g.LUA_NAMES; the tile's row sits in
+    UI_FightMode.lua)."""
     from test_event_list import scripts_from_bundle
-    names = g.LUA_NAMES | {'GirlTestConfig.lua', 'GirlTestLogic.lua', 'UI_FightMode.lua'}
+    names = g.LUA_NAMES | READ | {'UI_FightMode.lua'}
     stock = scripts_from_bundle(stock_bundle, names)
     patched = scripts_from_bundle(built, names)
     for name in g.LUA_NAMES:
         assert g.PATCHED_MARKER.encode() in patched[name], name
     fight = patched['UI_FightMode.lua'].decode('utf8')
     start = fight.index('EventList = EventList or {}')
-    return check_all(table_texts(setting), stock, stock['UI_GirlTest.lua'], patched['UI_GirlTest.lua'],
-                     fight[start:], stock['UI_LevelInfoNew.lua'], patched['UI_LevelInfoNew.lua'])
+    return check_all(table_texts(setting), stock, stock, patched, fight[start:])
 
 
 # ---------------------------------------------------------------- setting.u
@@ -581,9 +774,10 @@ def main(argv):
     import asset_tools as w
     with zipfile.ZipFile(argv[1]) as z:
         bundle, setting = z.read('assets/lua.u'), z.read('assets/setting.u')
-    scripts = scripts_from_bundle(bundle, g.LUA_NAMES | {'GirlTestConfig.lua', 'GirlTestLogic.lua'})
-    patched = {name: g.lua_script(name, scripts[name]) for name in g.LUA_NAMES}
-    for name in g.LUA_NAMES:
+    names = {SCREEN, STAGE_PAGE_NAME, RESULT, PAUSE}
+    scripts = scripts_from_bundle(bundle, names | READ)
+    patched = {name: g.lua_script(name, scripts[name]) for name in names}
+    for name in names:
         try:
             g.lua_script(name, patched[name])
         except AssertionError as error:
@@ -591,8 +785,7 @@ def main(argv):
         else:
             raise AssertionError('a second run was accepted: ' + name)
     event_list = (Path(__file__).with_name('event_list.lua')).read_text(encoding='utf8')
-    print(check_all(table_texts(setting), scripts, scripts['UI_GirlTest.lua'], patched['UI_GirlTest.lua'],
-                    event_list, scripts['UI_LevelInfoNew.lua'], patched['UI_LevelInfoNew.lua']))
+    print(check_all(table_texts(setting), scripts, scripts, patched, event_list))
     w.configure(Path(argv[1]))
     _, proof = run_settings(setting)
     print(proof)
