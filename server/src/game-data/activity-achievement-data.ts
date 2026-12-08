@@ -20,7 +20,7 @@ import type {
   ActivityHandler,
   ActivityPlayerState,
 } from "../activities/activity-engine.js";
-import type { DomainEvent } from "../activities/domain-events.js";
+import type { DomainEvent, TowerClearedEvent } from "../activities/domain-events.js";
 import { CafeCatalog } from "./cafe-catalog.js";
 import {
   BIRTHDAY_BOARD_YEAR_INDEX,
@@ -30,7 +30,10 @@ import {
   birthdayBoardWindow,
 } from "./birthday-board-data.js";
 import { cafeComfort } from "./cafe-runtime.js";
+import { CardBreakCatalog } from "./card-break-data.js";
+import { CharacterCardCatalog } from "./character-card-template-data.js";
 import type { BaseAward } from "./chapter-config.js";
+import { missionDay } from "./event-mission-data.js";
 
 export const ACHIEVEMENT_TASK_GROUP = 6;
 export const ACTIVITY_ACHIEVEMENT_TASK_GROUP = 18;
@@ -293,6 +296,7 @@ export class ActivityAchievementCatalog {
   readonly #activities: ReadonlyMap<number, ActivityListEntry>;
   readonly #byActivity: ReadonlyMap<number, readonly number[]>;
   readonly #sudoku: ReadonlyMap<number, readonly SudokuLine[]>;
+  readonly #daily: ReadonlySet<number>;
 
   constructor(tables: ActivityAchievementTables) {
     this.#achievements = new Map([
@@ -308,6 +312,11 @@ export class ActivityAchievementCatalog {
     this.#activities = parseActivityList(tables.activityList);
     this.#byActivity = parseActivityAchievements(tables.activityAchievements);
     this.#sudoku = parseSudokuLines(tables.activityAchievements["sodukuactivity.txt"]);
+    this.#daily = new Set(
+      parseTable(tables.activityAchievements["activitytemplate5.txt"] ?? "").flatMap(
+        (row) => integers(row.DailyAchievementList),
+      ),
+    );
   }
 
   static loadDefault(): ActivityAchievementCatalog {
@@ -344,6 +353,11 @@ export class ActivityAchievementCatalog {
   /** The lines of a sudoku board (SodukuActivity.txt), index 0 = final gift. */
   sudokuLines(activityId: number): readonly SudokuLine[] {
     return this.#sudoku.get(activityId) ?? [];
+  }
+
+  /** The daily missions of the event pages (ActivityTemplate5 DailyAchievementList, task group 18). */
+  dailyAchievementIds(): ReadonlySet<number> {
+    return this.#daily;
   }
 
   hasActivityAchievement(activityId: number, achievementId: number): boolean {
@@ -418,14 +432,31 @@ export interface ActivityAchievementPlayer extends ActivityPlayerState {
     detail: number;
     enhanceLevel: number;
     breakLevel: number;
+    particular?: number;
+    templateLevel?: number;
+    count?: number;
   }[];
+  /**
+   * Lifetime counters that a mission reads as state (type 45: items gained,
+   * key from itemGainKey). Written by recordItemGain.
+   */
+  missionCounters?: Record<string, number>;
+  /** missionDay of the last reset of the event pages' daily missions. */
+  eventPageDailyDay?: number;
+  /** The best team power (type 102). */
+  fightPower?: number;
   eightDaySignUp: { cumulativeDays: number };
   cafe?: {
     level?: number;
     furniture?: readonly { roomId: number; templateId: number }[];
   };
   formations?: readonly {
-    fightCards: readonly { mainCardGuid: number; usedCardGuid: number }[];
+    id?: number;
+    fightCards: readonly {
+      mainCardGuid: number;
+      usedCardGuid: number;
+      secondaryCardGuids?: readonly number[];
+    }[];
   }[];
   /** Set once the player has created a club (offline clubs). */
   clubEverJoined?: boolean;
@@ -433,6 +464,8 @@ export interface ActivityAchievementPlayer extends ActivityPlayerState {
 
 const CARD_GENRE = 1;
 const WEAPON_GENRE = 2;
+/** Modules are runes (rune-data.ts). */
+const RUNE_GENRE = 3;
 
 /**
  * Values that need a table besides the player state. A missing source leaves
@@ -441,6 +474,63 @@ const WEAPON_GENRE = 2;
 export interface AchievementSources {
   /** Comfort of the placed furniture, as cafeComfort reports it to the client. */
   cafeComfort?: () => number;
+  /** True when an achievement (either group, by id) reached its count (type 9). */
+  achievementDone?: (achievementId: number) => boolean;
+  /** Character cards of this rarity at their last limit break step (type 198). */
+  fullyBrokenCards?: (rarity: number) => number;
+}
+
+/** Cards, weapons and the other one-per-entry genres: a mission names them without their level. */
+const INSTANCE_GENRES: ReadonlySet<number> = new Set([1, 2, 3, 4]);
+
+/** missionCounters key of the items of one kind gained (type 45 [count, genre, detail, particular, level]). */
+export function itemGainKey(
+  genre: number,
+  detail: number,
+  particular: number,
+  level: number,
+): string {
+  return INSTANCE_GENRES.has(genre)
+    ? `45:${genre}-${detail}-${particular}`
+    : `45:${genre}-${detail}-${particular}-${level}`;
+}
+
+/**
+ * Counts items that entered the bag, a wallet or an event task value, for the
+ * "obtain N items" missions (type 45): spending them in an event shop must not
+ * take the progress back.
+ */
+export function recordItemGain(
+  player: { missionCounters?: Record<string, number> },
+  genre: number,
+  detail: number,
+  particular: number,
+  level: number,
+  count: number,
+): void {
+  if (!(count > 0) || !Number.isSafeInteger(count)) return;
+  const counters = (player.missionCounters ??= {});
+  const key = itemGainKey(genre, detail, particular, level);
+  counters[key] = Math.min(MAX_PROGRESS, (counters[key] ?? 0) + count);
+}
+
+function heldItems(
+  player: ActivityAchievementPlayer,
+  genre: number,
+  detail: number,
+  particular: number,
+  level: number,
+): number {
+  const instance = INSTANCE_GENRES.has(genre);
+  return player.inventory
+    .filter(
+      (item) =>
+        item.genre === genre &&
+        item.detail === detail &&
+        item.particular === particular &&
+        (instance || item.templateLevel === level),
+    )
+    .reduce((sum, item) => sum + Math.max(0, item.count ?? 1), 0);
 }
 
 /** Reads the comfort once per run, and only when a type 75 row asks for it. */
@@ -454,6 +544,36 @@ export function playerAchievementSources(
       const cafe = player.cafe;
       comfort ??= cafe ? cafeComfort({ cafe }, catalog()) : 0;
       return comfort;
+    },
+    fullyBrokenCards: (rarity) => {
+      const templates = CharacterCardCatalog.loadDefault();
+      const breaks = CardBreakCatalog.loadDefault();
+      return player.inventory.filter((card) => {
+        if (card.genre !== CARD_GENRE || (card.count ?? 1) <= 0) return false;
+        const template = templates.get({
+          genre: card.genre,
+          detail: card.detail,
+          particular: card.particular ?? 0,
+          templateLevel: card.templateLevel ?? 0,
+        });
+        return (
+          template !== null &&
+          template.rarity === rarity &&
+          breaks.row(template.breakType) !== null &&
+          breaks.stage(template.breakType, card.breakLevel + 1) === null
+        );
+      }).length;
+    },
+    achievementDone: (achievementId) => {
+      const achievements = ActivityAchievementCatalog.loadDefault();
+      for (const group of [ACTIVITY_ACHIEVEMENT_TASK_GROUP, ACHIEVEMENT_TASK_GROUP]) {
+        const config = achievements.achievement(group, achievementId);
+        if (!config) continue;
+        const value =
+          player.taskValues[String(makeAchievementTaskId(group, achievementId))] ?? 0;
+        return achievementProgress(value) >= requiredAchievementCount(config);
+      }
+      return false;
     },
   };
 }
@@ -515,11 +635,20 @@ export function derivedAchievementProgress(
       return player.inventory.filter(
         ({ genre, breakLevel }) => genre === CARD_GENRE && breakLevel >= second,
       ).length;
-    case 59:
-      return (player.formations?.[0]?.fightCards ?? []).filter(
-        ({ mainCardGuid, usedCardGuid }) =>
-          usedCardGuid !== 0 && usedCardGuid !== mainCardGuid,
-      ).length;
+    case 59: {
+      // 队伍1中装配的副卡: the sub cards equipped in team 1 (FightCard field 2,
+      // secondaryCardGuids). usedCardGuid is the card a slot shows, not a sub card.
+      const formations = player.formations ?? [];
+      const team = formations.find(({ id }) => id === 1) ?? formations[0];
+      return (team?.fightCards ?? []).reduce(
+        (total, card) =>
+          total +
+          (card.secondaryCardGuids ?? []).filter(
+            (guid) => guid !== 0 && guid !== card.mainCardGuid,
+          ).length,
+        0,
+      );
+    }
     case 71:
       if (second === undefined) return null;
       return player.inventory.filter(
@@ -542,6 +671,55 @@ export function derivedAchievementProgress(
       return player.girls.filter(({ level }) => level >= second).length;
     case 106:
       return player.clubEverJoined ? 1 : 0;
+    case 21:
+      // Girls met [count].
+      return player.girls.length;
+    case 33:
+      // Best kill streak of one fight [count], kept by recordBattleStats.
+      return player.missionCounters?.["33"] ?? 0;
+    case 102:
+      // Team power [power]: the best power the client reported.
+      return player.fightPower ?? null;
+    case 160:
+      // The highest module (rune) level [level].
+      return Math.max(
+        0,
+        ...player.inventory
+          .filter(({ genre, count }) => genre === RUNE_GENRE && (count ?? 1) > 0)
+          .map(({ enhanceLevel }) => enhanceLevel),
+      );
+    case 199:
+      // Modules at level N or above [count, level].
+      if (second === undefined) return null;
+      return player.inventory.filter(
+        ({ genre, count, enhanceLevel }) =>
+          genre === RUNE_GENRE && (count ?? 1) > 0 && enhanceLevel >= second,
+      ).length;
+    case 198:
+      // Cards of a rarity fully limit-broken ("fully awakened") [count, rarity].
+      if (second === undefined || !sources.fullyBrokenCards) return null;
+      return sources.fullyBrokenCards(second);
+    case 9: {
+      // [count, achievement ids...]: the listed achievements that reached their count.
+      const done = sources.achievementDone;
+      if (!done) return null;
+      return counts.slice(1).filter((id) => done(id)).length;
+    }
+    case 45: {
+      // [count, genre, detail, particular, level]: the most held at once or gained since counting began.
+      const [, genre, detail, particular, level] = counts;
+      if (
+        genre === undefined ||
+        detail === undefined ||
+        particular === undefined ||
+        level === undefined
+      )
+        return null;
+      return Math.max(
+        heldItems(player, genre, detail, particular, level),
+        player.missionCounters?.[itemGainKey(genre, detail, particular, level)] ?? 0,
+      );
+    }
     case 135:
       if (second === undefined) return null;
       return player.girls.find(({ girlId }) => girlId === second)?.level ?? 0;
@@ -612,6 +790,27 @@ export function reconcileBirthdayBoards(
 }
 
 /**
+ * The daily missions of every event page (ActivityTemplate5 DailyAchievementList)
+ * start again at 04:00 Shanghai time: progress and claim mark go back to 0. The
+ * first sight of a save only marks the day.
+ */
+export function reconcileEventPageDailies(
+  player: ActivityAchievementPlayer,
+  catalog: ActivityAchievementCatalog,
+  now: number,
+): void {
+  const today = missionDay(now);
+  if (player.eventPageDailyDay === today) return;
+  if (player.eventPageDailyDay !== undefined) {
+    for (const id of catalog.dailyAchievementIds()) {
+      const key = String(makeAchievementTaskId(ACTIVITY_ACHIEVEMENT_TASK_GROUP, id));
+      if (player.taskValues[key]) player.taskValues[key] = 0;
+    }
+  }
+  player.eventPageDailyDay = today;
+}
+
+/**
  * Projects progress for the achievement panel (task group 6) and for the
  * achievements of every event page the client shows now. The panel reads
  * only the stored task values, so a value never written stays at 0 there.
@@ -623,6 +822,7 @@ export function reconcileActivityAchievements(
   sources: AchievementSources = {},
 ): void {
   reconcileBirthdayBoards(player, catalog, now);
+  reconcileEventPageDailies(player, catalog, now);
   for (const config of catalog.achievements(ACHIEVEMENT_TASK_GROUP)) {
     projectAchievementProgress(player, config, sources);
   }
@@ -670,10 +870,197 @@ export function reconcileActivityAchievements(
  *
  * Not counted: co-op solo, Girl Trial and club boss fights (types 103 and 147).
  */
+/**
+ * The counter of a "mission.counted" event that one mission reads, from its
+ * Mission/AchieveType.txt parameters; null when the type has no such counter.
+ * The keys follow the GCG2-Offline C# build (EventMissionProgress.Derive).
+ *
+ * - 23 boss shields broken, 96 / 97 / 98 enemies / elites / bosses killed in
+ *   stages and bounties (LevelManager:PackKillMonster)
+ * - 20 weapons forged, 28 card limit breaks, 41 card skill upgrades, 104 co-op
+ *   clears, 107 club missions, 114 card tower rounds, 140 3P9C revives, 161/162
+ *   module calibrations/breakthroughs, 171 card syncs, 195/196/197 part rewire/
+ *   activation/upgrade, 217 Christmas tower comments: [count]
+ * - 55 cards or weapons decomposed [count, 1 card / 2 weapon]
+ * - 99 SP evaluation points [points, activity type]; 108 tower points [activity
+ *   type, points] (7 swimsuit score, 4 node ACT points, 9 card tower score)
+ * - 112 card tower rounds with N box cards [N, rounds]; 115 rounds with at most
+ *   N draws [N, rounds]; 113 card tower rounds of a difficulty [rounds, difficulty]
+ * - 138 card tower kills [kills, period]; 146 micro tower points [points, period]
+ * - 127 3P9C event points [points]
+ * - 202 enemies defeated / 203 boss damage in one Armed Survey [amount, period]
+ * - 218 Christmas tower secret stage clears [count]
+ * - 231 sixteenth tower: a boss beaten on an SP level [boss, level, count]
+ * - 232 a stage cleared in less than N seconds [period, type, level, N, count] and
+ *   233 all SP stages within N seconds in total [N, count]: one key per mission,
+ *   filled by missionLimitCounts
+ * - 261 war chess boards won [board, difficulty, count]
+ */
+export function missionCounterKey(config: AchievementConfig): string | null {
+  const [first, second] = config.counts;
+  switch (config.type) {
+    case 20:
+    case 23:
+    case 28:
+    case 41:
+    case 96:
+    case 97:
+    case 98:
+    case 104:
+    case 107:
+    case 114:
+    case 127:
+    case 140:
+    case 161:
+    case 162:
+    case 171:
+    case 195:
+    case 196:
+    case 197:
+    case 217:
+    case 218:
+      return String(config.type);
+    case 231:
+    case 261:
+      return first === undefined || second === undefined
+        ? null
+        : `${config.type}:${first}:${second}`;
+    case 232:
+      return config.counts.length < 5
+        ? null
+        : `232:${config.counts.slice(0, 4).join(":")}`;
+    case 233:
+      return first === undefined ? null : `233:${first}`;
+    case 202:
+    case 203:
+    case 55:
+    case 99:
+    case 113:
+    case 138:
+    case 146:
+      return second === undefined ? null : `${config.type}:${second}`;
+    case 108:
+    case 112:
+    case 115:
+      return first === undefined ? null : `${config.type}:${first}`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * The event tower missions that one won stage answers (parameters from
+ * Mission/AchieveType.txt; "period" is the event's 期数). Null for the other
+ * types. A level id of 0 names any stage of the kind.
+ * - 65 small tower (activity type 2) Act clears [count]
+ * - 101 clears of one Act stage [period, level, count]
+ * - 110 Act clears of an activity type [count, type]
+ * - 181 / 192 SP / Act clears of one event [period, type, count]
+ * - 219 clears of one stage [period, type, level, count]
+ * - 222 a stage cleared with fewer than N girls fainted [period, type, level, N, count]
+ * - 223 an SP stage cleared with fewer than N dashes [period, type, level, N, count]
+ * - 200 an Armed Survey stage cleared within N seconds [count, N, stage, kind]
+ * - 138 enemies killed in one event [kills, period]
+ */
+export function towerClearIncrement(
+  config: AchievementConfig,
+  event: TowerClearedEvent,
+): number | null {
+  const [first, second, third, fourth] = config.counts;
+  const act = event.sp === false;
+  const isStage = (period?: number, type?: number, level?: number): boolean =>
+    period !== undefined &&
+    event.period === period &&
+    (type === undefined || event.activityType === type) &&
+    (level === undefined || level === 0 || event.levelId === level);
+  const below = (value: number | undefined, limit: number | undefined): boolean =>
+    value !== undefined && limit !== undefined && value < limit;
+  switch (config.type) {
+    case 65:
+      return event.activityType === 2 && act ? 1 : 0;
+    case 101:
+      // "通过指定Act关卡(小塔)": a small tower (activity type 2) stage.
+      return act && event.activityType === 2 && isStage(first, undefined, second)
+        ? 1
+        : 0;
+    case 110:
+      return act && event.activityType === second ? 1 : 0;
+    case 181:
+      return event.sp === true && isStage(first, second) ? 1 : 0;
+    case 192:
+      return act && isStage(first, second) ? 1 : 0;
+    case 219:
+      return isStage(first, second, third) ? 1 : 0;
+    case 222:
+      return isStage(first, second, third) && below(event.fainted, fourth) ? 1 : 0;
+    case 223:
+      return event.sp === true &&
+        isStage(first, second, third) &&
+        below(event.dashes, fourth)
+        ? 1
+        : 0;
+    case 200: {
+      // Armed Survey (activity type 17) cleared within N seconds [count, N, stage, kind].
+      // [INFER] Kind 2 names one SP stage by LevelId - 1 (page 177: 4, 5, 6 = SP1-3,
+      // levels 5-7); kind 1 ("Hard or above") counts any stage, the survey has no difficulty.
+      if (event.activityType !== 17 || event.seconds === undefined) return 0;
+      if (second === undefined || event.seconds > second) return 0;
+      if (fourth === 2)
+        return event.sp === true && third !== undefined && event.levelId === third + 1
+          ? 1
+          : 0;
+      return 1;
+    }
+    case 138:
+      return second !== undefined && event.period === second ? (event.kills ?? 0) : 0;
+    default:
+      return null;
+  }
+}
+
+/**
+ * The "mission.counted" counts for missions whose own parameters hold a limit
+ * (types 232, 233): one count for each mission of the type whose parameters
+ * the result meets, under its missionCounterKey.
+ */
+export function missionLimitCounts(
+  type: number,
+  meets: (counts: readonly number[]) => boolean,
+  catalog: ActivityAchievementCatalog = ActivityAchievementCatalog.loadDefault(),
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const group of [ACTIVITY_ACHIEVEMENT_TASK_GROUP, ACHIEVEMENT_TASK_GROUP])
+    for (const config of catalog.achievements(group)) {
+      if (config.type !== type || !meets(config.counts)) continue;
+      const key = missionCounterKey(config);
+      if (key !== null) counts[key] = 1;
+    }
+  return counts;
+}
+
+/**
+ * The tower mission types that name the event only by its activity type or by
+ * nothing (the original game ran one event of a type at a time). An event that
+ * names its page counts them on that page only.
+ */
+export const PAGE_BOUND_TYPES: ReadonlySet<number> = new Set([
+  65, 99, 101, 108, 110, 112, 113, 114, 115, 138, 181, 192, 219, 222, 223, 231, 232,
+  233, 261,
+]);
+
 export function countedAchievementIncrement(
   config: AchievementConfig,
   event: DomainEvent,
 ): number {
+  if (event.type === "mission.counted") {
+    const key = missionCounterKey(config);
+    const amount = key === null ? 0 : (event.counts[key] ?? 0);
+    return Number.isSafeInteger(amount) && amount > 0 ? amount : 0;
+  }
+  if (event.type === "tower.cleared") {
+    const counted = towerClearIncrement(config, event);
+    if (counted !== null) return counted;
+  }
   switch (config.type) {
     case 18:
       return event.type === "girl.gift_sent" ? event.count : 0;
@@ -698,6 +1085,11 @@ export function countedAchievementIncrement(
       return event.type === "level.cleared" && !event.story && event.assisted ? 1 : 0;
     case 137:
       return event.type === "cafe.furniture_bought" ? event.count : 0;
+    case 15:
+      return event.type === "girl.head_patted" ? 1 : 0;
+    case 90:
+      // Coins and paid diamonds spent; unlike 149, a ticket pull is not a spend here.
+      return event.type === "diamonds.spent" && !event.ticket ? event.amount : 0;
     case 51:
       return event.type === "girl.head_patted" && config.counts[1] === event.girlId
         ? 1
@@ -752,19 +1144,32 @@ export function countActivityAchievements(
   now: number,
 ): void {
   reconcileBirthdayBoards(player, catalog, now);
+  reconcileEventPageDailies(player, catalog, now);
   for (const config of catalog.achievements(ACHIEVEMENT_TASK_GROUP)) {
     addAchievementCount(player, config, countedAchievementIncrement(config, event));
   }
   const counted = new Set<number>();
+  const page =
+    event.type === "mission.counted" || event.type === "tower.cleared"
+      ? event.page
+      : undefined;
   for (const activityId of catalog.shownActivityIds(now, player.registerTime)) {
     for (const achievementId of catalog.activityAchievementIds(activityId)) {
       if (counted.has(achievementId)) continue;
-      counted.add(achievementId);
       const config = catalog.achievement(
         ACTIVITY_ACHIEVEMENT_TASK_GROUP,
         achievementId,
       );
       if (!config) continue;
+      // Every past event page stays open, and many share an activity type: a
+      // tower's missions count on its own page only.
+      if (
+        page !== undefined &&
+        page !== activityId &&
+        PAGE_BOUND_TYPES.has(config.type)
+      )
+        continue;
+      counted.add(achievementId);
       addAchievementCount(player, config, countedAchievementIncrement(config, event));
     }
   }
@@ -791,6 +1196,8 @@ export interface OnlineEventClear {
   revives: number;
   /** The Rescue Operation node cleared (RescueOperationLevels.txt NodeId and Type), else null. */
   rescue: { node: number; type: number } | null;
+  /** The 3P9C event's score after this clear (COOP_EVENT_TASK.score), for type 127. */
+  points?: number;
 }
 
 /**
@@ -806,9 +1213,14 @@ export interface OnlineEventClear {
  * - 921 revive and clear: a clear that used the run's free revive (the original spent Earth Coins; solo
  *   revives are free, Alex 2026-12-08)
  * - 254 clear node N, 256 clear a node of type T N times: Rescue Operation
- * Not countable alone: 126, 255, 257 (other players), 127 (event points of
- * 3P9C), 128, 129, 133, 140, 141, 144, 163, 165 (need stats the client does
- * not send).
+ * - 255 clear node N with strangers, 257 clear a node of type T with strangers:
+ *   [INFER] house rule as for 134, nobody joins offline, so each clear counts 1
+ * - 140 spend Earth Coin to revive and clear: as 921, the free solo revive
+ * - 165 no shield broken: [count, lowest difficulty, 1]; breakDown is the shield
+ *   break count (LevelManager:PackKillMonster; the C# build counts it as type 23)
+ * - 127 event points: raised to the event's score (countOnlineEventMissions)
+ * Not countable alone: 126 (other players), 128, 129, 133, 141, 144, 163 (need
+ * stats the client does not send).
  */
 export function onlineClearIncrement(
   config: AchievementConfig,
@@ -830,11 +1242,16 @@ export function onlineClearIncrement(
       return clear.dashes <= second && clear.difficulty >= third ? 1 : 0;
     case 139:
       return clear.kills;
+    case 140:
     case 921:
       return clear.revives > 0 ? 1 : 0;
+    case 165:
+      return clear.knockedDown === 0 && clear.difficulty >= second ? 1 : 0;
     case 254:
+    case 255:
       return clear.rescue?.node === second ? 1 : 0;
     case 256:
+    case 257:
       return clear.rescue?.type === second ? 1 : 0;
     default:
       return 0;
@@ -851,8 +1268,28 @@ export function countOnlineEventMissions(
   for (const achievementId of catalog.activityAchievementIds(page)) {
     const config = catalog.achievement(ACTIVITY_ACHIEVEMENT_TASK_GROUP, achievementId);
     if (!config) continue;
+    if (config.type === 127) {
+      raiseAchievementProgress(player, config, clear.points ?? 0);
+      continue;
+    }
     addAchievementCount(player, config, onlineClearIncrement(config, clear));
   }
+}
+
+/** Raises the stored progress to a value (never lowers it), keeping the claim mark. */
+function raiseAchievementProgress(
+  player: ActivityAchievementPlayer,
+  config: AchievementConfig,
+  value: number,
+): void {
+  if (!(value > 0) || !Number.isSafeInteger(value)) return;
+  const taskId = String(makeAchievementTaskId(config.group, config.id));
+  const current = player.taskValues[taskId] ?? 0;
+  if (achievementProgress(current) >= value) return;
+  player.taskValues[taskId] = makeAchievementTaskValue(
+    value,
+    hasClaimedAchievement(current),
+  );
 }
 
 function addAchievementCount(
@@ -892,6 +1329,7 @@ export const activityAchievementActivity: ActivityHandler<ActivityAchievementPla
     "girl.head_patted",
     "tower.cleared",
     "diamonds.spent",
+    "mission.counted",
   ],
   reconcile(player, context) {
     reconcileActivityAchievements(

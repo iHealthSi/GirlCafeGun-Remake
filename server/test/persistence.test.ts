@@ -147,6 +147,16 @@ it("persists player and task changes atomically", async () => {
           )
           .map(({ id }) => [String((ACHIEVEMENT_TASK_GROUP << 16) | id), 2]),
       ),
+      // Girls met (type 21) and the team power (type 102) of the starting team.
+      ...Object.fromEntries(
+        ActivityAchievementCatalog.loadDefault()
+          .achievements(ACHIEVEMENT_TASK_GROUP)
+          .filter(({ type }) => type === 21 || type === 102)
+          .map(({ id, type }) => [
+            String((ACHIEVEMENT_TASK_GROUP << 16) | id),
+            (type === 21 ? player.girls.length : player.fightPower) * 2,
+          ]),
+      ),
       // Main-screen themes 1-5 have no unlock item; every player owns them.
       ...Object.fromEntries(
         [1, 2, 3, 4, 5].map((id) => [String((87 << 16) | id), player.registerTime]),

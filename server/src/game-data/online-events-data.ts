@@ -340,6 +340,13 @@ export function onlineEventPass(
   return false;
 }
 
+/** The 3P9C event's score (the total its score goals and mission type 127 read); 0 for other types. */
+export function coopEventScore(player: OnlineEventPlayer, event: OnlineEvent): number {
+  return event.type === ONLINE_TYPE_3P9C
+    ? coopGet(player, event, COOP_EVENT_TASK.score)
+    : 0;
+}
+
 /** Score goals reached and not paid yet (GetReward, LuaCall 261); marks them paid. */
 export function coopEventGoalReward(
   player: OnlineEventPlayer,

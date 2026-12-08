@@ -117,6 +117,8 @@ import {
   reachedGoal,
   reportScore,
   rollTowerAwards,
+  killBlock,
+  TOWER_POINT_ITEMS,
   towerItemTask,
   towerItemWallet,
   whole,
@@ -368,6 +370,7 @@ import {
 import {
   COOP_EVENT_GROUP,
   coopEventGoalReward,
+  coopEventScore,
   coopEventStory,
   ONLINE_TYPE_3P9C,
   ONLINE_TYPE_RESCUE,
@@ -531,7 +534,10 @@ import {
   makeAchievementTaskId,
   makeAchievementTaskValue,
   playerAchievementSources,
+  missionLimitCounts,
   projectAchievementProgress,
+  reconcileEventPageDailies,
+  recordItemGain,
   requiredAchievementCount,
 } from "../game-data/activity-achievement-data.js";
 import {
@@ -922,6 +928,10 @@ export interface Player {
   namedTower?: NamedTowerState;
   /** Counters behind the concert and anniversary missions (event-mission-data.ts). */
   eventMissions?: EventMissionState;
+  /** Lifetime counters that event page missions read as state (activity-achievement-data.ts recordItemGain). */
+  missionCounters?: Record<string, number>;
+  /** missionDay of the last reset of the event pages' daily missions. */
+  eventPageDailyDay?: number;
   /** What the first Anniversary's side games keep outside task values (guess round and record). */
   anniversary?: AnniversaryState;
   headFrame?: number;
@@ -2460,8 +2470,10 @@ function addInventoryAward(
   const [genre, detail, particular, templateLevel, rawCount] = award;
   const count = Math.max(0, rawCount);
   if (count === 0) return;
-  // Every item that enters the bag passes here: its codex entries unlock in the same write.
+  // Every item that enters the bag passes here: its codex entries unlock in the same write,
+  // and the "obtain N items" missions (type 45) count it.
   markRikiCodex(player.taskValues, genre, detail, particular, templateLevel);
+  recordItemGain(player, genre, detail, particular, templateLevel, count);
   if (INSTANCE_GENRES.has(genre)) {
     for (let index = 0; index < count; index++) {
       const item: InventoryEntryState = {
@@ -2666,6 +2678,8 @@ function grantAwards(
         updatedMoneyIds,
       )
     ) {
+      // Used up on receipt: still "obtained" for the type 45 missions.
+      recordItemGain(player, genre, detail, particular, templateLevel, count);
       continue;
     }
 
@@ -2724,7 +2738,15 @@ interface TowerOutcome {
   note?: Record<string, unknown>;
   /** Domain events of the request, dispatched inside the store update. */
   events?: DomainEvent[];
+  /** The mission page of the event played (Tower.txt NormalActivityId), for page-bound missions. */
+  missionPage?: number;
 }
+
+/** War Chess 1 and 2 (ChessMap Id) and their mission pages (ActivityList dates 2022-02-23, 2022-04-27). */
+const CHESS_MISSION_PAGES: ReadonlyMap<number, number> = new Map([
+  [1, 276],
+  [2, 285],
+]);
 
 /** The girls of the cards (a card's detail is its girl). */
 function cardGirlIds(player: Player, guids: readonly number[]): number[] {
@@ -2746,12 +2768,77 @@ function towerCleared(
   player: Player,
   outcome: TowerOutcome,
   run: { activityType: number; cardGuids: readonly number[] },
+  clear: TowerClearDetail = {},
 ): void {
+  const kill = clear.kill ?? null;
+  const stat = (field: string): number => (kill ? (whole(kill[field]) ?? 0) : 0);
+  const seconds =
+    clear.seconds ?? (kill ? (whole(kill.useTime) ?? undefined) : undefined);
   (outcome.events ??= []).push({
     type: "tower.cleared",
     activityType: run.activityType,
     girlIds: cardGirlIds(player, run.cardGuids),
+    ...(outcome.missionPage ? { page: outcome.missionPage } : {}),
+    ...(clear.period !== undefined ? { period: clear.period } : {}),
+    ...(clear.levelId !== undefined ? { levelId: clear.levelId } : {}),
+    ...(clear.sp !== undefined ? { sp: clear.sp } : {}),
+    ...(seconds !== undefined && seconds > 0 ? { seconds } : {}),
+    ...(kill
+      ? {
+          kills: stat("totalkillMonster"),
+          fainted: stat("playerDeath"),
+          dashes: stat("moveSkillCount"),
+        }
+      : {}),
   });
+}
+
+/** What a won tower stage tells the missions besides its activity type (tower.cleared). */
+interface TowerClearDetail {
+  /** The tower id: the event's period (期数) as the missions name it. */
+  period?: number;
+  levelId?: number;
+  /** Level type 1 (SP) or 3 (star-goal SP): true; 0 (Act): false. */
+  sp?: boolean | undefined;
+  /** LevelManager:PackKillMonster of the settlement. */
+  kill?: Readonly<Record<string, unknown>> | null;
+  seconds?: number;
+}
+
+/** Act (0), SP (1) and star-goal SP (3) levels; undefined for others. */
+/** Card tower missions of type 115 name at most this many draws per round. */
+const CARD_DRAW_LIMIT_MAX = 40;
+
+function towerLevelSp(levelType: number): boolean | undefined {
+  return levelType === 0
+    ? false
+    : levelType === 1 || levelType === 3
+      ? true
+      : undefined;
+}
+
+/** Adds to the one "mission.counted" event of a tower request (dispatched with outcome.events). */
+function countTowerMissions(
+  outcome: TowerOutcome,
+  counts: Readonly<Record<string, number>>,
+): void {
+  const events = (outcome.events ??= []);
+  let event = events.find(
+    (entry): entry is Extract<DomainEvent, { type: "mission.counted" }> =>
+      entry.type === "mission.counted",
+  );
+  if (!event) {
+    event = {
+      type: "mission.counted",
+      counts: {},
+      ...(outcome.missionPage ? { page: outcome.missionPage } : {}),
+    };
+    events.push(event);
+  }
+  const merged = event.counts as Record<string, number>;
+  for (const [key, amount] of Object.entries(counts))
+    if (Number.isSafeInteger(amount) && amount > 0)
+      merged[key] = (merged[key] ?? 0) + amount;
 }
 
 function towerTask(player: Player, group: number, key: number): number {
@@ -2780,6 +2867,15 @@ function grantTowerAwards(
     const count = Math.max(0, award[4] ?? 0);
     if (count === 0) continue;
     const effect = towerItemTask(award);
+    // Items that skip the bag still count for the "obtain N items" missions (type 45).
+    if (effect || towerItemWallet(award) !== null)
+      recordItemGain(player, award[0]!, award[1]!, award[2]!, award[3]!, count);
+    // Event scores count for the "accumulate N Pt." missions (type 108 [activity type, points]).
+    const pointType = TOWER_POINT_ITEMS.get(
+      `${award[0]}-${award[1]}-${award[2]}-${award[3]}`,
+    );
+    if (pointType !== undefined)
+      countTowerMissions(outcome, { [`108:${pointType}`]: count });
     if (effect) {
       setTowerTask(
         player,
@@ -2925,10 +3021,13 @@ function applyEventTowerRequest(
     experience: null,
   };
   const cardTower = catalog.cardTowers.get(request.towerId);
-  if (cardTower)
+  if (cardTower) {
+    outcome.missionPage = cardTower.page;
     return applyCardTowerRequest(player, request, cardTower, catalog, random, outcome);
+  }
   const tower = catalog.towers.get(request.towerId);
   if (!tower) throw refuse(TOWER_ERROR.invalid, "unknown_tower");
+  outcome.missionPage = tower.page;
   const { group, offset } = tower.layout;
 
   const finishAwards = (): void => {
@@ -3033,13 +3132,16 @@ function applyEventTowerRequest(
       );
 
       if (tower.layout.progress === "stars") {
-        if (level.type === 0 && score > 0)
+        if (level.type === 0 && score > 0) {
           setTowerTask(
             player,
             group,
             offset + NODE_TASK.score,
             towerTask(player, group, offset + NODE_TASK.score) + score,
           );
+          // The node towers' ACT Pt. (nTaskNTScore): type 108 [4, points].
+          countTowerMissions(outcome, { "108:4": score });
+        }
         if (level.type === 1) {
           const spKey = offset + NODE_TASK.spLevelScore + level.levelId;
           setTowerTask(
@@ -3088,6 +3190,10 @@ function applyEventTowerRequest(
           .reduce((total, goal) => total + goal.points, 0);
         const total = Math.max(previous, reached);
         setTowerTask(player, group, base + level.levelId, total);
+        // SP evaluation points (type 99 [points, activity type]): the goal points won now.
+        countTowerMissions(outcome, {
+          [`99:${request.activityType}`]: total - previous,
+        });
         const thresholds =
           catalog.goalRewards.get(`${tower.id}:${level.levelId}`) ?? [];
         for (const threshold of thresholds) {
@@ -3116,7 +3222,30 @@ function applyEventTowerRequest(
         outcome.experience = applyPlayerExperience(player, level.masterExp);
         if (outcome.experience.vigourRecovery > 0) outcome.moneyIds.add(MONEY_VIGOUR);
       }
-      if (level.type !== 2) towerCleared(player, outcome, run);
+      if (level.type !== 2) {
+        towerCleared(player, outcome, run, {
+          period: tower.id,
+          levelId: level.levelId,
+          sp: towerLevelSp(level.type),
+          kill: request.kill ?? null,
+        });
+        // The sixteenth tower's TSP stage (type 3) reports its time in the kill block
+        // (type 232); its SP stages (type 1) are counted by the result popup (513).
+        const useTime = whole(request.kill?.useTime);
+        if (level.type === 3 && useTime !== null && useTime > 0)
+          countTowerMissions(
+            outcome,
+            missionLimitCounts(
+              232,
+              ([period, type, levelId, limit]) =>
+                period === tower.id &&
+                type === request.activityType &&
+                levelId === level.levelId &&
+                limit !== undefined &&
+                useTime < limit,
+            ),
+          );
+      }
       if (level.type !== 2 && run.cardGuids.length > 0) {
         try {
           promiseFightProgress(
@@ -3404,12 +3533,38 @@ function applyEventTowerRequest(
         );
       });
       // 0 means "not passed", so a clear shorter than a second still counts.
-      setTowerTask(
-        player,
-        group,
-        BOSS_RUSH_TASK.spTime + request.levelId,
-        Math.max(1, Math.ceil(request.passTime)),
+      const passTime = Math.max(1, Math.ceil(request.passTime));
+      setTowerTask(player, group, BOSS_RUSH_TASK.spTime + request.levelId, passTime);
+      // Missions of the boss rush (page 205): 231 [boss, SP level, count] the picked boss
+      // beaten on that level, 232 [period, type, level, seconds, count] a level cleared
+      // in less time, 233 [seconds, count] all SP levels cleared, their times adding up to
+      // no more than that.
+      const boss = towerTask(player, group, BOSS_RUSH_TASK.spLevel + request.levelId);
+      if (boss > 0)
+        countTowerMissions(outcome, { [`231:${boss}:${request.levelId}`]: 1 });
+      countTowerMissions(
+        outcome,
+        missionLimitCounts(
+          232,
+          ([period, , levelId, limit]) =>
+            period === tower.id &&
+            levelId === request.levelId &&
+            limit !== undefined &&
+            passTime < limit,
+        ),
       );
+      const times = catalog
+        .bossRushSpLevels()
+        .map((entry) =>
+          towerTask(player, group, BOSS_RUSH_TASK.spTime + entry.levelId),
+        );
+      if (times.length > 0 && times.every((time) => time > 0)) {
+        const total = times.reduce((sum, time) => sum + time, 0);
+        countTowerMissions(
+          outcome,
+          missionLimitCounts(233, ([limit]) => limit !== undefined && total <= limit),
+        );
+      }
       return outcome;
     }
 
@@ -3604,6 +3759,20 @@ function applyCardTowerRequest(
   };
   /** The boss level is won: pay the difficulty, open the next one, show the round's summary. */
   const endRound = (playedDiff: number): void => {
+    // Round missions: 113 [rounds, difficulty], 114 [rounds], 112 [box cards, rounds]
+    // (a round with at least N box cards), 115 [draws, rounds] (fewer than N draws).
+    let boxes = 0;
+    for (let slot = 0; slot < CARD_SLOTS; slot++) {
+      const value = get(CARD_TASK.cards + slot);
+      if (value > 0 && cards.get(value >> 1)?.type === CARD_TYPE.box) boxes++;
+    }
+    const draws = get(CARD_TASK.drawCount);
+    const counts: Record<string, number> = { [`113:${playedDiff}`]: 1, "114": 1 };
+    for (let need = 1; need <= boxes; need++) counts[`112:${need}`] = 1;
+    // "在抽卡数少于X次": fewer than X draws (mission 546 [3, 2]: 少于三次).
+    for (let limit = draws + 1; limit <= CARD_DRAW_LIMIT_MAX; limit++)
+      counts[`115:${limit}`] = 1;
+    countTowerMissions(outcome, counts);
     const award = catalog.cardDiffAwards.get(info.id)?.get(playedDiff) ?? [];
     grantTowerAwards(player, award, outcome);
     countMoney(towerAwardRows(award));
@@ -3717,7 +3886,12 @@ function applyCardTowerRequest(
         countMoney(awards);
         setEpBit({ diff: level.node, levelId: level.levelId });
         consumeBuffs(3);
-        towerCleared(player, outcome, run);
+        towerCleared(player, outcome, run, {
+          period: info.id,
+          levelId: level.levelId,
+          sp: chosen()?.type === CARD_TYPE.sp,
+          kill: request.kill ?? null,
+        });
         recordTowerFight(player, run);
         if (chosen()?.type === CARD_TYPE.sp) endRound(level.node);
         else deal();
@@ -4433,7 +4607,16 @@ function chessBossWon(
   }
   chessSet(player, CHESS_TASK.fightCache, 0);
   if (!bossesLeft) {
+    const chessPage = CHESS_MISSION_PAGES.get(map.id);
+    if (chessPage !== undefined) outcome.missionPage = chessPage;
+    const scoreKey = CHESS_TASK.mapScore + map.mapId;
+    const bestBefore = chessTask(player, scoreKey);
     chessWin(player, map);
+    // A board won (type 261 [board, difficulty, count]) and its better score (type 99 [points, 29]).
+    countTowerMissions(outcome, {
+      [`261:${map.mapId}:${map.diff}`]: 1,
+      "99:29": chessTask(player, scoreKey) - bestBefore,
+    });
     chessMapEnded(player, catalog, outcome);
   }
 }
@@ -4746,6 +4929,8 @@ function applyNamedTowerRequest(
         const list = (state.barrage ??= []);
         list.push(request.message);
         if (list.length > 100) list.shift();
+        // Comments sent in the Christmas tower (type 217).
+        countTowerMissions(outcome, { "217": 1 });
       }
       outcome.response = (state.barrage ?? []).map((content) => ({
         roleid: player.roleId,
@@ -4805,6 +4990,10 @@ function applyNamedTowerRequest(
         const best = towerTask(player, 68, COOP_TASK.maxScore);
         if (request.maxDamage > best)
           setTowerTask(player, 68, COOP_TASK.maxScore, request.maxDamage);
+        // Damage dealt to the boss of one survey (type 203 [damage, period]); a result
+        // the player does not keep is not sent.
+        if (run && request.maxDamage > 0)
+          countTowerMissions(outcome, { [`203:${run.tower}`]: request.maxDamage });
       }
       finishAwards();
       outcome.response = paid;
@@ -5290,6 +5479,11 @@ function applyNamedTowerRequest(
             fresh.push(goal.id);
           }
           setTowerTask(player, family.group, MICRO_TASK.goals + slot, bits);
+          // The goal points won now count for "accumulate N Pt." (type 146 [points, period]).
+          countTowerMissions(outcome, {
+            [`146:${level.tower}`]:
+              score - towerTask(player, family.group, MICRO_TASK.score + slot),
+          });
           setTowerTask(player, family.group, MICRO_TASK.score + slot, score);
           reply.newGoalIds = fresh;
           break;
@@ -5420,7 +5614,41 @@ function applyNamedTowerRequest(
         outcome.experience = applyPlayerExperience(player, level.masterExp);
         if (outcome.experience.vigourRecovery > 0) outcome.moneyIds.add(MONEY_VIGOUR);
       }
-      if (level.type !== 2) towerCleared(player, outcome, run);
+      if (level.type !== 2) {
+        const kill = killBlock(request.body.tbKillMonster);
+        const seconds = whole(request.body.nUseTime) ?? 0;
+        // A coop SP boss level (type 3) is also sent after a loss
+        // (CoopClientEvent:FailTower): no level, time or stats for the missions then.
+        const lost = family.key === "coop" && level.type === 3;
+        towerCleared(
+          player,
+          outcome,
+          run,
+          lost
+            ? { period: level.tower }
+            : {
+                period: level.tower,
+                levelId: level.levelId,
+                sp: towerLevelSp(level.type),
+                kill,
+                ...(seconds > 0 ? { seconds } : {}),
+              },
+        );
+        const counts: Record<string, number> = {};
+        if (family.key === "coop" && level.type !== 3) {
+          // An Armed Survey stage is a co-op battle (type 104). Its SP boss level (type 3)
+          // is also sent after a loss (CoopClientEvent:FailTower), so it does not count.
+          counts["104"] = 1;
+        }
+        if (family.key === "coop" && !lost)
+          // Enemies defeated in one survey (type 202 [count, period]).
+          counts[`202:${level.tower}`] = whole(kill?.totalkillMonster) ?? 0;
+        if (family.key === "mix" && (level.type === 1 || level.type === 3))
+          // [INFER] House rule as for 134: the secret stage "with N managers online"
+          // (type 218) counts every clear, nobody joins offline.
+          counts["218"] = 1;
+        countTowerMissions(outcome, counts);
+      }
       if (level.type !== 2 && run.cardGuids.length > 0)
         recordTowerFight(player, {
           id: run.id,
@@ -10239,6 +10467,12 @@ export class PlayerRepository {
       player = state.players[account];
       if (!player) throw new Error(`Unknown player account: ${account}`);
       reconcileEightDaySignUp(player);
+      // A daily mission claimed before 04:00 can be claimed again after it.
+      reconcileEventPageDailies(
+        player,
+        ActivityAchievementCatalog.loadDefault(),
+        Date.now(),
+      );
 
       const taskValue = projectAchievementProgress(
         player,
@@ -10676,6 +10910,14 @@ export class PlayerRepository {
         updatedItemGuids,
         updatedMoneyIds,
       );
+      // A claimed club mission is a completed one (type 107): the client never sends
+      // Club_FinishTask (LuaCall 10013), so the claim is the only sign.
+      if (method === CLUB_MISSION_CLAIM_METHOD)
+        this.#activities.dispatch(
+          player,
+          [{ type: "mission.counted", counts: { "107": 1 } }],
+          now,
+        );
       const girlReconciliation = reconcileGirlAppearanceState(player, updatedItemGuids);
       for (const girlId of girlReconciliation.updatedGirlIds) {
         updatedGirlIds.add(girlId);
@@ -10695,6 +10937,41 @@ export class PlayerRepository {
       ),
       updatedGirls: snapshot.girls.filter(({ girlId }) => updatedGirlIds.has(girlId)),
     };
+  }
+
+  /**
+   * The fight stats of a stage or bounty result (LevelManager:PackKillMonster) for
+   * the achievement missions: 96 enemies, 97 elites, 98 bosses, 23 boss shields
+   * broken (breakDown; the C# build read it so) and 33 the best kill streak
+   * (killnum). Returns null when the result has none.
+   */
+  async recordBattleStats(
+    account: string,
+    parameters: Record<string, unknown>,
+    now = Date.now(),
+  ): Promise<Player | null> {
+    const stat = (field: string): number => {
+      const value = Number(parameters[field]);
+      return Number.isSafeInteger(value) && value > 0 ? value : 0;
+    };
+    const counts = {
+      "96": stat("totalkillMonster"),
+      "97": stat("killElite"),
+      "98": stat("killBoss"),
+      "23": stat("breakDown"),
+    };
+    const streak = stat("killnum");
+    if (streak === 0 && Object.values(counts).every((value) => value === 0))
+      return null;
+    let player: Player | undefined;
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const counters = (player.missionCounters ??= {});
+      if (streak > (counters["33"] ?? 0)) counters["33"] = streak;
+      this.#activities.dispatch(player, [{ type: "mission.counted", counts }], now);
+    });
+    return player ? structuredClone(player) : null;
   }
 
   /**
@@ -11664,7 +11941,7 @@ export class PlayerRepository {
       // The balance wrapper sees no diamond leave for a ticket pull: count it here.
       if (ticketDiamonds > 0)
         this.#activities.dispatch(player, [
-          { type: "diamonds.spent", amount: ticketDiamonds },
+          { type: "diamonds.spent", amount: ticketDiamonds, ticket: true },
         ]);
       const roll =
         typeof resolveRoll === "function" ? resolveRoll(player) : resolveRoll;
@@ -11675,6 +11952,11 @@ export class PlayerRepository {
         ten ? 10 : 1,
         Date.now(),
       );
+      // Weapon forging (type 20): one per forge, as the C# build counted it.
+      if (kind === "weapon")
+        this.#activities.dispatch(player, [
+          { type: "mission.counted", counts: { "20": 1 } },
+        ]);
       const pityTask = kind === "weapon" ? 1002 + pool.id : 2 + pool.id;
       player.taskValues[String(makeGachaTaskId(pityTask))] = roll.counters.pity;
       if (kind === "card" && pool.protectUpNum > 0) {
@@ -11965,6 +12247,10 @@ export class PlayerRepository {
       player.inventory = player.inventory.filter(
         ({ guid }) => !removedGuidSet.has(guid),
       );
+      // Cards decomposed (type 55 [count, 1]).
+      this.#activities.dispatch(player, [
+        { type: "mission.counted", counts: { "55:1": cards.length } },
+      ]);
       for (const girl of reconcileCustomGirlOutfits(player)) {
         updatedGirlIds.add(girl.girlId);
       }
@@ -12067,6 +12353,10 @@ export class PlayerRepository {
       player.inventory = player.inventory.filter(
         ({ guid }) => !removedGuidSet.has(guid),
       );
+      // Weapons decomposed (type 55 [count, 2]).
+      this.#activities.dispatch(player, [
+        { type: "mission.counted", counts: { "55:2": weapons.length } },
+      ]);
       grantAwards(
         player,
         [
@@ -12316,6 +12606,9 @@ export class PlayerRepository {
       if (reconcileMaximumFightPower(player)) {
         cardEvents.push({ type: "fight_power.changed", value: player.fightPower });
       }
+      // The Awaken tab raises card skills: "Awaken any character card" (type 41).
+      if (addedSkillPoints > 0)
+        cardEvents.push({ type: "mission.counted", counts: { "41": 1 } });
       this.#activities.dispatch(player, cardEvents);
       incrementDailyMissionProgress(player, 107);
     });
@@ -12423,6 +12716,8 @@ export class PlayerRepository {
       if (reconcileMaximumFightPower(player)) {
         breakEvents.push({ type: "fight_power.changed", value: player.fightPower });
       }
+      // Card limit breaks (type 28).
+      breakEvents.push({ type: "mission.counted", counts: { "28": 1 } });
       this.#activities.dispatch(player, breakEvents);
       const snapshot = structuredClone(player);
       result = {
@@ -12709,10 +13004,17 @@ export class PlayerRepository {
       const player = state.players[account];
       if (!player) throw new Error(`Unknown player account: ${account}`);
       const changes = mutateRune(player, request, random);
+      const runeEvents: DomainEvent[] = [];
       if (reconcileMaximumFightPower(player))
-        this.#activities.dispatch(player, [
-          { type: "fight_power.changed", value: player.fightPower },
-        ]);
+        runeEvents.push({ type: "fight_power.changed", value: player.fightPower });
+      // Module calibration (Rune_Enhance, 31: type 161) and breakthrough (Rune_Break, 35: type 162);
+      // the module level missions (160, 199) read the runes themselves.
+      if (command === 31 || command === 35)
+        runeEvents.push({
+          type: "mission.counted",
+          counts: { [command === 31 ? "161" : "162"]: 1 },
+        });
+      this.#activities.dispatch(player, runeEvents);
       const snapshot = structuredClone(player);
       return {
         player: snapshot,
@@ -13422,6 +13724,8 @@ export class PlayerRepository {
       if (roll.firstClear) player.taskValues[coopPassTaskId(id, diff)] = 1;
       // A stage of this week's online event also moves the event on (online-events-data.ts).
       reconcileOnlineEvents(player, now);
+      // A daily mission counted below must not be reset by the dispatch after it.
+      reconcileEventPageDailies(player, ActivityAchievementCatalog.loadDefault(), now);
       const onlineEvent = onlineEventCatalog().current(now);
       if (onlineEvent && onlineEventPass(player, onlineEvent, id, diff, awards)) {
         // Its mission page counts the clear (activity-achievement-data.ts onlineClearIncrement).
@@ -13444,6 +13748,7 @@ export class PlayerRepository {
               dashes: stats?.dashes ?? 0,
               revives: stats?.revives ?? 0,
               rescue: rescue ? { node: rescue.node, type: rescue.type } : null,
+              points: coopEventScore(player, onlineEvent),
             },
           );
       }
@@ -13487,11 +13792,12 @@ export class PlayerRepository {
       const experienceUpdate = applyPlayerExperience(player, level.masterExp);
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
       if (experienceUpdate.vigourRecovery > 0) updatedMoneyIds.add(MONEY_VIGOUR);
-      const events: DomainEvent[] = [];
+      // A won Coordinated Attack run is a co-op battle (type 104, "Complete any Co-op battle").
+      const events: DomainEvent[] = [{ type: "mission.counted", counts: { "104": 1 } }];
       if (energyCost > 0) events.push({ type: "vigour.spent", amount: energyCost });
       if (experienceUpdate.levelsGained > 0)
         events.push({ type: "player.level_changed", level: player.level });
-      if (events.length > 0) this.#activities.dispatch(player, events);
+      this.#activities.dispatch(player, events, now);
       const girlReconciliation = reconcileGirlAppearanceState(player, updatedItemGuids);
       for (const girlId of girlReconciliation.updatedGirlIds) {
         updatedGirlIds.add(girlId);

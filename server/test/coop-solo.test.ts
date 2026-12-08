@@ -222,6 +222,22 @@ it("counts the vigour of a paid run for the weekly club mission", async () => {
   });
 });
 
+it("counts a won run as a co-op battle for Battlefield Flower (type 104), a replay does not", async () => {
+  await withRepository(async ({ repository, edit, account }) => {
+    const now = Date.UTC(2026, 11, 9, 12, 0);
+    await edit(setVigour(100));
+    await repository.enterCoopSolo(account, 3, 1, 1, now);
+    const paid = await repository.passCoopSolo(account, 3, 1, 1, () => 0.5, now);
+    expect(paid.error).toBe(0);
+    // Mission 234 "Complete any Co-op battle 5 times" (page 14), task group 18.
+    const key = String((18 << 16) | 234);
+    expect((paid.player.taskValues[key] ?? 0) >>> 1).toBe(1);
+    const replay = await repository.passCoopSolo(account, 3, 1, 1, () => 0.5, now);
+    expect(replay.error).not.toBe(0);
+    expect((repository.get(account)!.taskValues[key] ?? 0) >>> 1).toBe(1);
+  });
+});
+
 it("charges vigour at the pass, pays the first clear once and the fixed award always", async () => {
   await withRepository(async ({ repository, edit, account }) => {
     await edit(setVigour(100));

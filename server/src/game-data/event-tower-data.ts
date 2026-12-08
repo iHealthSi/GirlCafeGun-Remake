@@ -356,6 +356,25 @@ export const TOWER_ITEM_TASKS: ReadonlyMap<string, { group: number; key: number 
     ["15-35-1-1", { group: 34, key: 3008 }],
   ]);
 
+/** The PackKillMonster table of a settlement, or null. */
+export function killBlock(value: unknown): Readonly<Record<string, unknown>> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * Event score items that tower missions of type 108 [activity type, points] add
+ * up (Mission/AchieveType.txt: 7 swimsuit event, 9 card tower): the swimwear and
+ * absorb peak scores and the two card tower scores (see TOWER_ITEM_TASKS).
+ */
+export const TOWER_POINT_ITEMS: ReadonlyMap<string, number> = new Map([
+  ["15-17-1-1", 7],
+  ["15-30-1-1", 7],
+  ["15-25-1-1", 9],
+  ["15-35-1-1", 9],
+]);
+
 export function towerItemTask(
   award: readonly number[],
 ): { group: number; key: number } | null {
@@ -392,6 +411,8 @@ export interface TowerInfo {
   money1: readonly [number, number, number, number] | null;
   /** Wallet id of the event currency (autouse.txt ExtParam2), null for score items. */
   moneyId: number | null;
+  /** Tower.txt NormalActivityId: the event's mission page (ActivityList id), 0 when none. */
+  page: number;
 }
 
 export interface TowerLevel {
@@ -466,6 +487,8 @@ export interface CardTowerInfo {
   layout: CardTowerLayout;
   /** Tower.txt Money1GDPL, the score item. */
   money1: readonly [number, number, number, number] | null;
+  /** Tower.txt NormalActivityId: the event's mission page (ActivityList id), 0 when none. */
+  page: number;
 }
 export interface CardTowerScoreAward {
   id: number;
@@ -585,6 +608,7 @@ export class EventTowerCatalog {
         layout: layoutOfClass,
         money1,
         moneyId: effect?.kind === "money" ? effect.moneyId : null,
+        page: int(row.NormalActivityId),
       });
     }
 
@@ -756,6 +780,7 @@ export class EventTowerCatalog {
           gdpl.length === 4
             ? ([gdpl[0]!, gdpl[1]!, gdpl[2]!, gdpl[3]!] as const)
             : null,
+        page: int(row.NormalActivityId),
       });
       for (const level of file("level")) {
         const levelId = int(level.LevelId);
@@ -992,6 +1017,11 @@ export type EventTowerRequest =
       report: unknown;
       /** Argument 7 of 55: node tower star bits. */
       stars: number;
+      /**
+       * Argument 8 of 55: LevelManager:PackKillMonster (totalkillMonster, playerDeath,
+       * moveSkillCount; the sixteenth tower adds useTime), or null.
+       */
+      kill?: Readonly<Record<string, unknown>> | null;
     }
   | {
       command:
@@ -1121,6 +1151,7 @@ export function parseEventTowerCall(
           formationId: whole(args?.[4]) ?? 0,
           report: args?.[5] ?? null,
           stars: whole(args?.[6]) ?? 0,
+          kill: killBlock(args?.[7]),
         },
         settled,
       };

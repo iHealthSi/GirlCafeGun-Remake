@@ -1322,11 +1322,14 @@ export function createGatewayServer({
 
     /** Club missions 50008/50009: kill counts of a stage or bounty result. */
     async function syncClubBattle(parameters: Record<string, unknown>): Promise<void> {
-      const player = await players.recordClubBattle(
-        context.account,
-        Number(parameters.totalkillMonster) || 0,
-        Number(parameters.killElite) || 0,
-      );
+      // The achievement missions count the same fight stats (kills, shields, streak).
+      const counted = await players.recordBattleStats(context.account, parameters);
+      const player =
+        (await players.recordClubBattle(
+          context.account,
+          Number(parameters.totalkillMonster) || 0,
+          Number(parameters.killElite) || 0,
+        )) ?? counted;
       if (!player) return;
       context.player = player;
       sendTaskValues(0, player.taskValues);
@@ -4231,6 +4234,8 @@ export function createGatewayServer({
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
             }
             sendGirlUpdates(result.updatedGirls);
+            // The decompose missions (type 55) moved.
+            sendTaskValues(0, result.player.taskValues);
             send(
               COMMAND.NTF_S2C_CALL,
               0,
@@ -6009,6 +6014,9 @@ export function createGatewayServer({
                 (Number(bountyCall.parameters.totalkillMonster) || 0) * active.run.runs,
               killElite:
                 (Number(bountyCall.parameters.killElite) || 0) * active.run.runs,
+              killBoss: (Number(bountyCall.parameters.killBoss) || 0) * active.run.runs,
+              breakDown:
+                (Number(bountyCall.parameters.breakDown) || 0) * active.run.runs,
             });
           } catch (error) {
             if (error instanceof InsufficientVigourError) {
