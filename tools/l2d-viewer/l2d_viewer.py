@@ -477,10 +477,18 @@ class Handler(BaseHTTPRequestHandler):
             if not catalog.valid_key(key) or not raw.startswith(head):
                 return self.send_json(400, {"error": "bad thumbnail"})
             import base64
+            import binascii
+            try:
+                png = base64.b64decode(raw[len(head):], validate=True)
+            except (binascii.Error, ValueError):
+                return self.send_json(400, {"error": "bad thumbnail"})
+            if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+                return self.send_json(400, {"error": "bad thumbnail"})
             p = os.path.join(a.cache, "thumbs", key + ".png")
             os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "wb") as f:
-                f.write(base64.b64decode(raw[len(head):]))
+            with open(p + ".tmp", "wb") as f:                  # a failed write keeps the old thumbnail
+                f.write(png)
+            os.replace(p + ".tmp", p)
             return self.send_json(200, {"ok": True})
         try:
             body = json.loads(raw or b"{}")
