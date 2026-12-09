@@ -48,7 +48,7 @@ import test_summer_towers
 import test_exterior_hints
 import test_fight_portraits
 import test_team_names
-import patch_yen
+import patch_free_purchase
 import patch_stage_talk_placeholders
 import patch_weapon_names
 
@@ -119,8 +119,8 @@ def main():
         changed['lang.u'],proofs['textFixes']=patch_text_fixes.build_language(changed['lang.u'])
         assert proofs['textFixes']['errorLiteralValuesReplaced']==len(patch_text_fixes.FIXES)
         assert proofs['textFixes']['copiedLinesReplaced']==len(patch_text_fixes.COPIED_LINES)
-        # As the phone build: the yen texts, the MESSAGE NOT FOUND placeholders, the PvP weapon names.
-        changed['lang.u'],proofs['yenLanguage']=patch_yen.build_language(changed['lang.u'])
+        # As the phone build: the free-purchase label (gcg2#221, no yen), the MESSAGE NOT FOUND placeholders, the PvP weapon names.
+        changed['lang.u'],proofs['freePurchaseLanguage']=patch_free_purchase.build_language(changed['lang.u'])
         changed['lang.u'],talk=patch_stage_talk_placeholders.build_language(changed['lang.u'])
         proofs['stageTalkLanguage']={k:(len(v) if isinstance(v,list) else v) for k,v in talk.items()}
         changed['lang.u'],weapons=patch_weapon_names.build_language(changed['lang.u'])

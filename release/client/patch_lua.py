@@ -20,7 +20,7 @@ import patch_coop_solo
 import patch_online_events
 import patch_dress_labels
 import patch_exterior_hints
-import patch_yen
+import patch_free_purchase
 import patch_data_drill
 import patch_team_duplicate_guard
 import patch_team_names
@@ -110,8 +110,8 @@ def patch_script(name, data):
     if name in patch_guide_teacher.LUA_NAMES:result=patch_guide_teacher.lua_script(name,result)
     # SwimwearLogic and AbsorbPeakLogic: no other recipe touches them.
     if name in patch_summer_towers.LUA_NAMES:result=patch_summer_towers.lua_script(name,result)
-    # Last, as in the phone build: IBLogic, UI_Player and UI_Main after every other recipe.
-    if name in patch_yen.LUA_NAMES:result=patch_yen.lua_script(name,result)
+    # Last, as in the phone build: IBLogic, UI_Charge, UI_ShopNew, UI_GiftBoxTips after every other recipe (gcg2#221).
+    if name in patch_free_purchase.LUA_NAMES:result=patch_free_purchase.lua_script(name,result)
     return result
 
 NAMES={'UI_Login.lua','GameManager.lua','Preload.lua','GM.lua','UI_GM.lua','LuaHotFixCSharp.lua','develop.lua','S2CCall.lua','LuaCall.lua','UI_User.lua','GMActivity.lua','GachaCommon.lua','UI_GachaHistory.lua'}
@@ -141,7 +141,7 @@ NAMES |= patch_team_names.LUA_NAMES
 NAMES |= patch_fight_portraits.LUA_NAMES
 NAMES |= patch_guide_teacher.LUA_NAMES
 NAMES |= patch_summer_towers.LUA_NAMES
-NAMES |= patch_yen.LUA_NAMES
+NAMES |= patch_free_purchase.LUA_NAMES
 
 def build(source):
     cipher,unity,builder=load_reviewed_parsers()
