@@ -81,17 +81,20 @@ public final class ReleaseIO {
     public static void copy(InputStream in, File target, long expectedSize, String expectedHash) throws IOException {
         if (expectedSize < 0 || expectedSize > MAX_EXACT) throw new IOException("Invalid size");
         dir(target.getParentFile()); MessageDigest hash = digest(); long size = 0;
-        try (FileOutputStream out = new FileOutputStream(target)) {
-            byte[] b = new byte[131072]; int n;
-            while ((n = in.read(b)) != -1) {
-                size += n; if (size > expectedSize) throw new IOException("Resource exceeds declared size");
-                hash.update(b, 0, n); out.write(b, 0, n);
+        File temp = new File(target.getParentFile(), target.getName() + ".tmp");
+        try {
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                byte[] b = new byte[131072]; int n;
+                while ((n = in.read(b)) != -1) {
+                    size += n; if (size > expectedSize) throw new IOException("Resource exceeds declared size");
+                    hash.update(b, 0, n); out.write(b, 0, n);
+                }
+                out.getFD().sync();
             }
-            out.getFD().sync();
-        }
-        if (size != expectedSize || !hex(hash.digest()).equals(expectedHash)) {
-            target.delete(); throw new IOException("Resource integrity check failed: " + target.getName());
-        }
+            if (size != expectedSize || !hex(hash.digest()).equals(expectedHash))
+                throw new IOException("Resource integrity check failed: " + target.getName());
+            rename(temp, target);
+        } finally { if (temp.exists()) temp.delete(); }
     }
     public static void copy(File source, File target, long size, String hash) throws IOException {
         try (InputStream in = new FileInputStream(source)) { copy(in, target, size, hash); }

@@ -15,7 +15,7 @@ import org.json.*;
 /** Local-only bootstrap. Unity never runs before recovery and data provisioning. */
 public final class BootActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private TextView status,downloadSummary;private Button retry;
+    private TextView status,downloadSummary;private Button retry,discard;private volatile boolean pendingFailed;
     private ProgressBar downloadProgress,working;
     private boolean launched,starting;private volatile boolean closed;
     private long lastFileDetail;
@@ -43,7 +43,8 @@ public final class BootActivity extends Activity {
         downloadProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);downloadProgress.setIndeterminate(false);downloadProgress.setMax(1000);downloadProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(android.graphics.Color.rgb(158,128,255)));downloadProgress.setVisibility(View.GONE);view.addView(downloadProgress,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
         downloadSummary=new TextView(this);downloadSummary.setTextSize(18);downloadSummary.setTextColor(android.graphics.Color.WHITE);downloadSummary.setGravity(Gravity.CENTER);downloadSummary.setVisibility(View.GONE);view.addView(downloadSummary);
         working=new ProgressBar(this);view.addView(working);
-        retry=new Button(this);retry.setText("Retry");retry.setVisibility(View.GONE);retry.setOnClickListener(v->begin());view.addView(retry);setContentView(view);begin();
+        retry=new Button(this);retry.setText("Retry");retry.setVisibility(View.GONE);retry.setOnClickListener(v->begin());view.addView(retry);
+        discard=new Button(this);discard.setText("Discard update");discard.setVisibility(View.GONE);discard.setOnClickListener(v->discardPending());view.addView(discard);setContentView(view);begin();
     }
     private void showNow(String text){runOnUiThread(()->{if(!closed)status.setText(text);});}
     private void show(String text){
@@ -89,15 +90,22 @@ public final class BootActivity extends Activity {
         if(!approval.edit().putString("approvedManifestSha256",manifestHash).commit())throw new IOException("Cannot save download approval. Tap Retry to continue.");
         showNow("Resuming verified game-data download…");
     }
+    private void discardPending(){
+        if(starting||closed)return;
+        try{new File(ReleaseStore.root(this),"pending.gcgupdate").delete();new File(ReleaseStore.root(this),"candidate.apk").delete();}
+        catch(IOException e){showNow(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());return;}
+        begin();
+    }
     private void begin(){
-        if(starting||closed)return;starting=true;retry.setVisibility(View.GONE);downloadProgress.setVisibility(View.GONE);downloadSummary.setVisibility(View.GONE);working.setVisibility(View.VISIBLE);showNow("Preparing game data…");
+        if(starting||closed)return;starting=true;pendingFailed=false;retry.setVisibility(View.GONE);discard.setVisibility(View.GONE);downloadProgress.setVisibility(View.GONE);downloadSummary.setVisibility(View.GONE);working.setVisibility(View.VISIBLE);showNow("Preparing game data…");
         worker.submit(()->{
             try{
                 if(!GcgServerService.isSupported())throw new IOException("GCG Offline requires Android 7 or newer and an ARM device");
                 ReleaseBridge.getAccount(this);
                 File pending=new File(ReleaseStore.root(this),"pending.gcgupdate");
                 if(pending.isFile()){
-                    show("Finishing approved app update…");File apk=ReleaseEngine.importUpdate(this,pending,false,this::show);
+                    show("Finishing approved app update…");File apk;
+                    try{apk=ReleaseEngine.importUpdate(this,pending,false,this::show);}catch(IOException|RuntimeException e){pendingFailed=true;throw e;}
                     if(apk!=null){runOnUiThread(()->{startActivity(new Intent(this,UpdateActivity.class).putExtra("pending",true));finish();});return;}
                 }
                 ReleaseEngine.bootstrap(this,new BootProgress());
@@ -106,7 +114,7 @@ public final class BootActivity extends Activity {
                 long deadline=SystemClock.elapsedRealtime()+30000;
                 while(SystemClock.elapsedRealtime()<deadline){if(isReady()){launch();return;}Thread.sleep(200);}
                 throw new IOException("Local server did not become ready. Retry to continue.");
-            }catch(Exception e){showNow(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());runOnUiThread(()->{if(!closed){starting=false;hideProgress();retry.setVisibility(View.VISIBLE);}});}
+            }catch(Exception e){showNow(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());runOnUiThread(()->{if(!closed){starting=false;hideProgress();retry.setVisibility(View.VISIBLE);if(pendingFailed)discard.setVisibility(View.VISIBLE);}});}
         });
     }
     private boolean isReady(){
