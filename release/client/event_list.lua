@@ -229,7 +229,7 @@ M.SHOPS = {
 local DAY = 86400
 local ALL = 'all'
 M.OPEN_DAYS = 30
-M.COLUMNS, M.TILE_W, M.TILE_H, M.LABEL_H, M.GAP, M.HEADER_H = 4, 250, 168, 70, 20, 44
+M.COLUMNS, M.TILE_W, M.TILE_H, M.LABEL_H, M.GAP, M.TAB_W, M.TAB_H = 4, 250, 168, 70, 20, 330, 52
 
 local function log(msg) print('[events] ' .. tostring(msg)) end
 
@@ -378,13 +378,15 @@ local function gateRank(entry)
 	return chapter and (chapter * 100 + stage) or 0
 end
 
--- The two sections of the page: story events (M.STORY_MIN cutscenes or more) first, then battle events (fights,
--- with no story or one or two short scenes). Counts: M.CUTSCENES (story files the event's tables name).
+-- The two tabs of the page: story events (M.STORY_MIN cutscenes or more), then battle events (fights, with no
+-- story or one or two short scenes). Counts: M.CUTSCENES (story files the event's tables name).
 M.STORY_MIN = 3
 M.SECTIONS = {
 	{ title = 'Story events' },
-	{ title = 'Battle events  <size=18>(no story, or one or two short scenes)</size>' },
+	{ title = 'Battle events' },
 }
+-- The tab the page shows: the last one the player picked while the game runs.
+M.lastTab = M.lastTab or 1
 -- The small line of a tile: how many story scenes the event has ('' for none).
 function M.SceneText(entry)
 	local count = M.CUTSCENES[tostring(entry.Kind) .. ':' .. tostring(entry.Key)] or 0
@@ -735,31 +737,58 @@ local function label(template, parent, text, x, y, w, h)
 	return t
 end
 
--- Where each tile and section title goes: a section starts with its title row, then its tiles, M.COLUMNS a row.
--- Returns tiles ({ x, y } per list index, y down from the top as a positive number), titles ({ text, y }) and the
--- content height.
+-- Where each tile goes: each section is a tab with its own list from the top, M.COLUMNS tiles a row.
+-- Returns tiles ({ x, y } per list index, y down from the top as a positive number) and the tabs in section
+-- order, only the sections with entries ({ section, title, count, height }).
 function M.Layout(list)
 	local cellW, cellH = M.TILE_W + M.GAP, M.TILE_H + M.LABEL_H + M.GAP
-	local tiles, titles, y, section, col = {}, {}, 0, nil, 0
+	local tiles, sections = {}, {}
 	for i, entry in ipairs(list) do
-		if entry.Section ~= section then
-			if section ~= nil and col > 0 then y = y + cellH end
-			section, col = entry.Section, 0
-			local spec = M.SECTIONS[section]
-			titles[#titles + 1] = { text = spec and spec.title or '', y = y }
-			y = y + M.HEADER_H
+		local s = sections[entry.Section]
+		if not s then
+			s = { y = 0, col = 0, count = 0 }
+			sections[entry.Section] = s
 		end
-		tiles[i] = { x = col * cellW, y = y }
-		col = col + 1
-		if col == M.COLUMNS then col, y = 0, y + cellH end
+		tiles[i] = { x = s.col * cellW, y = s.y }
+		s.count = s.count + 1
+		s.col = s.col + 1
+		if s.col == M.COLUMNS then s.col, s.y = 0, s.y + cellH end
 	end
-	if col > 0 then y = y + cellH end
-	return tiles, titles, y
+	local tabs = {}
+	for section, spec in ipairs(M.SECTIONS) do
+		local s = sections[section]
+		if s then
+			tabs[#tabs + 1] = { section = section, title = spec.title, count = s.count,
+				height = s.y + (s.col > 0 and cellH or 0) }
+		end
+	end
+	return tiles, tabs
+end
+
+-- The text of a tab button: its title and how many events it holds.
+function M.TabText(tab)
+	return tab.title .. '  <size=20>(' .. tostring(tab.count) .. ')</size>'
+end
+
+-- Show one tab: its list in the scroll view, its button lit. Remembered for the next opening of the page.
+function M.SelectTab(page, section)
+	if not page.tabs[section] then return false end
+	for s, tab in pairs(page.tabs) do
+		local on = s == section
+		tab.content.gameObject:SetActive(on)
+		tab.image.color = on and U3D.Color(1, 0.86, 0.45, 0.95) or U3D.Color(0.08, 0.1, 0.18, 0.85)
+		if tab.label then tab.label.color = on and U3D.Color(0.1, 0.08, 0.05, 1) or U3D.Color(1, 1, 1, 1) end
+	end
+	page.scroll.content = page.tabs[section].contentRt
+	page.tab = section
+	M.lastTab = section
+	return true
 end
 
 local function tile(page, entry, pos, template)
 	local UGUI = U3D.UI
-	local go, rt = newObject('Event' .. tostring(entry.Id), page.content)
+	local parent = page.tabs[entry.Section].content
+	local go, rt = newObject('Event' .. tostring(entry.Id), parent)
 	place(rt, pos.x, -pos.y, M.TILE_W, M.TILE_H)
 	local img = go:AddComponent(typeof(UGUI.Image))
 	local ok, sprite = pcall(Sprite, entry.Icon)
@@ -803,7 +832,7 @@ local function tile(page, entry, pos, template)
 			if entry.Month ~= '' then small = small ~= '' and (entry.Month .. '  ·  ' .. small) or entry.Month end
 			if small ~= '' then text = text .. '\n<size=18>' .. small .. '</size>' end
 		end
-		local t = label(template, page.content, text, pos.x - 10, -pos.y - M.TILE_H - 2, M.TILE_W + 20, M.LABEL_H)
+		local t = label(template, parent, text, pos.x - 10, -pos.y - M.TILE_H - 2, M.TILE_W + 20, M.LABEL_H)
 		if locked then t.color = U3D.Color(0.62, 0.62, 0.62, 1) end
 	end
 end
@@ -831,28 +860,46 @@ function M.BuildPage(ui, list)
 	viewRt.pivot = U3D.Vector2(0.5, 0.5)
 	viewRt.anchoredPosition = U3D.Vector2(0, -10)
 	viewRt.sizeDelta = U3D.Vector2(width + 20, 520)
-	local hit = view:AddComponent(typeof(UGUI.Image))
+	-- The scroll area: below the tab buttons, the rest of the old 520 high page.
+	local scrollTop = M.TAB_H + 10
+	local area, areaRt = newObject('Scroll', view.transform)
+	place(areaRt, 0, -scrollTop, width + 20, 520 - scrollTop)
+	local hit = area:AddComponent(typeof(UGUI.Image))
 	hit.color = U3D.Color(0, 0, 0, 0.01)
-	view:AddComponent(typeof(UGUI.RectMask2D))
-	local content, contentRt = newObject('Content', view.transform)
-	local tiles, titles, height = M.Layout(list)
-	place(contentRt, 10, 0, width, height)
-	local scroll = view:AddComponent(typeof(UGUI.ScrollRect))
-	scroll.content = contentRt
-	scroll.viewport = viewRt
+	area:AddComponent(typeof(UGUI.RectMask2D))
+	local scroll = area:AddComponent(typeof(UGUI.ScrollRect))
+	scroll.viewport = areaRt
 	scroll.horizontal = false
 	scroll.vertical = true
 	scroll.movementType = UGUI.ScrollRect.MovementType.Clamped
 	scroll.scrollSensitivity = 30
-	local page = { view = view, content = content.transform, count = #list, locks = M.LockSignature(list) }
+	local tiles, tabs = M.Layout(list)
+	local page = { view = view, scroll = scroll, tabs = {}, count = #list, locks = M.LockSignature(list) }
 	local template = textTemplate(ui)
-	for _, title in ipairs(template and titles or {}) do
-		local t = label(template, page.content, title.text, 0, -title.y - 6, width, M.HEADER_H - 6)
-		t.alignment = U3D.TextAnchor.MiddleLeft
-		t.fontSize = 28
-		t.color = U3D.Color(1, 0.86, 0.45, 1)
+	for k, tab in ipairs(tabs) do
+		local content, contentRt = newObject('Content' .. tab.section, area.transform)
+		place(contentRt, 10, 0, width, tab.height)
+		content:SetActive(false)
+		local btnGo, btnRt = newObject('Tab' .. tab.section, view.transform)
+		place(btnRt, 10 + (k - 1) * (M.TAB_W + M.GAP), 0, M.TAB_W, M.TAB_H)
+		local img = btnGo:AddComponent(typeof(UGUI.Image))
+		local text
+		if template then
+			text = label(template, btnGo.transform, M.TabText(tab), 0, 0, M.TAB_W, M.TAB_H)
+			text.alignment = U3D.TextAnchor.MiddleCenter
+			text.fontSize = 26
+		end
+		page.tabs[tab.section] = { content = content, contentRt = contentRt, image = img, label = text,
+			button = btnGo:AddComponent(typeof(UGUI.Button)) }
+		page.tabs[tab.section].button.targetGraphic = img
 	end
+	-- Tiles first, then the tab listeners: a tile's listener keeps its list index.
 	for i, entry in ipairs(list) do tile(page, entry, tiles[i], template) end
+	for _, tab in ipairs(tabs) do
+		local section = tab.section
+		page.tabs[section].button.onClick:AddListener(function() M.SelectTab(page, section) end)
+	end
+	if not M.SelectTab(page, M.lastTab) and tabs[1] then M.SelectTab(page, tabs[1].section) end
 	ui.gcgEventPage = page
 	log(#list .. ' events on the page')
 	return page
