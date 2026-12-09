@@ -144,7 +144,13 @@ def saves(store):
     rows = []
     for folder in sorted(p for p in store.iterdir() if (p / 'state.json').is_file()) if store.is_dir() else []:
         body = (folder / 'state.json').read_bytes()
-        info = json.loads((folder / 'info.json').read_text(encoding='utf8')) if (folder / 'info.json').is_file() else {}
+        try:
+            info = json.loads((folder / 'info.json').read_text(encoding='utf8')) if (folder / 'info.json').is_file() else {}
+            if not isinstance(info, dict):
+                raise ValueError('not an object')
+        except (ValueError, OSError):
+            print('warning: skipping backup %s: info.json is not valid JSON' % folder.name, file=sys.stderr)
+            continue
         rows.append({'name': folder.name, 'bytes': len(body), 'sha256': sha(body), 'label': info.get('label', ''),
                      'path': folder / 'state.json'})
     return rows

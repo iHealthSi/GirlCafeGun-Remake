@@ -219,7 +219,10 @@ class App:
         if not isinstance(changes, dict):
             raise Failure('bad changes')
         r = self.find(name)
-        state = json.loads(r['path'].read_bytes().decode('utf8'))
+        try:
+            state = json.loads(r['path'].read_bytes().decode('utf8'))
+        except ValueError:
+            raise Failure('backup %s is not valid JSON' % name)
         try:
             new, log = se.apply(state, changes, self.load_names())
         except se.EditError as e:
@@ -288,6 +291,8 @@ def make_handler(app, port):
                 self.send(404, {'error': 'not found'})
             except Failure as e:
                 self.send(500, {'error': str(e)})
+            except (ValueError, OSError):
+                self.send(500, {'error': 'unreadable backup data (bad JSON or encoding)'})
 
         def do_POST(self):
             if not self.guarded():
@@ -296,6 +301,8 @@ def make_handler(app, port):
                 return self.send(403, {'error': 'missing X-GCG-GUI header'})
             try:
                 n = int(self.headers.get('Content-Length') or 0)
+                if n < 0 or n > 20_000_000:
+                    return self.send(413 if n > 0 else 400, {'error': 'bad body size'})
                 body = json.loads(self.rfile.read(n) or b'{}')
                 if not isinstance(body, dict):
                     raise ValueError('not an object')
@@ -317,6 +324,8 @@ def make_handler(app, port):
                 self.send(500, {'error': str(e)})
             except ValueError:
                 self.send(400, {'error': 'bad JSON'})
+            except OSError:
+                self.send(500, {'error': 'file error'})
 
     return H
 
