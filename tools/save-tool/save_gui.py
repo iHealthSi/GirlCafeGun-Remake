@@ -153,7 +153,12 @@ class App:
         rows = []
         for r in reversed(st.saves(self.store)):
             folder = r['path'].parent
-            info = json.loads((folder / 'info.json').read_text(encoding='utf8')) if (folder / 'info.json').is_file() else {}
+            try:
+                info = json.loads((folder / 'info.json').read_text(encoding='utf8'))
+            except (OSError, ValueError):
+                info = {}           # no or unreadable info.json: the save is still listed
+            if not isinstance(info, dict):
+                info = {}
             try:
                 head = headline(json.loads(r['path'].read_bytes().decode('utf8')))
             except Exception:
@@ -292,6 +297,8 @@ def make_handler(app, port):
             try:
                 n = int(self.headers.get('Content-Length') or 0)
                 body = json.loads(self.rfile.read(n) or b'{}')
+                if not isinstance(body, dict):
+                    raise ValueError('not an object')
                 path = urlparse(self.path).path
                 action = path.rsplit('/', 1)[-1]
                 if action in CONFIRM and body.get('confirm') != CONFIRM[action]:

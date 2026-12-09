@@ -293,7 +293,8 @@ def apply(state, changes, names):
 
     def new_row(key, **extra):
         g, d, pa, tl = (int(x) for x in key.split('-'))
-        row = {'guid': int(p.get('nextItemGuid') or 1), 'genre': g, 'detail': d, 'particular': pa, 'templateLevel': tl,
+        used = [i.get('guid') for i in inv if isinstance(i, dict) and isinstance(i.get('guid'), int)]
+        row = {'guid': max(int(p.get('nextItemGuid') or 1), max(used, default=0) + 1), 'genre': g, 'detail': d, 'particular': pa, 'templateLevel': tl,
                'count': 1, 'createTime': now, 'enhanceLevel': 0, 'enhanceExp': 0, 'breakLevel': 0, 'lockOn': 0}
         row.update(extra)
         p['nextItemGuid'] = row['guid'] + 1
