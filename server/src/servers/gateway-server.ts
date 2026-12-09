@@ -2645,19 +2645,44 @@ export function createGatewayServer({
                 ),
             ),
           ].slice(0, 2);
-          if (!pool || pool.judgeType !== 1 || itemIds.length !== 2) {
+          // The client shows Game.Blocking.Show(300) after this call
+          // (ui_weaponselected.lua Confirm), so every refusal must answer:
+          // S2C.CallClientError hides the overlay.
+          const currentPlayer =
+            context.player ?? (await players.getOrCreate(context.account));
+          const changesUsed =
+            currentPlayer.taskValues[String(makeGachaTaskId(5001 + poolId))] ?? 0;
+          if (
+            !pool ||
+            pool.judgeType !== 1 ||
+            itemIds.length !== 2 ||
+            changesUsed >= pool.setUpNum
+          ) {
             logger.warn("weapon_gacha.custom_up.rejected", {
               account: context.account,
               poolId,
               itemIds,
+              changesUsed,
             });
+            sendCallClientError(BAD_REQUEST);
             return;
           }
-          context.player = await players.setWeaponGachaCustomUp(
-            context.account,
-            poolId,
-            itemIds,
-          );
+          try {
+            context.player = await players.setWeaponGachaCustomUp(
+              context.account,
+              poolId,
+              itemIds,
+            );
+          } catch (error) {
+            logger.warn("weapon_gacha.custom_up.rejected", {
+              account: context.account,
+              poolId,
+              itemIds,
+              message: String(error),
+            });
+            sendCallClientError(BAD_REQUEST);
+            return;
+          }
           send(COMMAND.TASK_VALUE_RSP, 0, makeTaskValueSync(context.player.taskValues));
           send(
             COMMAND.NTF_S2C_CALL,
