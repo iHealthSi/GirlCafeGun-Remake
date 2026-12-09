@@ -52,9 +52,14 @@ def swap(data):
 
 
 def load_env(data):
+    import contextlib
+    import io
     import UnityPy
+    # A failed plain try on an encrypted bundle makes UnityPy print "Error parsing file ..."
+    # before it raises. The message is noise here: the swapped copy is tried next.
     try:
-        env = UnityPy.load(data)
+        with contextlib.redirect_stdout(io.StringIO()):
+            env = UnityPy.load(data)
         if env.objects:
             return env
     except Exception:

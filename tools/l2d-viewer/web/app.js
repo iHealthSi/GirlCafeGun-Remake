@@ -731,15 +731,63 @@ $("#firstLater").onclick = () => {
 };
 
 // ------------------------------------------------------------------------------------------------ loop
+// Pause and frame step. Every simulated frame stores the model's parameters and part opacities; "back" restores the
+// stored frame before the one on screen. Resuming continues from the newest simulated frame.
+const STEP_DT = 1 / 60, HIST_MAX = 900;
+const hist = { frames: [], idx: -1, model: null };
+let pendingStep = 0;
+function snapshot(m) {
+  hist.frames.push({ p: Float32Array.from(m.core.parameters.values), o: Float32Array.from(m.core.parts.opacities), t: state.t });
+  if (hist.frames.length > HIST_MAX) hist.frames.shift();
+  hist.idx = hist.frames.length - 1;
+}
+function restore(m, i) {
+  const f = hist.frames[i];
+  m.core.parameters.values.set(f.p);
+  m.core.parts.opacities.set(f.o);
+  m.core.update();
+  if (m.hidden.size) for (const k of m.hidden) m.core.drawables.opacities[k] = 0;
+  state.t = f.t;
+  hist.idx = i;
+}
+function setPaused(on) {
+  state.paused = on;
+  pendingStep = 0;
+  $("#btnPause").textContent = on ? "Resume" : "Pause";
+  $("#btnBack").disabled = $("#btnFwd").disabled = !on;
+}
+$("#btnPause").onclick = () => setPaused(!state.paused);
+$("#btnBack").onclick = () => { if (state.paused) pendingStep -= 1; };
+$("#btnFwd").onclick = () => { if (state.paused) pendingStep += 1; };
+addEventListener("keydown", (e) => {
+  if (e.target.closest && e.target.closest("input, textarea, select, dialog[open]")) return;
+  if (e.key === " ") { e.preventDefault(); setPaused(!state.paused); }
+  else if (e.key === "ArrowLeft" && state.paused) { e.preventDefault(); pendingStep -= 1; }
+  else if (e.key === "ArrowRight" && state.paused) { e.preventDefault(); pendingStep += 1; }
+});
+setPaused(false);
+
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
-  last = now;
-  state.t += dt;
   const m = state.model;
+  if (m && hist.model !== m) { hist.model = m; hist.frames = []; hist.idx = -1; pendingStep = 0; }
+  let dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  let advance = !state.paused;
+  if (state.paused && pendingStep && m) {
+    const n = pendingStep;
+    pendingStep = 0;
+    if (n > 0) {
+      if (hist.idx < hist.frames.length - 1) restore(m, hist.idx + 1);
+      else { dt = STEP_DT; advance = true; }
+    } else if (hist.idx > 0) restore(m, hist.idx - 1);
+  } else if (!state.paused && hist.idx < hist.frames.length - 1) {
+    hist.frames.length = hist.idx + 1;        // playing again after a rewind: drop the frames ahead
+  }
+  if (advance) state.t += dt;
   if (m && state.view) {
-    tickBehaviour();
-    if (state.dragBack && !state.pointer) {        // spring back after a drag reaction
+    if (advance) tickBehaviour();
+    if (advance && state.dragBack && !state.pointer) {        // spring back after a drag reaction
       const f = Math.pow(1 - Math.min(0.95, state.dragBack.back), dt * 60 / 4);
       for (const id of state.dragBack.ids) {
         m.extra[id] = (m.extra[id] || 0) * f;
@@ -747,7 +795,13 @@ function frame(now) {
       }
       if (!state.dragBack.ids.some((id) => id in m.extra)) state.dragBack = null;
     }
-    m.update(dt);
+    if (advance) { m.update(dt); snapshot(m); }
+    else {
+      // Paused: no update() runs, so rebuild the drawables from the stored parameters here. That is what makes a
+      // layer tick (m.hidden) take effect on the frozen frame, hide or show.
+      m.core.update();
+      if (m.hidden.size) for (const k of m.hidden) m.core.drawables.opacities[k] = 0;
+    }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
