@@ -1,6 +1,6 @@
 """Checks patch_free_purchase.py on the files of a published APK (lang.u, lua.u).
 
-  python test_free_purchase.py <release APK>
+  python test_free_purchase.py <release APK> [<extra dir with a yen-built setting.u and lang.u>]
 
 The recipe anchors were checked on GCG-Offline-v0.1.3.apk; this repository's pinned client APK is
 not public, so run it on the APK you build from. Checks:
@@ -9,7 +9,8 @@ not public, so run it on the APK you build from. Checks:
 - IBLogic:FreeMonthKey flips at 04:00 UTC+8 on the 1st, and FreeMonthClaimed reads task 42/(1000 + id)
   only for Type 0 rows;
 - the month task base equals the server's IB_ITEM_MONTH_TASK_BASE;
-- the lang key is appended.
+- the lang key is appended;
+- setting.u: a stock one passes unchanged; with an extra dir, the yen rows and the yen lang keys go.
 """
 import re
 import sys
@@ -66,7 +67,7 @@ def server_base():
     return int(found.group(1))
 
 
-def run(apk):
+def run(apk, extra=None):
     from lupa.lua53 import LuaRuntime
     import patch_birthday_boards
     import patch_cosmetic_shop
@@ -95,9 +96,22 @@ def run(apk):
     result = lua.execute(SCENARIO)
     assert result == '202611,202612,true,false,false,false', result
     assert server_base() == recipe.IB_ITEM_MONTH_TASK_BASE
-    return {'lang': texts, 'luaCompiles': sorted(scripts), 'chainedAfterEarlierRecipes': chained,
-            'monthKey': result}
+    stock_settings = z.read('assets/setting.u')
+    same, settings = recipe.build(stock_settings)
+    assert same == stock_settings and settings['onlyChangedObjectIds'] == [], settings
+    out = {'lang': texts, 'luaCompiles': sorted(scripts), 'chainedAfterEarlierRecipes': chained,
+           'monthKey': result, 'stockSettingsUnchanged': True}
+    if extra:
+        # A release extra dir (setting.u, lang.u) built with patch_yen.py: the yen rows and keys go.
+        built, removed = recipe.build((Path(extra) / 'setting.u').read_bytes())
+        assert removed['moneyDefRowRemoved'] and removed['itemRowRemoved'], removed
+        again, proof = recipe.build(built)
+        assert again == built and proof['onlyChangedObjectIds'] == []
+        _, lang = recipe.build_language((Path(extra) / 'lang.u').read_bytes())
+        assert sorted(lang['droppedKeys']) == sorted(recipe.YEN_KEYS), lang
+        out['extra'] = {'settings': removed, 'lang': lang}
+    return out
 
 
 if __name__ == '__main__':
-    print(run(sys.argv[1]))
+    print(run(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None))

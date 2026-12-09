@@ -24,8 +24,11 @@ lua.u (lua_script):
   Type 0 row shows "Free once a month"; a row claimed this game month shows sold out.
 - UI_GiftBoxTips.lua (the gift pack confirm window): "Free" instead of the CNY price.
 
-lang.u (build_language): the key of the "Free once a month" label.
-setting.u: no change.
+lang.u (build_language): the key of the "Free once a month" label. It also drops the five yen keys
+that patch_yen.py appended (releases 29-123 built lang.u on top of each other).
+setting.u (build): drops the MoneyDef row 95 and the ItemList row 15-200-1-1 that patch_yen.py added;
+a setting.u without them passes unchanged. The server drops money 95 and the unclaimed yen mail item
+at login.
 """
 import copy
 import struct
@@ -35,6 +38,11 @@ MONTHLY_KEY = 'ibitem.gcg2_monthly_desc'
 TEXTS = {MONTHLY_KEY: 'Free once a month'}
 
 LUA_NAMES = {'IBLogic.lua', 'UI_Charge.lua', 'UI_ShopNew.lua', 'UI_GiftBoxTips.lua'}
+
+# What patch_yen.py added (branch gcg2-yen-archive) and this recipe takes out again.
+YEN_MONEY = 95
+YEN_ITEM = (15, 200, 1, 1)
+YEN_KEYS = ('item.AitemYen', 'item.AitemYen.desc', 'ui.Type_Yen', 'ui.Error.20901', 'ui.Error.20902')
 
 # ---------------------------------------------------------------- IBLogic.lua
 
@@ -162,10 +170,114 @@ def lua_script(name, data):
     return s.encode('utf8')
 
 
+# ---------------------------------------------------------------- setting.u
+
+ITEM_FIELDS = 'iiiiiississsssisiii'
+ITEM_NAMES = ['Genre', 'Detail', 'Particular', 'Level', 'RarityColor', 'AutoUse', 'ClassName', 'DescriptionIndex',
+              'SellingPrice', 'IconId', 'awardIconId', 'ExtParam1', 'ExtParam2', 'ExtParam3', 'ShowType', 'TagIcon',
+              'DisableDropWay', 'LimitTime', 'ExpiredDelete']
+
+
+def _string(raw, at):
+    n, = struct.unpack_from('<i', raw, at)
+    return raw[at + 4:at + 4 + n].decode('utf8'), at + 4 + n + (-n % 4)
+
+
+def _pack_string(text):
+    b = text.encode('utf8')
+    return struct.pack('<i', len(b)) + b + bytes(-len(b) % 4)
+
+
+def parse_item_list(payload):
+    """ItemList MonoBehaviour payload -> (prefix bytes up to the row count, rows)."""
+    name, at = _string(payload, 28)
+    assert name == 'ItemList', name
+    count, = struct.unpack_from('<i', payload, at)
+    prefix, at = payload[:at], at + 4
+    rows = []
+    for _ in range(count):
+        row = {}
+        for key, kind in zip(ITEM_NAMES, ITEM_FIELDS):
+            if kind == 'i':
+                row[key], = struct.unpack_from('<i', payload, at)
+                at += 4
+            else:
+                row[key], at = _string(payload, at)
+        rows.append(row)
+    assert at == len(payload), (at, len(payload))
+    return prefix, rows
+
+
+def pack_item_list(prefix, rows):
+    out = bytearray(prefix + struct.pack('<i', len(rows)))
+    for row in rows:
+        for key, kind in zip(ITEM_NAMES, ITEM_FIELDS):
+            out += struct.pack('<i', row[key]) if kind == 'i' else _pack_string(row[key])
+    return bytes(out)
+
+
+def _text_asset(raw, obj):
+    name, at = _string(raw, obj['start'])
+    text, end = _string(raw, at)
+    return name, text, raw[end:obj['start'] + obj['size']]
+
+
+def settings_objects(raw):
+    """Plain setting.u SerializedFile -> ({path_id: payload}, proof). Removes the yen rows when present."""
+    import asset_tools as w
+    _, objects = w.serialized_objects(raw)
+    replacements, proof = {}, {'moneyDefRowRemoved': False, 'itemRowRemoved': False}
+    money = [o for o in objects if o['class_id'] == 49 and o.get('name') == 'MoneyDef']
+    assert len(money) == 1, [o.get('name') for o in money]
+    name, text, tail = _text_asset(raw, money[0])
+    newline = '\r\n' if '\r\n' in text else '\n'
+    lines = text.split(newline)
+    assert lines[2].split('\t')[:2] == ['ID', 'Name'], lines[2][:40]
+    kept = [line for i, line in enumerate(lines) if i < 3 or line.split('\t')[0] != str(YEN_MONEY)]
+    assert len(lines) - len(kept) in (0, 1)
+    if len(kept) != len(lines):
+        replacements[money[0]['path_id']] = _pack_string(name) + _pack_string(newline.join(kept)) + tail
+        proof['moneyDefRowRemoved'] = True
+    items = [o for o in objects if o['class_id'] == 114 and raw[o['start'] + 32:o['start'] + 40] == b'ItemList']
+    assert len(items) == 1, len(items)
+    obj = items[0]
+    payload = raw[obj['start']:obj['start'] + obj['size']]
+    prefix, rows = parse_item_list(payload)
+    assert pack_item_list(prefix, rows) == payload, 'ItemList round trip'
+    left = [r for r in rows if (r['Genre'], r['Detail'], r['Particular'], r['Level']) != YEN_ITEM]
+    assert len(rows) - len(left) in (0, 1)
+    if len(left) != len(rows):
+        replacements[obj['path_id']] = pack_item_list(prefix, left)
+        proof['itemRowRemoved'] = True
+        proof['itemRowsBefore'] = len(rows)
+    return replacements, proof
+
+
+def build(source):
+    """Encrypted setting.u -> (encrypted setting.u, proof). Only MoneyDef and ItemList can change."""
+    import asset_tools as w
+    meta, raw, encrypted, _ = w.decode(source)
+    assert encrypted
+    replacements, proof = settings_objects(raw)
+    if not replacements:
+        proof['onlyChangedObjectIds'] = []
+        return source, proof
+    changed = w.repack_objects(raw, replacements)
+    assert len(meta['nodes']) == 1
+    _, _, flags, cab = meta['nodes'][0]
+    encoded = w.transform(w.pack({**meta, 'nodes': [(0, len(changed), flags, cab)]}, changed))
+    _, checked, flag, _ = w.decode(encoded)
+    assert flag and checked == changed
+    again, _ = settings_objects(checked)
+    assert again == {}, 'yen rows left after the build'
+    proof['onlyChangedObjectIds'] = sorted(replacements)
+    return encoded, proof
+
+
 # ---------------------------------------------------------------- lang.u
 
 def build_language(source):
-    """lang.u (after the other text recipes) -> (lang.u, proof): appends the TEXTS keys."""
+    """lang.u (after the other text recipes) -> (lang.u, proof): drops YEN_KEYS, appends the TEXTS keys."""
     import asset_tools as w
     meta, raw, encrypted, _ = w.decode(source)
     assert not encrypted
@@ -174,6 +286,11 @@ def build_language(source):
     present = sorted(set(TEXTS) & set(before['keys']))
     assert not present, 'keys exist already: %s' % present
     value = copy.deepcopy(before)
+    dropped = [k for k in value['keys'] if k in YEN_KEYS]
+    if dropped:
+        pairs = [(k, v) for k, v in zip(value['keys'], value['values']) if k not in YEN_KEYS]
+        value['keys'] = [k for k, _ in pairs]
+        value['values'] = [v for _, v in pairs]
     for key, text in TEXTS.items():
         value['keys'].append(key)
         value['values'].append(text)
@@ -196,4 +313,6 @@ def build_language(source):
     after = w.typed_tables(checked, {'zh_CN'})['zh_CN']['value']
     assert after == value
     assert dict(zip(after['keys'], after['values'])).items() >= TEXTS.items()
-    return result, {'addedKeys': list(TEXTS), 'keysBefore': len(before['keys']), 'keysAfter': len(after['keys'])}
+    assert not set(YEN_KEYS) & set(after['keys'])
+    return result, {'addedKeys': list(TEXTS), 'droppedKeys': dropped, 'keysBefore': len(before['keys']),
+                    'keysAfter': len(after['keys'])}
