@@ -240,16 +240,17 @@ def chain(folder, target=None):
 
 def wait_boot(dev, since, seconds, first):
     """last-boot.json of the start at `since`; None when the APK has no boot inbox or time runs out."""
-    end, note, ready_since = time.time() + seconds, 0, None
+    end, note, ready_since, inbox = time.time() + seconds, 0, None, False
     while time.time() < end:
         time.sleep(5)
         result = dev.last_boot()
         if result and isinstance(result.get('time'), int) and result['time'] >= since - 2000:
             return result
+        inbox = inbox or bool(result)   # an older result: the APK has a boot inbox, so wait the whole time
         if first and time.time() - note > 120:
             say('waiting for the game data (tap Download in the emulator if it asks): %s MB' % dev.data_mb())
             note = time.time()
-        if dev.data_ready():
+        if dev.data_ready() and not inbox:
             ready_since = ready_since or time.time()
             if time.time() - ready_since > 180:
                 return None   # data is in place but no result: this APK has no boot inbox
