@@ -364,6 +364,63 @@ describe("gateway error replies", () => {
     expect(calls(ok).at(-1)?.parameters).toEqual({ nId: pool.id });
   });
 
+  it("rejects SetWeaponCustomUp for a bad pool, a bad pair, no changes left or a failed save with CallClientError 29999", async () => {
+    // ui_weaponselected.lua Confirm sends the call and then Game.Blocking.Show(300):
+    // a refusal without an answer leaves the screen blocked for 300 s.
+    const f = await fixture();
+    const catalog = GachaCatalog.loadDefault(0);
+    const pool = catalog.ids
+      .map((id) => catalog.get(id)!)
+      .find(
+        (entry) =>
+          entry.judgeType === 1 && (entry.normalCards.get(4)?.length ?? 0) >= 2,
+      );
+    expect(pool).toBeDefined();
+    const [first, second] = pool!.normalCards.get(4)!.map(({ id }) => id);
+    const taskValues = structuredClone(f.players.get(account)!.taskValues);
+    for (const request of [
+      { nId: "not-a-pool", tbItems: [first, second] },
+      { nId: 987_654, tbItems: [first, second] },
+      { nId: pool!.id, tbItems: [first, first] },
+      { nId: pool!.id, tbItems: [first] },
+    ]) {
+      const packets = await f.call(
+        "SetWeaponCustomUp",
+        request,
+        isCall("CallClientError"),
+      );
+      expect(calls(packets).at(-1)?.parameters).toEqual({ err: 29999 });
+    }
+    expect(f.players.get(account)!.taskValues).toEqual(taskValues);
+
+    vi.spyOn(f.players, "setWeaponGachaCustomUp").mockRejectedValueOnce(
+      new Error("store write failed"),
+    );
+    const failed = await f.call(
+      "SetWeaponCustomUp",
+      { nId: pool!.id, tbItems: [first, second] },
+      isCall("CallClientError"),
+    );
+    expect(calls(failed).at(-1)?.parameters).toEqual({ err: 29999 });
+    expect(f.players.get(account)!.taskValues).toEqual(taskValues);
+
+    for (let used = 0; used < pool!.setUpNum; used += 1) {
+      const ok = await f.call(
+        "SetWeaponCustomUp",
+        { nId: pool!.id, tbItems: [first, second] },
+        isCall("SetWeaponCustomUp"),
+      );
+      expect(calls(ok).at(-1)?.parameters).toEqual({ nId: pool!.id });
+    }
+    // The client hides Confirm when SetUpNum changes are used up; the server refuses one more too.
+    const spent = await f.call(
+      "SetWeaponCustomUp",
+      { nId: pool!.id, tbItems: [second, first] },
+      isCall("CallClientError"),
+    );
+    expect(calls(spent).at(-1)?.parameters).toEqual({ err: 29999 });
+  });
+
   it.each([
     [COMMAND.PVP_APPLY_CREATE_TEAM_REQ, COMMAND.PVP_APPLY_CREATE_TEAM_RSP],
     [COMMAND.PVP_APPLY_BEGIN_MATCH_REQ, COMMAND.PVP_APPLY_BEGIN_MATCH_RSP],

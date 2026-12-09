@@ -308,7 +308,9 @@ import {
   makeSettlementReply,
   makeTaskValueSync,
   makeVerifyResponse,
+  makePlayerFieldUpdateNotification,
   makePlayerUpdateNotification,
+  PLAYER_UPDATE_TYPE,
   parseRenameName,
   parseTaskChanges,
 } from "../protocol/messages.js";
@@ -2745,6 +2747,14 @@ export function createGatewayServer({
             return;
           }
           context.player = await players.setHeadFrame(context.account, id);
+          // The client keeps me.headframe from this push; ui_changeportrait.lua
+          // compares it before it sends, so without it the old frame stays
+          // until the next login.
+          send(
+            COMMAND.PLAYER_UPDATE_NTF,
+            0,
+            makePlayerFieldUpdateNotification(PLAYER_UPDATE_TYPE.HEAD_FRAME, id),
+          );
           send(
             COMMAND.NTF_S2C_CALL,
             0,
@@ -3755,19 +3765,44 @@ export function createGatewayServer({
                 ),
             ),
           ].slice(0, 2);
-          if (!pool || pool.judgeType !== 1 || itemIds.length !== 2) {
+          // The client shows Game.Blocking.Show(300) after this call
+          // (ui_weaponselected.lua Confirm), so every refusal must answer:
+          // S2C.CallClientError hides the overlay.
+          const currentPlayer =
+            context.player ?? (await players.getOrCreate(context.account));
+          const changesUsed =
+            currentPlayer.taskValues[String(makeGachaTaskId(5001 + poolId))] ?? 0;
+          if (
+            !pool ||
+            pool.judgeType !== 1 ||
+            itemIds.length !== 2 ||
+            changesUsed >= pool.setUpNum
+          ) {
             logger.warn("weapon_gacha.custom_up.rejected", {
               account: context.account,
               poolId,
               itemIds,
+              changesUsed,
             });
+            sendCallClientError(BAD_REQUEST);
             return;
           }
-          context.player = await players.setWeaponGachaCustomUp(
-            context.account,
-            poolId,
-            itemIds,
-          );
+          try {
+            context.player = await players.setWeaponGachaCustomUp(
+              context.account,
+              poolId,
+              itemIds,
+            );
+          } catch (error) {
+            logger.warn("weapon_gacha.custom_up.rejected", {
+              account: context.account,
+              poolId,
+              itemIds,
+              message: String(error),
+            });
+            sendCallClientError(BAD_REQUEST);
+            return;
+          }
           sendTaskValues(0, context.player.taskValues);
           send(
             COMMAND.NTF_S2C_CALL,
