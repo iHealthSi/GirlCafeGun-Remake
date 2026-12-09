@@ -89,10 +89,11 @@ def cmd_apply(a):
     write, differ = plan(items, cache)
     old = load_json(a.out) if os.path.exists(a.out) else {}
     edits = dict(old.get("edits", {}))
-    kept = sorted(k for k in write if k in edits and edits[k].get("text") != write[k])
+    kept = sorted(k for k in write if "text" in edits.get(k, {}) and edits[k]["text"] != write[k])
     now = datetime.datetime.now().isoformat(timespec="seconds")
     for k, text in write.items():
-        edits.setdefault(k, {"text": text, "updated": now})  # your own edit wins
+        if "text" not in edits.get(k, {}):                    # your own edit wins; a tag-only entry gets the text
+            edits[k] = dict(edits.get(k, {}), text=text, updated=now)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"note": old.get("note", "story editor edits: key -> text / tag"), "edits": edits}, f, ensure_ascii=False, indent=1)
