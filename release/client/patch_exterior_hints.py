@@ -11,8 +11,8 @@ the exterior (ncafeitems.txt Type 72, rows 1000..1900):
   one pack gives the Winter Resort and the Christmas Resort) of the shop entry "Ext. Setup"
   (server/src/game-data/exterior-shop-data.ts).
 - 1300..1900 (Cherry Landscape, Lively Stage, Schoolfest, Carnival, Grand Mansion, Space Travel, Rebirth Theater):
-  yen packs of the same shop entry, 60 or 88 yen (server/src/game-data/yen-shop-data.ts, rows 52, 86, 115, 136,
-  164, 206, 257 of PurchaseIBShop).
+  free packs of the same shop entry (real-money packs are free offline: server/src/game-data/gift-pack-data.ts,
+  rows 52, 86, 115, 136, 164, 206, 257 of PurchaseIBShop).
 An exterior that is not in the table keeps the stock message.
 """
 
@@ -23,13 +23,13 @@ HINTS = {
     1000: ('coins', 860, None),
     1100: ('coins', 1500, 'outdoor04'),
     1200: ('coins', 1500, 'outdoor03'),
-    1300: ('yen', 60, None),
-    1400: ('yen', 88, None),
-    1500: ('yen', 60, None),
-    1600: ('yen', 88, None),
-    1700: ('yen', 88, None),
-    1800: ('yen', 88, None),
-    1900: ('yen', 88, None),
+    1300: ('free', 0, None),
+    1400: ('free', 0, None),
+    1500: ('free', 0, None),
+    1600: ('free', 0, None),
+    1700: ('free', 0, None),
+    1800: ('free', 0, None),
+    1900: ('free', 0, None),
 }
 
 LOCK_OLD = '''            lockBtn.onClick:AddListener(function ()
@@ -52,13 +52,12 @@ function tbClass:ExteriorLockHint(templateId)
 	if not hint then
 		return locked
 	end
-	local price
+	local text
 	if hint[1] == "coins" then
-		price = string.format("%d Earth Coins", hint[2])
+		text = string.format("%s.\\nBuy it in the Shop, tab \\"Ext. Setup\\": %d Earth Coins.", locked, hint[2])
 	else
-		price = string.format("%d yen", hint[2])
+		text = string.format("%s.\\nGet it free in the Shop, tab \\"Ext. Setup\\".", locked)
 	end
-	local text = string.format("%s.\\nBuy it in the Shop, tab \\"Ext. Setup\\": %s.", locked, price)
 	if hint[3] then
 		text = text .. string.format("\\nThe same pack also unlocks %s.", Game.Localization.Get("item." .. hint[3]))
 	end
