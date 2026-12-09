@@ -625,6 +625,58 @@ def check_result_pages(texts, scripts, stock_result, patched_result, lib_script)
             'goals1': got[1]['texts'], 'pageFailedStillSends': True}
 
 
+# Taps on the result page of a trial fight: GotoNext of UI_MissionSuccess.lua. A tap reaches GotoNext only while the
+# Button of Panel is on; ShowAward turns it off on its first line (checked on the stock script below).
+RESULT_TAPS = r'''
+function runResultTaps(src, haveReward)
+  local tbClass = {}
+  local body = ('\n' .. src):match('\n(function tbClass:GotoNext%(%)\n.-\nend)\n')
+  assert(body, 'no GotoNext')
+  assert(load('local tbClass = ...\n' .. body))(tbClass)
+  local timers = {}
+  Game = { Timer = { Add = function(_, fn) timers[#timers + 1] = fn end } }
+  local button = { enabled = true }
+  local function obj() return { gameObject = { SetActive = function() end } } end
+  local page = setmetatable({ IsGirlTest = true, GirlTest_ClickNum = 0, HaveReward = haveReward, ends = 0,
+    delayShow = obj(), pageInfo = obj(), pageInfo_2 = obj(), pnlReward = { tran = obj() },
+    rootPanel = { gameObject = { GetComponent = function(_, kind) assert(kind == 'Button'); return button end } } },
+    { __index = tbClass })
+  function page:ShowAward() button.enabled = false end
+  function page:OnEnd() self.ends = self.ends + 1 end
+  local function tap() if button.enabled then page:GotoNext() end end
+  tap()
+  local afterPrize = button.enabled
+  for _, fn in ipairs(timers) do fn() end
+  tap()
+  return { ends = page.ends, enabledAfterPrize = afterPrize, enabledAfterTimer = button.enabled, timers = #timers }
+end
+'''
+
+
+def result_taps(result_script, have_reward=True):
+    from lupa.lua53 import LuaRuntime
+    rt = LuaRuntime(unpack_returned_tuples=True)
+    rt.execute(RESULT_TAPS)
+    return to_python(rt.eval('runResultTaps')(result_script.decode('utf8').replace('\r\n', '\n'), have_reward))
+
+
+def check_result_taps(stock_result, patched_result):
+    """Stock: the first tap shows the prize, ShowAward turns off the tap of the page and the trial branch never turns
+    it on, so the second tap never closes the page (Alex, release 113). Patched: a timer turns it on, the second tap
+    closes the page."""
+    text = stock_result.decode('utf8').replace('\r\n', '\n')
+    show = text[text.index('function tbClass:ShowAward('):]
+    assert "self.rootPanel.gameObject:GetComponent('Button').enabled = false;" in show[:400], show[:400]
+    stock = result_taps(stock_result)
+    assert stock == {'ends': 0, 'enabledAfterPrize': False, 'enabledAfterTimer': False, 'timers': 0}, stock
+    got = result_taps(patched_result)
+    assert got == {'ends': 1, 'enabledAfterPrize': False, 'enabledAfterTimer': True, 'timers': 1}, got
+    no_prize = result_taps(patched_result, have_reward=False)
+    # No prize: the first tap already closes the page (OnEnd); the tap is never turned off.
+    assert no_prize['ends'] >= 1 and no_prize['timers'] == 0 and no_prize['enabledAfterPrize'] is True, no_prize
+    return {'stock': stock, 'patched': got}
+
+
 def pause_pages(texts, scripts, pause_script):
     rt = fight_runtime(texts, scripts)
     out = to_python(rt.eval('runPausePages')(pause_script.decode('utf8').replace('\r\n', '\n')))
@@ -704,7 +756,8 @@ def check_all(texts, scripts, stock_scripts, patched_scripts, event_list_lua):
     pages = check_stage_pages(texts, scripts, stock_scripts[STAGE_PAGE_NAME], patched_scripts[STAGE_PAGE_NAME])
     result = check_result_pages(texts, scripts, stock_scripts[RESULT], patched_scripts[RESULT], scripts['Lib.lua'])
     pause = check_pause_pages(texts, scripts, stock_scripts[PAUSE], patched_scripts[PAUSE])
-    return {'stockInit': stock['init'][:60], 'stage1': s1['title'], 'goals1': [s1['goal%d' % k] for k in (1, 4, 6)],
+    taps = check_result_taps(stock_scripts[RESULT], patched_scripts[RESULT])
+    return {'resultTaps': taps,'stockInit': stock['init'][:60], 'stage1': s1['title'], 'goals1': [s1['goal%d' % k] for k in (1, 4, 6)],
             'tileIcon': icon, 'canvas': {'stock': stock['canvasOrder'], 'patched': got['canvasOrder'],
                                          'player': layers['player']},
             'stagePage': pages, 'resultPage': result, 'pauseMenu': pause}

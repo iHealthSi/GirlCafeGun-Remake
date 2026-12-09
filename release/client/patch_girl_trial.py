@@ -27,6 +27,9 @@ paid, and the star reward page had 0 stars. The goal text gets the 34_1 branch, 
 the stock page runs in pcall as GirlTestShowStock; when it stops before its call, the wrapper sends 203 itself (the
 goal digits of GirlTestLogic:GetGoldResult), shows the "tap to continue" hint so the page can be closed, and reports
 the error to the phone's server log (LuaCall 9605, logged as lua.unhandled with sWhere 'girl trial result').
+The first tap on that page shows the prize with ShowAward, which turns off the tap of the page (the Button of Panel);
+only the mission flow turns it on again, so the second tap, which closes the page, never arrived. GotoNext's trial
+branch turns the tap on again 1 s after the prize.
 
 The screen's Back button (girl_trial.lua): uiconfig.txt puts UI_GirlTest (layer 101) over UI_Player (99), the top bar
 with Back and Home, and UI.Open sets the canvas order to the layer; OnOpen sets it to 82 (UI_FightMode's layer).
@@ -90,6 +93,17 @@ end
 
 '''
 
+# UI_MissionSuccess:GotoNext, trial branch, first tap: ShowAward turns off the Button of Panel (the tap of the page)
+# and only the mission flow turns it on again (InitStar, after 3.2 s). The trial branch never did, so the second tap,
+# the one that closes the page, never arrived and the result page stayed until a restart (release 113).
+RESULT_TAP_ANCHOR = (
+    "                self.pnlReward.tran.gameObject:SetActive(false);\n"
+    "                self:ShowAward( self.tbAwards  );\n")
+RESULT_TAP_FIX = (
+    "                -- release recipe patch_girl_trial.py: ShowAward turns off the tap of the page; turn it on again\n"
+    "                local tapButton = self.rootPanel.gameObject:GetComponent('Button')\n"
+    "                Game.Timer.Add(1, function() pcall(function() tapButton.enabled = true end) end)\n")
+
 
 def replace_one(text, old, new, name):
     assert text.count(old) == 1, name + ': not the stock script: ' + old[:80]
@@ -119,6 +133,9 @@ def lua_script(name, source):
         text = replace_one(text, RESULT_GOAL_ANCHOR, STAGE_PAGE_BRANCH + RESULT_GOAL_ANCHOR, name)
         text = replace_one(text, RESULT_HEAD, RESULT_WRAPPER + "function tbClass:GirlTestShowStock()\n", name)
         text = replace_one(text, RESULT_CALL, "    self.GirlTest_Sent = true\n" + RESULT_CALL, name)
+        cut = RESULT_TAP_ANCHOR.index('                self:ShowAward')
+        text = replace_one(text, RESULT_TAP_ANCHOR,
+                           RESULT_TAP_ANCHOR[:cut] + RESULT_TAP_FIX + RESULT_TAP_ANCHOR[cut:], name)
         return text.encode('utf8')
     assert STOCK_MARKER in text and STOCK_NODE in text, name + ' is not the stock script'
     return MODULE.read_text(encoding='utf8').encode('utf8')
