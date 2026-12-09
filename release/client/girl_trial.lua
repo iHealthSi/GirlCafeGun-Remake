@@ -57,8 +57,11 @@ function tbClass:OnInit()
 	setActive(self:Find('Node/Normal'), false)
 	setActive(self:Find('Node/SecondNode'), false)
 
-	-- A tap on the stage button or the arrow shows the next stage.
+	-- A tap on the stage button or the arrow shows the next stage; the back arrow (a copy of it) the one before.
 	local function nextStage() self:ShowStage(self.nIdx % STAGES + 1) end
+	local function prevStage() self:ShowStage((self.nIdx - 2) % STAGES + 1) end
+	local ok, err = pcall(self.AddPrevArrow, self, prevStage)
+	if not ok then print('[girl trial] no back arrow: ' .. tostring(err)) end
 	if self.btnStage then
 		self.btnStage.onClick:RemoveAllListeners()
 		self.btnStage.onClick:AddListener(nextStage)
@@ -70,6 +73,27 @@ function tbClass:OnInit()
 		if images then UI.Open('UI_CafeImgHelp', images) end
 	end)
 	self:OnClickAndClear('Right/Container/BtnReward', function() UI.Open('UI_Challenge') end)
+end
+
+-- The prefab has one arrow (Right/BtnNext, on the right of the stage panel). Its copy, turned to point left, goes on
+-- the left of the panel at a third of the next arrow's distance (the girl's picture is further left).
+function tbClass:AddPrevArrow(prevStage)
+	local nextBtn = self:Find('Right/BtnNext')
+	if not nextBtn or self:Find('Right/BtnPrev') then return end
+	local copy = CS.UnityEngine.Object.Instantiate(nextBtn.gameObject, nextBtn.parent)
+	copy.name = 'BtnPrev'
+	local t = copy.transform
+	local s = nextBtn.localScale
+	t.localScale = CS.UnityEngine.Vector3(-s.x, s.y, s.z)
+	local below = self:Find('Node/List/Below')
+	if below then
+		local p = below:InverseTransformPoint(nextBtn.position)
+		local r = below.rect
+		t.position = below:TransformPoint(CS.UnityEngine.Vector3(r.xMin - (p.x - r.xMax) / 3, p.y, p.z))
+	end
+	local btn = copy:GetComponent('Button')
+	btn.onClick:RemoveAllListeners()
+	btn.onClick:AddListener(prevStage)
 end
 
 function tbClass:OnOpen()

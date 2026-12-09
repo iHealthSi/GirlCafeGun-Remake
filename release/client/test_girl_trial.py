@@ -270,6 +270,11 @@ local function node(path, comps, active)
   for _, c in ipairs(comps) do if COMPONENTS[c] then n.comp[c] = COMPONENTS[c]() end end
   n.gameObject = { SetActive = function(_, v) n.active = v end }
   n.transform = n
+  n.localScale = { x = 1, y = 1, z = 1 }
+  n.position = { x = 0, y = 0, z = 0 }
+  n.rect = { xMin = -100, xMax = 100 }
+  function n:InverseTransformPoint(p) return p end
+  function n:TransformPoint(p) return p end
   function n:Find(rel)
     if rel == '' then return self end
     return NODES[(self.path == '' and '' or self.path .. '/') .. rel]
@@ -333,6 +338,27 @@ for _, row in ipairs(LoadTabFile('uiconfig.txt', 2)) do LAYERS[row.Name] = tonum
 out.layers = { girlTest = LAYERS.UI_GirlTest, player = LAYERS.UI_Player, challenge = LAYERS.UI_Challenge,
   help = LAYERS.UI_CafeImgHelp, item = LAYERS.UI_ItemNormal }
 root.comp.Canvas = { sortingOrder = LAYERS.UI_GirlTest }
+-- Unity's Instantiate of the next arrow: a new node Right/BtnPrev with a Button and no listeners.
+NODES['Right/BtnNext'].position = { x = 400, y = 7, z = 0 }
+CS.UnityEngine = {
+  Vector3 = function(x, y, z) return { x = x, y = y, z = z } end,
+  Object = { Instantiate = function(go, parent)
+    assert(go == NODES['Right/BtnNext'].gameObject and parent == NODES['Right'], 'not a copy of the next arrow')
+    local copy = { path = 'Right/BtnPrev', active = true, comp = { Button = nil }, localScale = { x = 1, y = 1, z = 1 },
+      position = { x = 400, y = 7, z = 0 } }
+    copy.comp.Button = (function()
+      local b = { listeners = {} }
+      b.onClick = { RemoveAllListeners = function() b.listeners = {} end,
+        AddListener = function(_, fn) b.listeners[#b.listeners + 1] = fn end }
+      return b end)()
+    copy.transform = copy
+    copy.gameObject = copy
+    function copy:GetComponent(kind) return self.comp[kind] end
+    PREV = copy
+    return copy
+  end },
+}
+NODES['Right/BtnNext'].parent = NODES['Right']
 try('init', function() ui:OnInit() end)
 try('open', function() ui:OnOpen() end)
 out.canvasOrder = root.comp.Canvas.sortingOrder
@@ -365,6 +391,17 @@ out.stage5 = { title = text(B .. 'TitleBg/Text'), boss = active('Node/List/Top/B
   normal = active('Node/List/Top/BtnGo/Normal') }
 arrow()
 out.wrapped = text(B .. 'TitleBg/Text')
+-- the back arrow: from stage 1 to 5, then 4
+local prev = PREV and PREV.comp.Button.listeners[1]
+if prev then
+  prev(); local p1 = text(B .. 'TitleBg/Text')
+  prev(); local p2 = text(B .. 'TitleBg/Text')
+  arrow(); arrow()
+  out.prev = { name = PREV.name, scaleX = PREV.localScale.x, x = PREV.position.x, y = PREV.position.y,
+    steps = { p1, p2 }, back = text(B .. 'TitleBg/Text') }
+else
+  out.prev = { missing = true }
+end
 tap()
 -- stage 2: start
 NODES[B .. 'Btn'].comp.Button.listeners[1]()
@@ -807,6 +844,10 @@ def check_all(texts, scripts, stock_scripts, patched_scripts, event_list_lua):
     assert got['afterTap']['complete'] is False, got
     assert got['stage5'] == {'title': 'Trial Stage 5', 'boss': True, 'normal': False}, got
     assert got['wrapped'] == 'Trial Stage 1', got
+    # The back arrow (Alex, release 117: "I want 5 4 3 2 1"): a copy of the next arrow turned left, on the left of
+    # the stage panel at a third of the next arrow's distance; from stage 1 it shows 5, then 4.
+    assert got['prev'] == {'name': 'BtnPrev', 'scaleX': -1, 'x': -200, 'y': 7,
+                           'steps': {1: 'Trial Stage 5', 2: 'Trial Stage 4'}, 'back': 'Trial Stage 1'}, got['prev']
     assert got['start'] == {'level': 2, 'name': 'UI_LevelInfoNew', 'child': True, 'type': 5, 'row': 2,
                             'hidden': True}, got
     assert got['back'] == {'result': False, 'shown': True, 'call': 'UI_LevelInfoNew:OnClickClose'}, got
