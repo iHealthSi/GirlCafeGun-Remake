@@ -24,7 +24,7 @@ Development grant CLIs require `GCG_ENABLE_DEV_TOOLS=1` and refuse the release p
 ## 启动
 
 ```sh
-cd /Users/yricky/Downloads/Android/fangame-mvp/offline-server
+cd server
 pnpm install
 pnpm dev
 ```
