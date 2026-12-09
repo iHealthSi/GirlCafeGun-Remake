@@ -11,6 +11,11 @@
       "source": "setting.u: TextAsset assets/_game/settinggen/item/itemboxinfo.txt, byte-exact",
       "sha256": "9d5de4e53887cec9a4f388bf0ead8b1edb899cdf2c520ecac8b18adb610951e0",
       "bytes": 105083
+    },
+    "purchaseib.txt": {
+      "source": "setting.u: TextAsset assets/_game/settinggen/purchase/purchaseib.txt, byte-exact",
+      "sha256": "3f35668fdbfbead28fdce9e3cfce75517ffac6ea1bd212913b1e7219e8026db9",
+      "bytes": 4443
     }
   }
 }

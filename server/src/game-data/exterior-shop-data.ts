@@ -13,8 +13,8 @@
  *   entry Fix. The exteriors are the items 11-19-1-1, 11-19-2-1 and 11-19-3-1 (CafeItemAuto, ExtParam1 = the
  *   ncafeitems.txt template 1000, 1100, 1200). Server test exterior-shop.test.ts compares this table with them.
  *
- * The seven other exterior packs (rows 52, 86, 115, 136, 164, 206, 257) are real-money packs that the yen shop
- * sells (yen-shop-data.ts).
+ * The seven other exterior packs (rows 52, 86, 115, 136, 164, 206, 257) are real-money packs that the free gift pack shop
+ * gives away (gift-pack-data.ts).
  */
 import type { BaseAward } from "./chapter-config.js";
 

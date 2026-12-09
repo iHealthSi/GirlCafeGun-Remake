@@ -50,7 +50,7 @@ describe("preloadGameData", () => {
       "rune",
       "weapon-breakthrough",
       "weapon-skill",
-      "yen-pack",
+      "gift-pack",
     ]);
   });
 

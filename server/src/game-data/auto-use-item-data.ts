@@ -26,8 +26,8 @@
  *   have no model id, so they get no rule.
  * - ItemBackGroundAuto: ExtParam1 is the background id N; owned when task 87/(2000 + N)
  *   is above 0 (MainOrnament.lua).
- * - ItemPayDiamondAuto: ExtParam1 paid Earth Coins (money 12) each; the ¥ gift
- *   packs hold it (yen-shop-data.ts).
+ * - ItemPayDiamondAuto: ExtParam1 paid Earth Coins (money 12) each; the free gift
+ *   packs hold it (gift-pack-data.ts).
  * - CafeItemAuto: furniture. This server keeps it as a stack that the cafe
  *   uses up when it places the furniture.
  *
