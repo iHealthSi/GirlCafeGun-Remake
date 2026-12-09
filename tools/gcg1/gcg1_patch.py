@@ -244,12 +244,24 @@ def copy_raw(zi, zo, info):
 def write_apk(src, dst, new):
     """Copy of src with the members in new replaced; the old signature files left out."""
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    done = set()
-    with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst + ".tmp", "w", zipfile.ZIP_DEFLATED, allowZip64=False) as zo:
+    with zipfile.ZipFile(src) as zi:
+        missing = set(new) - {n for n in zi.namelist() if not SIGNATURE.match(n)}
+    if missing:
+        raise KeyError("not in the APK: %s" % sorted(missing))
+    try:
+        _write_tmp(src, dst + ".tmp", new)
+    except BaseException:
+        if os.path.exists(dst + ".tmp"):
+            os.remove(dst + ".tmp")   # no half APK of 500 MB left behind
+        raise
+    replace_file(dst + ".tmp", dst)
+
+
+def _write_tmp(src, tmp, new):
+    with zipfile.ZipFile(src) as zi, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=False) as zo:
         for info in zi.infolist():
             if SIGNATURE.match(info.filename):
                 continue
-            done.add(info.filename)
             if info.filename not in new:
                 copy_raw(zi, zo, info)
                 continue
@@ -258,14 +270,10 @@ def write_apk(src, dst, new):
             ni.external_attr = info.external_attr
             ni.create_system = info.create_system
             zo.writestr(ni, new[info.filename])
-    with zipfile.ZipFile(dst + ".tmp") as zc:                   # every member reads back, CRC checked
+    with zipfile.ZipFile(tmp) as zc:                            # every member reads back, CRC checked
         bad = zc.testzip()
         if bad:
             raise ValueError("bad member after write: " + bad)
-    missing = set(new) - done
-    if missing:
-        raise KeyError("not in the APK: %s" % sorted(missing))
-    replace_file(dst + ".tmp", dst)
 
 
 def replace_file(src, dst, tries=90):
