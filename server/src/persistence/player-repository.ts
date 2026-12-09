@@ -13048,6 +13048,28 @@ export class PlayerRepository {
     });
   }
 
+  /**
+   * Sets the title of a saved team (LuaCall 24 Formation_Change_Name).
+   * Returns null when the player has no team with this id.
+   */
+  async renameFormation(
+    account: string,
+    formationId: number,
+    title: string,
+  ): Promise<{ player: Player; formation: FormationState } | null> {
+    let player: Player | undefined;
+    let formation: FormationState | undefined;
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      formation = player.formations.find(({ id }) => id === formationId);
+      if (formation) formation.title = title;
+    });
+    if (!player || !formation) return null;
+    this.#logger.info("player.formation.renamed", { account, formationId, title });
+    return { player: structuredClone(player), formation: structuredClone(formation) };
+  }
+
   async updateFormation(account: string, formation: FormationState): Promise<Player> {
     let player: Player | undefined;
     await this.#store.update((state) => {

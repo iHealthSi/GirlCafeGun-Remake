@@ -693,6 +693,31 @@ interface FormationUpdateCall {
   formation: FormationState;
 }
 
+/** LuaCall 24 Formation_Change_Name: `{ Id, Name }` from ui_formation.lua OnBtnClickRename. */
+export const LUA_COMMAND_FORMATION_CHANGE_NAME = 24;
+/**
+ * The rename dialog (ui_changeteamname.lua) allows 2-18 characters in English and
+ * 4-12 in Chinese; the server only refuses empty or clearly too long names.
+ */
+export const FORMATION_TITLE_MAX_LENGTH = 24;
+
+export function parseFormationRenameCall(
+  call: LuaCall | null,
+): { id: number; title: string } | null {
+  if (!call || typeof call.parameters !== "object" || call.parameters === null) {
+    return null;
+  }
+  const tbParam = (call.parameters as Record<string, unknown>).tbParam;
+  if (typeof tbParam !== "object" || tbParam === null) return null;
+  const { Id: id, Name: name } = tbParam as Record<string, unknown>;
+  if (!Number.isSafeInteger(id) || (id as number) <= 0 || typeof name !== "string") {
+    return null;
+  }
+  const title = name.trim();
+  if (!title || [...title].length > FORMATION_TITLE_MAX_LENGTH) return null;
+  return { id: id as number, title };
+}
+
 export function parseFormationUpdateCall(
   call: LuaCall | null,
   currentPlayer: Player | null,
@@ -6104,6 +6129,46 @@ export function createGatewayServer({
               throw error;
             }
           }
+          return;
+        }
+
+        if (luaCommand === LUA_COMMAND_FORMATION_CHANGE_NAME) {
+          // ui_formation.lua OnChangeNameEnd reads tbParam.nError, then shows the
+          // name from the team's FormationInfo title: push the team first.
+          const request = parseFormationRenameCall(call);
+          const renamed = request
+            ? await players.renameFormation(context.account, request.id, request.title)
+            : null;
+          if (!request || !renamed) {
+            logger.warn("formation.rename_rejected", {
+              peer,
+              account: context.account,
+              request: request ?? null,
+            });
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: LUA_COMMAND_FORMATION_CHANGE_NAME,
+                tbParam: { nError: BAD_REQUEST },
+              }),
+            );
+            return;
+          }
+          context.player = renamed.player;
+          send(
+            COMMAND.FORMATION_UPDATE_NTF,
+            0,
+            makeFormationUpdateNotification(renamed.formation),
+          );
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: LUA_COMMAND_FORMATION_CHANGE_NAME,
+              tbParam: { nError: 0, Id: request.id, Name: request.title },
+            }),
+          );
           return;
         }
 
