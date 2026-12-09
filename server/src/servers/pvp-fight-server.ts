@@ -45,6 +45,14 @@ function u16le(value: number): Buffer {
   return buffer;
 }
 
+/** The u32 map id of a loading command, or null when it does not fit a u32. */
+export function encodeLoadingMapId(mapId: number): Buffer | null {
+  if (!Number.isInteger(mapId) || mapId < 0 || mapId > 0xffffffff) return null;
+  const buffer = Buffer.alloc(4);
+  buffer.writeUInt32LE(mapId, 0);
+  return buffer;
+}
+
 export function createPvpFightServers(options: PvpFightServerOptions): PvpFightServers {
   const { config, logger, sessions } = options;
 
@@ -82,15 +90,22 @@ export function createPvpFightServers(options: PvpFightServerOptions): PvpFightS
       });
       return;
     }
-    for (const command of datagram.commands) {
-      handleRoomCommand(
-        rinfo,
+    try {
+      for (const command of datagram.commands) {
+        handleRoomCommand(
+          rinfo,
+          peer,
+          datagram.header,
+          command.cmd,
+          command.payload,
+          data,
+        );
+      }
+    } catch (error) {
+      logger.warn("pvp.fight.udp_handle_failed", {
         peer,
-        datagram.header,
-        command.cmd,
-        command.payload,
-        data,
-      );
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   });
 
@@ -129,8 +144,14 @@ export function createPvpFightServers(options: PvpFightServerOptions): PvpFightS
             ),
           );
         }
-        const mapId = Buffer.alloc(4);
-        mapId.writeUInt32LE(session?.room?.mapId ?? 0, 0);
+        const mapId = encodeLoadingMapId(session?.room?.mapId ?? 0);
+        if (!mapId) {
+          logger.warn("pvp.fight.udp_bad_map_id", {
+            peer,
+            mapId: session?.room?.mapId,
+          });
+          return;
+        }
         blocks.push(makeRoomCommand(1, ROOM_CMD_LOADING, mapId));
         sendRoomCommands(rinfo, blocks);
         return;
