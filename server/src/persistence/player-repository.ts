@@ -14659,6 +14659,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * save at all (wrong root, a newer schema, players that are not objects), so
  * the store can keep the file and stop, instead of failing later in a handler.
  * Field-level repair stays with the reconcile functions in `getOrCreate`.
+ * The id counters are the one repair made here: a missing, non-finite or
+ * lagging `nextRoleId` / `nextItemGuid` is raised to the largest id in the
+ * save plus one, because hand-edited saves would otherwise get duplicate ids.
  */
 export function assertLoadableState(
   document: unknown,
@@ -14683,6 +14686,31 @@ export function assertLoadableState(
     if (!isRecord(player.taskValues)) {
       throw new Error(`player ${account} has no taskValues`);
     }
+  }
+  repairIdCounters(document);
+}
+
+function isUsableCounter(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function repairIdCounters(document: Record<string, unknown>): void {
+  const players = document.players as Record<string, Record<string, unknown>>;
+  let maxRoleId = 0;
+  for (const player of Object.values(players)) {
+    if (isUsableCounter(player.roleId)) maxRoleId = Math.max(maxRoleId, player.roleId);
+    let maxGuid = 0;
+    for (const entry of player.inventory as unknown[]) {
+      if (isRecord(entry) && isUsableCounter(entry.guid)) {
+        maxGuid = Math.max(maxGuid, entry.guid);
+      }
+    }
+    if (!isUsableCounter(player.nextItemGuid) || player.nextItemGuid <= maxGuid) {
+      player.nextItemGuid = Math.max(maxGuid, 20_000) + 1;
+    }
+  }
+  if (!isUsableCounter(document.nextRoleId) || document.nextRoleId <= maxRoleId) {
+    document.nextRoleId = maxRoleId + 1;
   }
 }
 

@@ -46,7 +46,8 @@ public final class ReleaseStore {
     public static void recover(Context c) throws IOException {
         File journal = new File(root(c),"journal.json"); if (!journal.isFile()) return;
         JSONObject j = readJson(journal);
-        if ("committed".equals(j.optString("status"))) { cleanup(c,j); return; }
+        String status = j.optString("status");
+        if ("committed".equals(status) || "rolledBack".equals(status)) { cleanup(c,j); return; }
         rollback(c,j);
     }
     private static File transaction(Context c, JSONObject j) throws IOException {
