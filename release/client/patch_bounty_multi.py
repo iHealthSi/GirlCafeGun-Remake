@@ -15,8 +15,16 @@ ActivitiesLogic.lua edits:
 - JoinRsp keeps the count the server answered; Pass repeats it (the server needs it only after a reconnect);
   UseEventKeySuccess counts that many keys as used.
 
-UI_ConFightBox.lua: bounty_multi_box.lua is appended. On a bounty level the box reads as a clear picker: title
-"Multi-Clear Fight", the header line "Power <cost of the chosen clears> / <Power owned>", "Max: N clears" (the
+Armed Survey Multi-Clear Fight (card gcg2#207): the same rule for the armed survey events (CoopClient, activity type
+17; Frost Camp is events 3 and 8). On a normal stage (LevelType 0 with a Power cost) the box's count goes to the
+server with Enter (LuaCall 336, nTimes); the server caps it by the Power, answers it in tbData.nTimes, and the one
+fight costs and pays that many clears (server/src/game-data/named-tower-data.ts coopMultiClear).
+- ActivitiesLogic.lua CanConFight: CoopClient is no longer a looping mode either.
+- CoopClientEvent.lua EnterTower sends nTimes = ActivitiesLogic:BountyRunTimes(): the count is used once, so
+  "Again" is one clear.
+
+UI_ConFightBox.lua: bounty_multi_box.lua is appended. On a bounty level and an armed survey normal stage the box
+reads as a clear picker: title "Multi-Clear Fight", the header line "Power <cost of the chosen clears> / <Power owned>", "Max: N clears" (the
 most the energy and keys allow, capped at the server's 99) or "Choose clears" with the count field, and the
 button "Fight xN". The line follows every change of choice, count or energy. A tower open puts the stock texts
 back (the box object is reused).
@@ -25,7 +33,17 @@ from pathlib import Path
 
 BOX_NAME = 'UI_ConFightBox.lua'
 BOX_MODULE = Path(__file__).with_name('bounty_multi_box.lua')
-LUA_NAMES = {'ActivitiesLogic.lua', BOX_NAME}
+COOP_NAME = 'CoopClientEvent.lua'
+LUA_NAMES = {'ActivitiesLogic.lua', BOX_NAME, COOP_NAME}
+
+# CoopMulti: an armed survey fight is not replayed either; one fight pays nTimes clears.
+COOP_LOOP_OLD = '        or nType == ActivitiesLogic.ActivityType.CoopClient\n'
+COOP_ENTER_OLD = ('    LuaCall:CallServer(LuaCall.CoopClient_EnterTower, {nType = self.ActivityType, nId = nId, '
+                  'nLevelId = tbLevelConfig.LevelId,  nFormationId = me.currentEquipSolutionId})\n')
+COOP_ENTER_NEW = ('    -- CoopMulti: nTimes = the Continuous Fight box count (used once, so "Again" is one clear).\n'
+                  '    LuaCall:CallServer(LuaCall.CoopClient_EnterTower, {nType = self.ActivityType, nId = nId, '
+                  'nLevelId = tbLevelConfig.LevelId,  nFormationId = me.currentEquipSolutionId, '
+                  'nTimes = ActivitiesLogic:BountyRunTimes()})\n')
 
 CAN_CON_FIGHT_OLD = (
     'function tbLogic:CanConFight(nType, levelConfig)\n'
@@ -77,7 +95,10 @@ def lua_script(name, source):
         assert 'BountyMulti' not in text, 'UI_ConFightBox.lua is already patched'
         assert text.count('function tbClass.UpdateEnergy()') == 1 and text.count('function tbClass:OnOpen(') == 1
         return (text.rstrip('\n') + '\n' + BOX_MODULE.read_text(encoding='utf8')).encode('utf8')
+    if name == COOP_NAME:
+        return replace_one(text, COOP_ENTER_OLD, COOP_ENTER_NEW).encode('utf8')
     text = replace_one(text, CAN_CON_FIGHT_OLD, CAN_CON_FIGHT_NEW)
+    text = replace_one(text, COOP_LOOP_OLD, '')
     text = replace_one(text, KEY_USED_OLD, KEY_USED_NEW)
     text = replace_one(text, JOIN_FUNCTION, RUN_TIMES + JOIN_FUNCTION)
     text = replace_one(text, JOIN_CALL_OLD, JOIN_CALL_NEW)
