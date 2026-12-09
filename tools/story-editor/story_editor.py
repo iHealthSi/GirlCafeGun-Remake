@@ -2483,6 +2483,18 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    def local_request(self):
+        """Host must name this server, and a browser Origin, when sent, too: a page on another site, a DNS name
+        rebound to 127.0.0.1 or a page of another local server cannot read the story data or change the edits."""
+        port = self.server.server_address[1]
+        hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
+        if port == 80:   # browsers leave the default port out of Host and Origin
+            hosts |= {"127.0.0.1", "localhost"}
+        if (self.headers.get("Host") or "") not in hosts:
+            return False
+        origin = self.headers.get("Origin")
+        return origin is None or origin in {"http://" + h for h in hosts}
+
     def send(self, code, body, ctype="application/json; charset=utf-8", cache=False):
         if not isinstance(body, (bytes, bytearray)):
             body = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -2494,6 +2506,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if not self.local_request():
+            return self.send(403, {"error": "not a local request"})
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         try:
@@ -2583,9 +2597,12 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
-            if self.headers.get("Origin") and urllib.parse.urlparse(self.headers["Origin"]).hostname not in ("127.0.0.1", "localhost"):
-                return self.send(403, {"error": "foreign origin"})
+            raw = self.rfile.read(n) if n > 0 else b""   # read before a refusal: Windows resets a socket with unread data
+            if not self.local_request():
+                return self.send(403, {"error": "not a local request"})
+            body = json.loads(raw.decode("utf-8")) if raw else {}
+            if not isinstance(body, dict):
+                return self.send(400, {"error": "the body must be a JSON object"})
             if u.path == "/api/save":
                 key = body.get("key")
                 if not isinstance(key, str) or not key:
