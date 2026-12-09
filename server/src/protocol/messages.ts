@@ -392,6 +392,19 @@ export function makePlayerUpdateNotification(player: Player): Buffer {
   ]);
 }
 
+/** Player data update types the client reads from PLAYER_UPDATE_NTF (pf 1029). */
+export const PLAYER_UPDATE_TYPE = {
+  LEVEL: 1,
+  EXP: 2,
+  /** me.headframe (sssj-new PlayerProgress.cs: type 5 = headframe). */
+  HEAD_FRAME: 5,
+} as const;
+
+/** One PLAYER_UPDATE_NTF pair: field 1 = update type, field 2 = new value. */
+export function makePlayerFieldUpdateNotification(type: number, value: number): Buffer {
+  return Buffer.concat([fieldVarint(1, type), fieldVarint(2, value)]);
+}
+
 export function makeLive2DEnableLevelNotification(level: number): Buffer {
   return fieldVarint(1, level);
 }

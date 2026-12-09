@@ -308,7 +308,9 @@ import {
   makeSettlementReply,
   makeTaskValueSync,
   makeVerifyResponse,
+  makePlayerFieldUpdateNotification,
   makePlayerUpdateNotification,
+  PLAYER_UPDATE_TYPE,
   parseRenameName,
   parseTaskChanges,
 } from "../protocol/messages.js";
@@ -2745,6 +2747,14 @@ export function createGatewayServer({
             return;
           }
           context.player = await players.setHeadFrame(context.account, id);
+          // The client keeps me.headframe from this push; ui_changeportrait.lua
+          // compares it before it sends, so without it the old frame stays
+          // until the next login.
+          send(
+            COMMAND.PLAYER_UPDATE_NTF,
+            0,
+            makePlayerFieldUpdateNotification(PLAYER_UPDATE_TYPE.HEAD_FRAME, id),
+          );
           send(
             COMMAND.NTF_S2C_CALL,
             0,
