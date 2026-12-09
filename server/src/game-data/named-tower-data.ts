@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import type { BaseAward } from "./chapter-config.js";
+import type { EventRecordsState } from "./event-records-data.js";
 import {
   int,
   numbers,
@@ -1265,6 +1266,8 @@ export interface NamedTowerState {
    * 3P9C story node: the Darwin opening is in both and pays once.
    */
   stories?: string[];
+  /** One record per event of the families that share one task record (event-records-data.ts). */
+  records?: EventRecordsState;
 }
 
 export function readNamedRun(

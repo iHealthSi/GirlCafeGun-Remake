@@ -64,6 +64,10 @@ import {
   LUA_COMMAND_COOP_FAIL,
   LUA_COMMAND_COOP_PASS,
 } from "../game-data/coop-solo-data.js";
+import {
+  EVENT_RECORDS_COMMAND,
+  isRecordFamily,
+} from "../game-data/event-records-data.js";
 import { getMomentDefinition } from "../game-data/moments-data.js";
 import { dailyPullMailAwards, type MailAction } from "../game-data/mail-data.js";
 import {
@@ -5595,6 +5599,44 @@ export function createGatewayServer({
             });
             return;
           }
+        }
+        if (luaCommand === EVENT_RECORDS_COMMAND) {
+          // The event list: select one event's record before it opens the event, list every record.
+          const wrapper = call!.parameters as Record<string, unknown>;
+          const tbParam =
+            typeof wrapper.tbParam === "object" && wrapper.tbParam !== null
+              ? (wrapper.tbParam as Record<string, unknown>)
+              : {};
+          const eventId = Number(tbParam.nId);
+          const select =
+            isRecordFamily(tbParam.sFamily) &&
+            Number.isSafeInteger(eventId) &&
+            eventId > 0
+              ? { family: tbParam.sFamily, eventId }
+              : undefined;
+          const result = await players.eventRecords(context.account, select);
+          context.player = result.player;
+          if (result.tasksChanged) sendTaskValues(0, result.player.taskValues);
+          logger.info("event_records", {
+            account: context.account,
+            family: select?.family,
+            id: select?.eventId,
+            changed: result.tasksChanged,
+          });
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: luaCommand,
+              tbParam: {
+                nRet: 0,
+                sFamily: select?.family ?? "",
+                nId: select?.eventId ?? 0,
+                tbRecords: result.records,
+              },
+            }),
+          );
+          return;
         }
         if (
           luaCommand === LUA_COMMAND_COOP_ENTER ||
