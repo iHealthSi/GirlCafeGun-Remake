@@ -209,20 +209,23 @@ describe("activity achievement progress", () => {
   });
 
   it("derives the secondary cards equipped in team 1 (type 59)", () => {
+    // FormationCommon: Secondarycard[1..3] are the sub cards; UsedCard is the card
+    // whose skill the slot uses (the main card or a sub card), not a sub card.
     const player = makePlayer({
       formations: [
         {
+          id: 2,
           fightCards: [
-            { mainCardGuid: 1, usedCardGuid: 2 },
-            { mainCardGuid: 3, usedCardGuid: 3 },
-            { mainCardGuid: 4, usedCardGuid: 0 },
-            { mainCardGuid: 5, usedCardGuid: 6 },
+            { mainCardGuid: 7, usedCardGuid: 8, secondaryCardGuids: [8, 11, 12] },
           ],
         },
         {
+          id: 1,
           fightCards: [
-            { mainCardGuid: 7, usedCardGuid: 8 },
-            { mainCardGuid: 9, usedCardGuid: 10 },
+            { mainCardGuid: 1, usedCardGuid: 1, secondaryCardGuids: [2, 0, 0] },
+            { mainCardGuid: 3, usedCardGuid: 3, secondaryCardGuids: [0, 0, 0] },
+            { mainCardGuid: 4, usedCardGuid: 0, secondaryCardGuids: [] },
+            { mainCardGuid: 5, usedCardGuid: 5, secondaryCardGuids: [6, 0, 0] },
           ],
         },
       ],

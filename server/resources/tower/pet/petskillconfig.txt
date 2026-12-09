@@ -1,0 +1,36 @@
+INT	STR	STR	STR	STR	INT	INT		
+SkillID	名字	注释	未解锁注释	Skill类型	关联类型，1是技能，2是buff	关联ID		
+Id	SkillName	Note	UnlockNote	SkillType	BindType	BindID		
+1				pet.SkillType1	1	18001		
+2				pet.SkillType1	1	18002		
+3				pet.SkillType1	1	18003		
+4	pet.SkillName4	pet.SkillDes4	pet.SkillDesTip4	pet.SkillType2	2	9		
+5	pet.SkillName5	pet.SkillDes5	pet.SkillDesTip5	pet.SkillType2	2	10		
+6				pet.SkillType3	1	18007		
+7				pet.SkillType3	1	18010		
+8				pet.SkillType3	1	18012		
+9				pet.SkillType4	1	18004		
+10				pet.SkillType4	1	18005		
+11				pet.SkillType4	1	18006		
+								
+21				pet.SkillType5	1	18021		
+23				pet.SkillType5	1	18023		
+24	pet.SkillName6	pet.SkillDes6	pet.SkillDesTip6	pet.SkillType6	2	35		
+25	pet.SkillName7	pet.SkillDes7	pet.SkillDesTip7	pet.SkillType6	2	36		
+26				pet.SkillType7	1	18024		
+27				pet.SkillType7	1	18025		
+28				pet.SkillType7	1	18026		
+29				pet.SkillType8	1	18027		
+30				pet.SkillType8	1	18028		
+								
+41				pet.SkillType9	1	18041		生命
+42				pet.SkillType9	1	18042		伤害
+43				pet.SkillType9	1	18043		防御
+44	pet.SkillName8	pet.SkillDes8	pet.SkillDesTip8	pet.SkillType10	2	89		代币加成
+45	pet.SkillName9	pet.SkillDes9	pet.SkillDesTip9	pet.SkillType10	2	90		积分加成
+46				pet.SkillType11	1	18051		烟花圈
+47				pet.SkillType11	1	18052		易伤
+48				pet.SkillType11	1	18050		回血
+49				pet.SkillType12	1	18044		抵御冰冻
+50				pet.SkillType12	1	18045		伤害增强
+51				pet.SkillType12	1	18046		冷却降低

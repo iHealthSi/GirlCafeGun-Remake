@@ -78,7 +78,7 @@ it("covers the exact eligible roster within 364 days even at the longest interva
     }
   }
   expect(observed).toEqual(new Set(expected));
-  expect([...observed].filter((key) => key.startsWith("1:"))).toHaveLength(222);
+  expect([...observed].filter((key) => key.startsWith("1:"))).toHaveLength(200);
   // 134 weapons less the 17 retired ones (GM Test Rifle 2-2-1000 and the 16 PvP weapons).
   expect([...observed].filter((key) => key.startsWith("2:"))).toHaveLength(117);
   expect(observed.has("2:2:1000:1")).toBe(false);
@@ -87,8 +87,9 @@ it("covers the exact eligible roster within 364 days even at the longest interva
   expect(observed.has("2:2:10001:1")).toBe(true);
   expect(observed.has("1:7:17:5")).toBe(false);
   expect(cards.rarityOf([1, 202, 1, 3])).toBe(3);
-  expect(rotation.cardRarityOf([1, 202, 1, 3])).toBe(3);
-  expect(rotation.cardRarityOf([1, 27, 1, 1])).toBe(4);
+  // Railgun girls are not in the weekly banner, so the rotation does not rate them.
+  expect(rotation.cardRarityOf([1, 202, 1, 3])).toBeNull();
+  expect(rotation.cardRarityOf([1, 27, 1, 1])).toBeNull(); // Neptune: custom girl, not in the banner
   expect(rotation.cardRarityOf([1, 7, 17, 5])).toBeNull();
   expect(rotation.at(epoch + 364 * day).manifest.character).toEqual(
     rotation.at(epoch).manifest.character,
@@ -119,12 +120,22 @@ it("covers the independent stock and custom catalogs in 182 days, excluding game
     if (row.changecard === "1") gameplay.add(row.cardgdpl!.replaceAll("-", ":"));
   }
   expect(gameplay.size).toBe(57);
+  // Cards with a source of their own never come from the weekly banner: custom
+  // girls, the Railgun collaboration (girls 201-204, pool 46 only), birthday
+  // outfits (Particular 22) and the bingo-only Star - Shi Wuxia.
+  const customGirls = new Set(customCardTemplates().map(({ gdpl }) => gdpl[1]));
+  const offBanner = (gdpl: readonly number[]) =>
+    customGirls.has(gdpl[1]!) ||
+    (gdpl[1]! >= 201 && gdpl[1]! <= 204) ||
+    gdpl[2] === 22 ||
+    gdpl.join(":") === "1:9:23:4";
   const expected = new Set(
     [...stock, ...customCardTemplates()]
+      .filter(({ gdpl }) => !offBanner(gdpl))
       .map(({ gdpl }) => gdpl.join(":"))
       .filter((key) => !gameplay.has(key)),
   );
-  expect(expected.size).toBe(222);
+  expect(expected.size).toBe(200);
   const rotation = GachaRotationCatalog.loadDefault(cards.get(1)!, weapons.get(1)!, 7);
   const observed = new Set<string>();
   for (let i = 0; i < GACHA_ROTATION_COHORTS; i++) {
@@ -161,7 +172,7 @@ it("keeps the slots of retired weapons, so only their own weeks change, and neve
   const retired = new Set(
     contents
       .split("\n")
-      .filter((row) => row.endsWith("\tretired"))
+      .filter((row) => row.startsWith("2\t") && row.endsWith("\tretired"))
       .map((row) => row.split("\t").slice(0, 4).join(":")),
   );
   // GM Test Rifle and the 16 loaner weapons of the PvP modes.
@@ -179,7 +190,7 @@ it("keeps the slots of retired weapons, so only their own weeks change, and neve
   );
   const now = new GachaRotationCatalog(contents, cards.get(1)!, weapons.get(1)!);
   const before = new GachaRotationCatalog(
-    contents.replaceAll("\tretired\n", "\t\n"),
+    contents.replace(/^(2\t[^\n]*)\tretired$/gm, "$1\t"),
     cards.get(1)!,
     weapons.get(1)!,
   );
@@ -214,6 +225,67 @@ it("keeps the slots of retired weapons, so only their own weeks change, and neve
     ]);
   }
   expect(legendaryWeeks).toEqual([3, 4, 7, 8, 9, 10, 19, 20, 22, 23, 24]);
+});
+
+it("keeps custom, Railgun, birthday and bingo cards out of the weekly banner while their slots stay, so only their own weeks change", async () => {
+  const contents = await readFile("resources/gacha/rotation-roster.txt", "utf8");
+  const key = (row: { gdpl: readonly number[] }) => row.gdpl.join(":");
+  const retired = new Set(
+    contents
+      .split("\n")
+      .filter((row) => row.startsWith("1\t") && row.endsWith("\tretired"))
+      .map((row) => row.split("\t").slice(0, 4).join(":")),
+  );
+  expect([...retired].sort()).toEqual(
+    [
+      "1:27:1:1", // Neptune, the custom girl
+      "1:201:1:4",
+      "1:202:1:3",
+      "1:203:1:4",
+      "1:204:1:3", // Railgun, pool 46 only
+      "1:9:23:4", // Star - Shi Wuxia, a bingo reward
+      ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map(
+        (girl) => `1:${girl}:22:4`, // birthday outfits
+      ),
+    ].sort(),
+  );
+  const now = new GachaRotationCatalog(contents, cards.get(1)!, weapons.get(1)!);
+  const before = new GachaRotationCatalog(
+    contents.replace(/^(1\t[^\n]*)\tretired$/gm, "$1\t"),
+    cards.get(1)!,
+    weapons.get(1)!,
+  );
+  const legendaryWeeks: number[] = [];
+  for (let week = 0; week < GACHA_ROTATION_COHORTS; week++) {
+    const at = epoch + week * 7 * day;
+    const after = now.at(at);
+    const old = before.at(at);
+    expect(after.manifest.weapon).toEqual(old.manifest.weapon);
+    expect(after.manifest.character!.rows.some((row) => retired.has(key(row)))).toBe(
+      false,
+    );
+    for (const tier of [1, 2, 3, 4]) {
+      const was = old.character!.normalCards.get(tier)!;
+      const is = after.character!.normalCards.get(tier)!;
+      const kept = was.filter((row) => !retired.has(key(row)));
+      if (kept.length === was.length) expect(is).toEqual(was);
+      else if (kept.length) expect(is).toEqual(kept);
+      else expect(is).toHaveLength(1); // a retired filler gives way to the next live card
+    }
+    const changed = old
+      .character!.normalCards.get(4)!
+      .some((row) => retired.has(key(row)));
+    if (changed) legendaryWeeks.push(week + 1);
+    // A week whose Legendary lineup changed earns its version-two box; the old box stays as it was.
+    expect(after.manifest.character!.selector!.gdpl).toEqual([
+      8,
+      10,
+      (changed ? 62001 : 61001) + week,
+      4,
+      1,
+    ]);
+  }
+  expect(legendaryWeeks).toEqual([2, 5, 6, 7, 8, 9, 10, 13, 14, 18, 20, 22, 24, 25]);
 });
 
 it("advances exactly at the server boundary and preserves the native pity and ten-pull hedge", () => {

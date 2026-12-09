@@ -115,11 +115,18 @@ GetActivityEnergySale` cuts 50% below commander level 35 (the support plan; only
   0 = unlimited": pools 1-7 move on to the next pool, pool 8 (Loop 0) clears in
   place and counts the resets, which `UI_Lottery` adds to the pool number in its
   title. Counting resets only for that pool is [INFER] from the title.
-- Server-wide awards (63): the client shows an award when
-  `floor(1000 * serverScore / allServiceScore) >= Score`, with `allServiceScore`
-  2000000000 (swimwear) or 200000000 (absorb peak). The server score is the
-  player's own score, so these awards stay out of reach, as on a server with no
-  other player.
+- "Overall strategy progression" and the server-wide awards (63): the client shows
+  `floor(100 * serverScore / allServiceScore)` %, gives the event buff
+  (`GetSwimwearEquipSkill`, `AllServiceBuffId`) that skill level, and shows an award when
+  `floor(1000 * serverScore / allServiceScore) >= Score`. The tables say `allServiceScore`
+  2000000000 (swimwear) or 200000000 (absorb peak), the target of a whole server: one
+  player stayed at 0%. Offline (our choice, card gcg2#200), 53 sends `nAllSwimServerScore`
+  = `progressTarget`, the score of the last personal award (30000 in both events), and
+  `nSwimServerScore` = the player's own score up to that target; 61 sends the same score
+  and 63 checks against the same target. The bar reaches 100% with the last personal
+  award; the four server-wide awards come at 7500, 15000, 22500 and 30000. The client
+  asks 61 after each clear (`release/client/patch_summer_towers.py`), so the bar and the
+  buff follow the score without a new 53.
 
 ## Event shops
 

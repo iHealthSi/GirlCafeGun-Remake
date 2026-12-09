@@ -29,6 +29,8 @@ export const COMMAND = Object.freeze({
   FORMATION_UPDATE_NTF: 1033,
   CHAPTER_UPDATE_NTF: 1034,
   PHONE_MSG_NTF: 1035,
+  // gsproto PetUpdateNtf (Game.PetMgr.PetDataUpdateNtf): the node towers' partners.
+  PET_UPDATE_NTF: 1063,
   LIVE2D_ENABLE_LEVEL_NTF: 1036,
   LIVE2D_HX_STATE_NTF: 1037,
   LV_FIRST_SNAP_REQ: 1038,

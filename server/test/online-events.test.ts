@@ -246,6 +246,7 @@ const clearStats = {
   fainted: 0,
   knockedDown: 0,
   dashes: 0,
+  revives: 0,
 };
 
 it("counts a Rescue Operation clear for the missions of its page", async () => {
@@ -321,6 +322,7 @@ it("counts a no-faint, no-knockdown, time-limit or no-dash clear only when its s
     fainted: 0,
     knockedDown: 0,
     dashes: 0,
+    revives: 0,
     rescue: null,
   };
   expect(onlineClearIncrement(config(131, [1, 3, 1]), clear)).toBe(1);
@@ -347,7 +349,25 @@ it("counts a no-faint, no-knockdown, time-limit or no-dash clear only when its s
       dashes: 3,
     }),
   ).toBe(0);
-  for (const type of [126, 127, 128, 129, 133, 140, 141, 144, 163, 165, 255, 257]) {
+  expect(onlineClearIncrement(config(921, [1]), clear)).toBe(0);
+  expect(onlineClearIncrement(config(921, [1]), { ...clear, revives: 1 })).toBe(1);
+  // 140 is the Earth Coin revive: the free solo revive stands in, as for 921.
+  expect(onlineClearIncrement(config(140, [1]), clear)).toBe(0);
+  expect(onlineClearIncrement(config(140, [1]), { ...clear, revives: 1 })).toBe(1);
+  // 165 no shield broken (breakDown) on that difficulty or above.
+  expect(onlineClearIncrement(config(165, [1, 3, 1]), clear)).toBe(1);
+  expect(
+    onlineClearIncrement(config(165, [1, 3, 1]), { ...clear, knockedDown: 1 }),
+  ).toBe(0);
+  expect(onlineClearIncrement(config(165, [1, 4, 1]), clear)).toBe(0);
+  // 255 / 257 "with N non-friend players": every clear of the node or node type (house rule).
+  const rescued = { ...clear, rescue: { node: 4, type: 3 } };
+  expect(onlineClearIncrement(config(255, [5, 4]), rescued)).toBe(1);
+  expect(onlineClearIncrement(config(255, [5, 5]), rescued)).toBe(0);
+  expect(onlineClearIncrement(config(257, [5, 3]), rescued)).toBe(1);
+  expect(onlineClearIncrement(config(257, [5, 2]), rescued)).toBe(0);
+  // 127 (event points) is raised to the score by countOnlineEventMissions, not counted per clear.
+  for (const type of [126, 127, 128, 129, 133, 141, 144, 163]) {
     expect(onlineClearIncrement(config(type, [1, 2, 1]), clear)).toBe(0);
   }
 });

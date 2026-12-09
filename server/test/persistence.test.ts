@@ -100,6 +100,10 @@ it("persists player and task changes atomically", async () => {
       "4131769": 1,
       "4849665": 1,
       "4457449": 1,
+      // The node towers' partners (tower-pet-data.ts): task 30/tower holds the pet guid, 30000 + PetId.
+      [String((30 << 16) | 3)]: 30001,
+      [String((30 << 16) | 7)]: 30002,
+      [String((30 << 16) | 11)]: 30003,
       "1507329": 256,
       "1507330": 256,
       "1507331": 256,
@@ -142,6 +146,16 @@ it("persists player and task changes atomically", async () => {
                 )),
           )
           .map(({ id }) => [String((ACHIEVEMENT_TASK_GROUP << 16) | id), 2]),
+      ),
+      // Girls met (type 21) and the team power (type 102) of the starting team.
+      ...Object.fromEntries(
+        ActivityAchievementCatalog.loadDefault()
+          .achievements(ACHIEVEMENT_TASK_GROUP)
+          .filter(({ type }) => type === 21 || type === 102)
+          .map(({ id, type }) => [
+            String((ACHIEVEMENT_TASK_GROUP << 16) | id),
+            (type === 21 ? player.girls.length : player.fightPower) * 2,
+          ]),
       ),
       // Main-screen themes 1-5 have no unlock item; every player owns them.
       ...Object.fromEntries(

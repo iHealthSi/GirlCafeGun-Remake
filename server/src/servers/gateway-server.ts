@@ -94,6 +94,7 @@ import {
   eventTowerErrorReply,
   parseEventTowerCall,
 } from "../game-data/event-tower-data.js";
+import { TowerPetCatalog, parseTowerPetCall } from "../game-data/tower-pet-data.js";
 import {
   AnniversaryCatalog,
   anniversaryErrorReply,
@@ -298,6 +299,7 @@ import {
   makeMoneyUpdateNotification,
   makePhoneMessageNotification,
   DO_SETTLE_COMMAND,
+  makeTowerPetUpdateNotification,
   makeServerLuaCall,
   makeSettlementReply,
   makeTaskValueSync,
@@ -1067,6 +1069,10 @@ export function createGatewayServer({
     logger.warn("event_tower.tables_unavailable", {
       message: String(EventTowerCatalog.loadError),
     });
+  if (!TowerPetCatalog.tryLoadDefault())
+    logger.warn("tower_pet.tables_unavailable", {
+      message: String(TowerPetCatalog.loadError),
+    });
   if (!NamedTowerCatalog.tryLoadDefault())
     logger.warn("named_tower.tables_unavailable", {
       message: String(NamedTowerCatalog.loadError),
@@ -1316,11 +1322,14 @@ export function createGatewayServer({
 
     /** Club missions 50008/50009: kill counts of a stage or bounty result. */
     async function syncClubBattle(parameters: Record<string, unknown>): Promise<void> {
-      const player = await players.recordClubBattle(
-        context.account,
-        Number(parameters.totalkillMonster) || 0,
-        Number(parameters.killElite) || 0,
-      );
+      // The achievement missions count the same fight stats (kills, shields, streak).
+      const counted = await players.recordBattleStats(context.account, parameters);
+      const player =
+        (await players.recordClubBattle(
+          context.account,
+          Number(parameters.totalkillMonster) || 0,
+          Number(parameters.killElite) || 0,
+        )) ?? counted;
       if (!player) return;
       context.player = player;
       sendTaskValues(0, player.taskValues);
@@ -4225,6 +4234,8 @@ export function createGatewayServer({
               send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
             }
             sendGirlUpdates(result.updatedGirls);
+            // The decompose missions (type 55) moved.
+            sendTaskValues(0, result.player.taskValues);
             send(
               COMMAND.NTF_S2C_CALL,
               0,
@@ -5288,6 +5299,51 @@ export function createGatewayServer({
           }
           return;
         }
+        // 190 to 193: the node towers' partner (No.7). Items, task values and the reply go out
+        // first (AddExpRes re-reads the item counts), then the changed pet in PetUpdateNtf.
+        const towerPet =
+          call?.method === "LuaCall" && TowerPetCatalog.tryLoadDefault()
+            ? parseTowerPetCall(call.parameters)
+            : null;
+        if (towerPet) {
+          const result = await players.handleTowerPetRequest(context.account, towerPet);
+          context.player = result.player;
+          if (result.updatedItems.length > 0)
+            send(
+              COMMAND.ITEM_UPDATE_NTF,
+              0,
+              makeItemUpdateNotification(result.updatedItems),
+            );
+          if (result.taskValuesChanged)
+            send(
+              COMMAND.TASK_VALUE_RSP,
+              0,
+              makeTaskValueSync(result.player.taskValues),
+            );
+          if (result.response !== null)
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: towerPet.command,
+                tbParam: result.response,
+              }),
+            );
+          if (result.updatedPets.length > 0)
+            send(
+              COMMAND.PET_UPDATE_NTF,
+              0,
+              makeTowerPetUpdateNotification(result.updatedPets),
+            );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            method: "LuaCall",
+            command: towerPet.command,
+            feature: "tower.pet",
+          });
+          return;
+        }
         const eventTower =
           call?.method === "LuaCall" ? parseEventTowerCall(call.parameters) : null;
         if (eventTower) {
@@ -5617,6 +5673,7 @@ export function createGatewayServer({
               fainted: count(killed.playerDeath),
               knockedDown: count(killed.breakDown),
               dashes: count(killed.moveSkillCount),
+              revives: Math.min(1, count(tbParam.nRevive)),
             },
           );
           context.player = result.player;
@@ -5957,6 +6014,9 @@ export function createGatewayServer({
                 (Number(bountyCall.parameters.totalkillMonster) || 0) * active.run.runs,
               killElite:
                 (Number(bountyCall.parameters.killElite) || 0) * active.run.runs,
+              killBoss: (Number(bountyCall.parameters.killBoss) || 0) * active.run.runs,
+              breakDown:
+                (Number(bountyCall.parameters.breakDown) || 0) * active.run.runs,
             });
           } catch (error) {
             if (error instanceof InsufficientVigourError) {

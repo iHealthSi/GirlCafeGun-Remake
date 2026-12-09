@@ -43,6 +43,8 @@ import test_dress_labels
 import test_data_drill
 import test_team_duplicate_guard
 import test_girl_trial
+import test_guide_teacher
+import test_summer_towers
 import test_exterior_hints
 import test_fight_portraits
 import test_team_names
@@ -104,6 +106,8 @@ def main():
         proofs['girlTrialBehavior']=test_girl_trial.run_bundle(changed['lua.u'],apk.read('assets/lua.u'),apk.read('assets/setting.u'))
         proofs['exteriorHintsBehavior']=test_exterior_hints.run_bundle(changed['lua.u'])
         proofs['fightPortraitsBehavior']=test_fight_portraits.run_bundle(changed['lua.u'])
+        proofs['guideTeacherBehavior']=test_guide_teacher.run_bundle(changed['lua.u'])
+        proofs['summerTowersBehavior']=test_summer_towers.run_bundle(changed['lua.u'])
         proofs['teamNamesBehavior']=test_team_names.run_bundle(changed['lua.u'])
         changed['setting.u'],plain,proofs['settings']=patch_settings.build(apk.read('assets/setting.u'))
         proofs['coopSoloSettings']=test_coop_solo.check_settings(apk.read('assets/setting.u'),changed['setting.u'])

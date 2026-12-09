@@ -11,6 +11,26 @@ comes from the saved player state for eleven condition types and from counters
 for eight more. The other conditions of the shown pages stay at their stored
 value, so their Claim buttons do not appear (see Known gaps).
 
+2026-12-09 (gcg2#199): an audit of the 172 pages with achievements found about
+50 condition types with no progress source. Most are counted now:
+
+- `mission.counted` (domain event): the actions add to counters named by
+  `missionCounterKey` from the row's `AchieveType.txt` parameters (types 20, 23,
+  28, 41, 55, 96-99, 104, 107, 108, 112-115, 127, 138, 140, 146, 161, 162, 202,
+  203, 217, 218, 231-233, 261). `missionLimitCounts` fills the keys of the
+  types whose row holds a limit (232, 233).
+- `tower.cleared` now carries the tower id (the "period" of the parameters),
+  the level, Act or SP, and the kill block (kills, deaths, dashes, time);
+  `towerClearIncrement` answers 65, 101, 110, 138, 181, 192, 200, 219, 222, 223.
+- State: 9 (listed achievements done), 21, 33 (best streak, kept in
+  `missionCounters`), 45 (items held, or gained since this version:
+  `recordItemGain` in every grant path), 102, 160, 198, 199. Type 59 counts the
+  sub cards (`Secondarycard`) of team 1; it counted `UsedCard` before.
+- Online event pages: 127 (the event score), 140, 165, 255 and 257 (house rule:
+  nobody joins offline, so every clear of the stage counts).
+- The daily missions of every page (`ActivityTemplate5.DailyAchievementList`)
+  reset at 04:00 Shanghai time (`reconcileEventPageDailies`, also at a claim).
+
 ## Client contract
 
 Source: `NormalActivityConfig.lua`, `UI_NormalActivity.lua`,
@@ -307,14 +327,19 @@ Counters added for the boards (sources: the GCG2-Offline C# build,
 
 ## Known gaps
 
-- Types 41, 104, 107, 109, 171, 193, 195-199 and 230 of the shown pages
-  have no progress source. They belong to features this server does not have:
-  41 (card skill upgrades), 104 (co-op stages), 107 (club
-  tasks), 109 (friend support), 171 (card remodel), 193 and 230 (sync rate) and
-  195-199 (parts and modules).
+- Type 111 reads `towerPets` (gcg2-tower-pets) and stays at its stored value
+  without it. Types 171 (card syncing, `Card_Refit` LuaCall 8), 193 and 230 (sync rate),
+  and 195-197 (weapon parts, LuaCall 351/352)
+  have no progress source: this server does not serve those features.
+- 3P9C types 126, 128, 129, 133, 141, 144 and 163 need fight stats that the
+  solo co-op settlement (LuaCall 9602) does not send.
+- Type 200 kind 1 ("Hard or above") counts any Armed Survey stage within the
+  time: the survey levels have no difficulty [INFER]. Kind 2 reads the stage as
+  LevelId - 1 [INFER].
 - Furniture bought before type 137 was counted is not recovered. Comfort is
   derived, so a cafe built before is credited at the next login.
 - Counters start at this version. Progress made before it is not recovered.
+  Type 45 also reads the items held now, so it is partly recovered.
 - Page 16 awards (`14-1-4-1`) are paid as coffee coins by an inferred rule, see
   Awards.
 - Stacks of auto-use items that an older build put into a save are not
@@ -326,8 +351,9 @@ Counters added for the boards (sources: the GCG2-Offline C# build,
 - Co-op solo, Girl Trial and club boss fights do not count for types 103 and 147. War Chess boss fights send no `tower.cleared`.
 - Tap on a cell of activity 20 (`bClickTarget`) is only logged
   (`activity.board.cell_tap`); the client writes task group 27 itself.
-- The achievement panel (`Achievement.txt`, 1451 rows) has the claim handler
-  only. Nothing projects progress into task group 6.
+- The achievement panel (`Achievement.txt`, 1451 rows) gets the same derived
+  and counted types as the pages; its other types (shop buys, daily missions,
+  friends, mercenaries and more) stay at 0.
 - `preMissionId`, `level` and `ChapterLimit` of an achievement are not checked;
   the client hides such rows by itself.
 - Activity 25 (growth fund, ended) is not tied to the fund purchase flag (task

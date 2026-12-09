@@ -16,7 +16,20 @@ the area key '角色试练' that UI_Player checks: with any other value the top 
 UI_LevelInfoNew.lua (the stage page) gets one branch: goal 34 of the trial table holds the status only (stage 1,
 "34 | 1"), but the text stargolddes.34 also wants a count, so string.format raised on goal 4 and goals 4-6 of the page
 kept their placeholder text. With no count the page writes stargolddes.34_1 ("Receive no <status> status"), as
-GetStarGoalText of Lib.lua does for a count of 0.
+GetStarGoalText of Lib.lua does for a count of 0. UI_MissionPause.lua (the pause menu of a trial fight,
+UpdateStarGold_GirlTest) has the same goal text code and gets the same branch.
+
+UI_MissionSuccess.lua (the result page of a trial fight: activity.lua OnPass opens it with type 5) runs GirlTestShow.
+Its goal texts call GetStarGoalText(type, table.unpack(param)), which raised on that goal too (Lib.lua passes the
+missing count to stargolddes.34). The stage clear, LuaCall 203 (stage cleared, first-clear prize, the goal digits),
+is the last line of GirlTestShow, so it was never sent: no stage was stored as cleared, no star counted, no prize
+paid, and the star reward page had 0 stars. The goal text gets the 34_1 branch, and GirlTestShow becomes a wrapper:
+the stock page runs in pcall as GirlTestShowStock; when it stops before its call, the wrapper sends 203 itself (the
+goal digits of GirlTestLogic:GetGoldResult), shows the "tap to continue" hint so the page can be closed, and reports
+the error to the phone's server log (LuaCall 9605, logged as lua.unhandled with sWhere 'girl trial result').
+
+The screen's Back button (girl_trial.lua): uiconfig.txt puts UI_GirlTest (layer 101) over UI_Player (99), the top bar
+with Back and Home, and UI.Open sets the canvas order to the layer; OnOpen sets it to 82 (UI_FightMode's layer).
 
 build_settings (setting.u): the map rows 10001-10005 of the trial name the scenes GirlTest1_1..GirlTest1_5, which
 no scene list of the release has (map/scenepath.txt, bundlescene.txt; no ssc_girltest*.u in version.data, nor in
@@ -30,7 +43,7 @@ Tower_21_4). Only the scene field of these five rows changes.
 import copy
 from pathlib import Path
 
-LUA_NAMES = {'UI_GirlTest.lua', 'UI_LevelInfoNew.lua'}
+LUA_NAMES = {'UI_GirlTest.lua', 'UI_LevelInfoNew.lua', 'UI_MissionSuccess.lua', 'UI_MissionPause.lua'}
 MODULE = Path(__file__).with_name('girl_trial.lua')
 STOCK_MARKER = "UI.Register('UI_GirlTest')"
 STOCK_NODE = 'Right/ImageGirl'
@@ -46,6 +59,41 @@ STAGE_PAGE_ANCHOR = (
 STAGE_PAGE_BRANCH = (
     "        elseif type == 34 and tbParam[2] == nil then -- release recipe patch_girl_trial.py: goal 34 with no count\n"
     "            star_text.text = Text('stargolddes.34_1', Game.LevelAchieve.CheckSpecialState(tbParam[1]))\n")
+# UI_MissionPause:UpdateStarGold_GirlTest has the same last two branches as the stage page.
+GOAL_TEXT_PAGES = {'UI_LevelInfoNew.lua', 'UI_MissionPause.lua'}
+
+# UI_MissionSuccess:GirlTestShow (the result page of a trial fight).
+RESULT_GOAL_ANCHOR = (
+    "        else\n"
+    "            star_text.text = GetStarGoalText(type, table.unpack(tbParam));\n")
+RESULT_HEAD = "function tbClass:GirlTestShow()\n"
+RESULT_CALL = ("    LuaCall:CallServer(LuaCall.GirlTest_LevelPass, {levelID = level_ID, passType = 1,"
+               "info = tb_GoldResult });\nend\n")
+RESULT_WRAPPER = '''\
+-- release recipe patch_girl_trial.py: the stage clear (LuaCall 203) no longer depends on the result page. The stock
+-- page (GirlTestShowStock below) sends it on its last line; a goal text that raised before it stored no clear, no
+-- star and no first-clear prize. When the page stops before its call, the call goes out here, the page can be
+-- closed, and the error goes to the phone's server log (LuaCall 9605, logged as lua.unhandled).
+function tbClass:GirlTestShow()
+    self.GirlTest_Sent = false
+    local ok, err = pcall(self.GirlTestShowStock, self)
+    if ok then return end
+    if not self.GirlTest_Sent then
+        self.GirlTest_Sent = true
+        local okGold, info = pcall(GirlTestLogic.GetGoldResult, GirlTestLogic)
+        LuaCall:CallServer(LuaCall.GirlTest_LevelPass, { levelID = Game.EquipManagerLocal.GetLevel(), passType = 1,
+            info = okGold and info or 'NULL' })
+    end
+    pcall(self.ShowObjOk, self, true)
+    pcall(LuaCall.CallServer, LuaCall, 9605, { sWhere = 'girl trial result', sState = tostring(err) })
+end
+
+'''
+
+
+def replace_one(text, old, new, name):
+    assert text.count(old) == 1, name + ': not the stock script: ' + old[:80]
+    return text.replace(old, new)
 
 MAP_TABLE = 'map'
 # map row -> (scene of the release table, scene its prefab fits)
@@ -62,11 +110,16 @@ def lua_script(name, source):
     assert name in LUA_NAMES, name
     text = source.decode('utf8').replace('\r\n', '\n')
     assert PATCHED_MARKER not in text, name + ' is already patched'
-    if name == 'UI_LevelInfoNew.lua':
-        assert text.count(STAGE_PAGE_ANCHOR) == 1, name + ': the goal text of Update_GirlTest is not the stock one'
+    if name in GOAL_TEXT_PAGES:
+        assert text.count(STAGE_PAGE_ANCHOR) == 1, name + ': the goal text of the trial is not the stock one'
         head, tail = text.split(STAGE_PAGE_ANCHOR)
         cut = STAGE_PAGE_ANCHOR.index('        else\n')
         return (head + STAGE_PAGE_ANCHOR[:cut] + STAGE_PAGE_BRANCH + STAGE_PAGE_ANCHOR[cut:] + tail).encode('utf8')
+    if name == 'UI_MissionSuccess.lua':
+        text = replace_one(text, RESULT_GOAL_ANCHOR, STAGE_PAGE_BRANCH + RESULT_GOAL_ANCHOR, name)
+        text = replace_one(text, RESULT_HEAD, RESULT_WRAPPER + "function tbClass:GirlTestShowStock()\n", name)
+        text = replace_one(text, RESULT_CALL, "    self.GirlTest_Sent = true\n" + RESULT_CALL, name)
+        return text.encode('utf8')
     assert STOCK_MARKER in text and STOCK_NODE in text, name + ' is not the stock script'
     return MODULE.read_text(encoding='utf8').encode('utf8')
 
