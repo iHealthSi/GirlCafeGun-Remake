@@ -508,7 +508,12 @@ describe("game protocol", () => {
         const skill = decodeFields(value as Buffer);
         return [firstNumber(skill, 1), firstNumber(skill, 2), firstNumber(skill, 3)];
       });
-    expect(skills).toEqual([[40239, 4, 2]]);
+    // Calibration slots follow the fixed passive (weapon-calibration-data.ts).
+    expect(skills).toEqual([
+      [40239, 4, 2],
+      [50541, 1, 2],
+      [50542, 1, 2],
+    ]);
   });
 
   it("encodes a FormationInfoUpdateNtf", () => {
