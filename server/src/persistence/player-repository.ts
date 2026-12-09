@@ -65,6 +65,7 @@ import {
 } from "../game-data/card-skill-data.js";
 import { CharacterCardCatalog } from "../game-data/character-card-template-data.js";
 import {
+  addMergedAward,
   BOUNTY_DAILY_REWARD_COUNT,
   bountyOperationalDate,
   effectiveBountyEnergyCost,
@@ -198,7 +199,9 @@ import {
   CHESS_TEAM_FORMATION,
   MUSIC_GAME_TASK,
   BUFF_TASK,
+  COOP_MAX_CLEARS,
   COOP_TASK,
+  coopMultiClear,
   LINKAGE_TASK,
   MICRO_DIFF_MAX,
   MICRO_TASK,
@@ -2297,6 +2300,49 @@ function reconcileGirlAppearanceState(
   return { updatedGirlIds, tasksChanged };
 }
 
+/** Several clears in a row as one update: from the first clear's start to the last clear's end. */
+function mergeExperienceUpdates(
+  updates: readonly PlayerExperienceUpdate[],
+): PlayerExperienceUpdate {
+  const first = updates[0]!;
+  const last = updates.at(-1)!;
+  return {
+    previousLevel: first.previousLevel,
+    previousExperience: first.previousExperience,
+    addedExperience: updates.reduce((sum, u) => sum + u.addedExperience, 0),
+    level: last.level,
+    experience: last.experience,
+    levelsGained: updates.reduce((sum, u) => sum + u.levelsGained, 0),
+    vigourRecovery: updates.reduce((sum, u) => sum + u.vigourRecovery, 0),
+  };
+}
+
+/**
+ * Armed survey Multi-Clear Fight: how many of the requested clears the Power pays, each at the player's
+ * level of that clear, its exp counted (a level-up refills Power), as affordableBountyRuns.
+ */
+function affordableCoopClears(
+  player: Player,
+  level: NamedLevel,
+  requested: number,
+): number {
+  let clears = 0,
+    currentLevel = player.level,
+    experience = player.exp,
+    left = towerVigour(player);
+  while (clears < requested) {
+    const cost = levelEnergyCost(currentLevel, level.cost);
+    if (left < cost) break;
+    left -= cost;
+    const next = addPlayerExperience(currentLevel, experience, level.masterExp);
+    currentLevel = next.level;
+    experience = next.experience;
+    left += next.vigourRecovery;
+    clears += 1;
+  }
+  return clears;
+}
+
 function applyPlayerExperience(
   player: Player,
   addedExperience: number,
@@ -3714,7 +3760,11 @@ function towerAwardRows(awards: readonly (readonly number[])[]): number[][] {
  * discount of the Animalize/Eighth towers comes off (`buffSale`).
  */
 function towerEnergyCost(player: Player, cost: number, buffSale = 0): number {
-  const sale = player.level < 35 ? 0.5 : 0;
+  return levelEnergyCost(player.level, cost, buffSale);
+}
+
+function levelEnergyCost(playerLevel: number, cost: number, buffSale = 0): number {
+  const sale = playerLevel < 35 ? 0.5 : 0;
   return Math.max(0, Math.ceil(cost - cost * sale) - buffSale);
 }
 
@@ -5532,6 +5582,16 @@ function applyNamedTowerRequest(
               : family.activityType
             : (whole(request.body[field]) ?? (field === "nodeId" ? request.node : 0));
       }
+      if (coopMultiClear(family.key, level)) {
+        // Multi-Clear Fight: nTimes is the Continuous Fight box count; the Power caps it.
+        const requested = Math.max(
+          1,
+          Math.min(COOP_MAX_CLEARS, whole(request.body.nTimes) ?? 1),
+        );
+        const times = Math.max(1, affordableCoopClears(player, level, requested));
+        state.run!.times = times;
+        data.nTimes = times;
+      }
       outcome.response = { tbData: data, tbDrop: [], tbDropItems: [] };
       return outcome;
     }
@@ -5561,8 +5621,25 @@ function applyNamedTowerRequest(
       const counted = missionCounted(family, level);
       if (counted) refreshMissions(player);
       const wallet = walletSnapshot(player);
-      const cost = level.type === 2 ? 0 : towerEnergyCost(player, level.cost);
-      spendTowerVigour(player, cost, outcome, true);
+      // Multi-Clear Fight (coopMultiClear): this one fight pays the clears Enter answered.
+      const times = coopMultiClear(family.key, level)
+        ? Math.max(1, Math.min(COOP_MAX_CLEARS, run.times ?? 1))
+        : 1;
+      let cost = 0;
+      const multiExperience: PlayerExperienceUpdate[] = [];
+      if (times > 1) {
+        // Each clear costs the Power of the player's level at that time; its exp may level up and refill
+        // Power, as Enter counted (affordableCoopClears) and the bounty charges.
+        for (let clear = 0; clear < times; clear += 1) {
+          const clearCost = towerEnergyCost(player, level.cost);
+          spendTowerVigour(player, clearCost, outcome, true);
+          cost += clearCost;
+          multiExperience.push(applyPlayerExperience(player, level.masterExp));
+        }
+      } else {
+        cost = level.type === 2 ? 0 : towerEnergyCost(player, level.cost);
+        spendTowerVigour(player, cost, outcome, true);
+      }
       if (level.otherCost) {
         const wallet = player.money.find(({ id }) => id === level.otherCost!.moneyId);
         if (!wallet || wallet.count < level.otherCost.count)
@@ -5581,21 +5658,31 @@ function applyNamedTowerRequest(
         run.id,
       );
       if (interest) awards.push(...interestScoreAwards(level, score));
+      if (times > 1) {
+        // The other clears roll as single fights would; the first clear award comes once.
+        const merged: Award[] = [];
+        for (const award of awards) addMergedAward(merged, award as Award);
+        for (let clear = 1; clear < times; clear += 1)
+          for (const award of rollTowerAwards(level, false, `${run.id}:${clear}`))
+            addMergedAward(merged, award);
+        awards.splice(0, awards.length, ...merged);
+      }
       grantTowerAwards(player, awards, outcome);
       const bit = family.recordBit(level);
       setTowerTask(
         player,
         family.group,
         family.recordKey(level),
-        bit >= 0 ? (before | (1 << bit)) >>> 0 : before + 1,
+        bit >= 0 ? (before | (1 << bit)) >>> 0 : before + times,
       );
 
       const reply: Record<string, unknown> = {
-        nMasterExp: level.masterExp,
+        nMasterExp: level.masterExp * times,
         nCardExp: level.cardExp,
         newGoalIds: [] as number[],
         isPass: true,
       };
+      if (coopMultiClear(family.key, level)) reply.nTimes = times;
 
       switch (family.key) {
         case "micro": {
@@ -5752,7 +5839,10 @@ function applyNamedTowerRequest(
         refreshMissions(player);
       }
 
-      if (level.masterExp > 0) {
+      if (multiExperience.length > 0) {
+        outcome.experience = mergeExperienceUpdates(multiExperience);
+        if (outcome.experience.vigourRecovery > 0) outcome.moneyIds.add(MONEY_VIGOUR);
+      } else if (level.masterExp > 0) {
         outcome.experience = applyPlayerExperience(player, level.masterExp);
         if (outcome.experience.vigourRecovery > 0) outcome.moneyIds.add(MONEY_VIGOUR);
       }
@@ -5762,29 +5852,31 @@ function applyNamedTowerRequest(
         // A coop SP boss level (type 3) is also sent after a loss
         // (CoopClientEvent:FailTower): no level, time or stats for the missions then.
         const lost = family.key === "coop" && level.type === 3;
-        towerCleared(
-          player,
-          outcome,
-          run,
-          lost
-            ? { period: level.tower }
-            : {
-                period: level.tower,
-                levelId: level.levelId,
-                sp: towerLevelSp(level.type),
-                kill,
-                ...(seconds > 0 ? { seconds } : {}),
-              },
-        );
+        // A Multi-Clear Fight counts as `times` clears of this fight for the missions.
+        for (let clear = 0; clear < times; clear += 1)
+          towerCleared(
+            player,
+            outcome,
+            run,
+            lost
+              ? { period: level.tower }
+              : {
+                  period: level.tower,
+                  levelId: level.levelId,
+                  sp: towerLevelSp(level.type),
+                  kill,
+                  ...(seconds > 0 ? { seconds } : {}),
+                },
+          );
         const counts: Record<string, number> = {};
         if (family.key === "coop" && level.type !== 3) {
           // An Armed Survey stage is a co-op battle (type 104). Its SP boss level (type 3)
           // is also sent after a loss (CoopClientEvent:FailTower), so it does not count.
-          counts["104"] = 1;
+          counts["104"] = times;
         }
         if (family.key === "coop" && !lost)
           // Enemies defeated in one survey (type 202 [count, period]).
-          counts[`202:${level.tower}`] = whole(kill?.totalkillMonster) ?? 0;
+          counts[`202:${level.tower}`] = (whole(kill?.totalkillMonster) ?? 0) * times;
         if (family.key === "mix" && (level.type === 1 || level.type === 3))
           // [INFER] House rule as for 134: the secret stage "with N managers online"
           // (type 218) counts every clear, nobody joins offline.
@@ -14367,20 +14459,7 @@ export class PlayerRepository {
         ? raiseCardSync(player.inventory, promiseFight.cardGuids, energyCost)
         : [];
       for (const guid of syncedGuids) updatedItemGuids.add(guid);
-      const firstUpdate = experienceUpdates[0]!;
-      const lastUpdate = experienceUpdates.at(-1)!;
-      const runExperience: PlayerExperienceUpdate = {
-        previousLevel: firstUpdate.previousLevel,
-        previousExperience: firstUpdate.previousExperience,
-        addedExperience: experienceUpdates.reduce(
-          (sum, u) => sum + u.addedExperience,
-          0,
-        ),
-        level: lastUpdate.level,
-        experience: lastUpdate.experience,
-        levelsGained: experienceUpdates.reduce((sum, u) => sum + u.levelsGained, 0),
-        vigourRecovery: experienceUpdates.reduce((sum, u) => sum + u.vigourRecovery, 0),
-      };
+      const runExperience = mergeExperienceUpdates(experienceUpdates);
 
       if (keyItem) {
         const [genre, detail, particular, templateLevel, keyCount] = keyItem;

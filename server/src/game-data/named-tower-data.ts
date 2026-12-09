@@ -207,6 +207,17 @@ export interface NamedFamily {
 export const MICRO_DIFF_MAX = 5;
 export const MICRO_TASK = { pass: 100, score: 200, goals: 300, story: 403 } as const;
 export const COOP_TASK = { maxScore: 5, pass: 10 } as const;
+/** The most clears one Multi-Clear Fight pays, as the bounty's BOUNTY_MAX_RUNS. */
+export const COOP_MAX_CLEARS = 99;
+
+/**
+ * Armed Survey Multi-Clear Fight (house rule of this build, card gcg2#207, as the bounty's gcg2#123): a
+ * normal stage (LevelType 0) that costs Power and no event currency may pay several clears in one fight.
+ * Frost Camp is events 3 and 8 (UI_CoopEventWhite2); the rule holds for every armed survey event.
+ */
+export function coopMultiClear(family: NamedFamilyKey, level: NamedLevel): boolean {
+  return family === "coop" && level.type === 0 && level.cost > 0 && !level.otherCost;
+}
 export const MIX_TASK = { currentId: 1001, nodes: 1002 } as const;
 export const BUFF_TASK = {
   total: 5008,
@@ -1255,6 +1266,8 @@ export interface NamedTowerRunState {
    * until 339 settles them (once).
    */
   sp?: { kills: number; payout: BaseAward | null; settled: boolean };
+  /** Armed survey Multi-Clear Fight: the clears this fight pays (coopMultiClear); 1 when absent. */
+  times?: number;
 }
 
 export interface NamedTowerState {

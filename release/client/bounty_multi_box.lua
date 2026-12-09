@@ -3,7 +3,8 @@
 -- On a bounty level this box sets how many clears ONE fight pays: the fight is played once and the server
 -- charges and pays that many clears. The texts say so: title, the Power line (Power for the chosen clears /
 -- Power owned), both choices and the button. The box is reused for the towers, so a tower open puts the stock
--- texts back.
+-- texts back. Armed survey normal stages (card gcg2#207, Frost Camp and the other CoopClient events) use the
+-- same picker: patch_bounty_multi.py sends the count with their Enter too.
 local BOUNTY_MULTI_MAX = 99 -- the server's cap (server/src/game-data/bounty-data.ts BOUNTY_MAX_RUNS)
 local BOUNTY_MULTI_TEXTS = {
     title = 'PanelClubChange/ImgBG/ImgTitleBG/Text',
@@ -26,10 +27,22 @@ function tbClass:BountyMultiTexts()
     return self.tbBountyMultiTexts
 end
 
+-- A level whose one fight may pay several clears: a bounty, or an armed survey normal stage that costs Power
+-- (server/src/game-data/named-tower-data.ts coopMultiClear).
+function tbClass:BountyMultiLevel()
+    if self.LevelType == ActivitiesLogic.ActivityType.Bounty then return true end
+    local cfg = self.tbLevelConfig
+    return self.LevelType == ActivitiesLogic.ActivityType.CoopClient and cfg ~= nil and cfg.LevelType == 0
+        and (tonumber(cfg.PreCost) or 0) > 0 and not (cfg.tbOtherCost and #cfg.tbOtherCost == 2)
+end
+
 -- Vigour of one clear, as the stock box computes it (half below level 35, energy sales).
 function tbClass:BountyMultiCost()
     local cfg = self.tbLevelConfig
     if not cfg then return 0 end
+    if self.LevelType ~= ActivitiesLogic.ActivityType.Bounty then
+        return RewardActivityLogic:GetActivityEnergySale(cfg.PreCost, self.LevelType, { cfg.Id, cfg.LevelId }) or 0
+    end
     local need = ActivitiesConfig:GetAllVigour(cfg.ActivityId, cfg.Difficult)
     return RewardActivityLogic:GetActivityEnergySale(need, self.LevelType, { cfg.ActivityId, cfg.Difficult }) or 0
 end
@@ -43,7 +56,7 @@ end
 
 function tbClass:BountyMultiRefresh()
     local texts = self:BountyMultiTexts()
-    if self.LevelType ~= ActivitiesLogic.ActivityType.Bounty then
+    if not self:BountyMultiLevel() then
         for key, txt in pairs(texts) do
             if self.tbBountyMultiStock[key] ~= nil then
                 txt.text = self.tbBountyMultiStock[key]
