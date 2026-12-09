@@ -12,7 +12,7 @@ You need the story editor (`tools/story-editor`) with your own game data, and Py
    python tools/story-pack/story_translation_pack.py unpack
    ```
    It prints how many lines matched. Lines you already edited stay as they are. Official English lines are not touched. `verify` shows the coverage without writing.
-3. Restart the editor. The lines show as edited text. Click **Export lang.u**. Use `tools/story-editor/work/export/lang.u` as `changes/lang.u` of an update (`docs/creating-updates.md`).
+3. Reload the editor page (a running editor reads the edits file again; no restart). The lines show as edited text. Click **Export lang.u**. Use `tools/story-editor/work/export/lang.u` as `changes/lang.u` of an update (`docs/creating-updates.md`).
 
 A line the pack does not know stays as it is. Another game build gives fewer matches.
 
@@ -24,7 +24,7 @@ A line the pack does not know stays as it is. Another game build gives fewer mat
 python tools/story-pack/story_text_fixes.py apply
 ```
 
-It writes the fixes into the editor's edits file the same way as `unpack`: lines you already edited stay as they are, and a line whose text in your files is not the known one is skipped. Then restart the editor and click **Export lang.u**. `check` tests the fixes file. Test: `python -I tools/story-pack/test_story_text_fixes.py`.
+It writes the fixes into the editor's edits file the same way as `unpack`: lines you already edited stay as they are, and a line whose text in your files is not the known one is skipped. Then reload the editor page (no restart needed) and click **Export lang.u**. `check` tests the fixes file. Test: `python -I tools/story-pack/test_story_text_fixes.py`.
 
 ## Maintainer
 

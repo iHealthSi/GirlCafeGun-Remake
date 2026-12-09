@@ -1288,9 +1288,11 @@ class Store:
         self.path = os.path.join(WORK, "edits.json")
         self.lock = threading.Lock()
         self.edits = {}
+        self.stamp = None
         if os.path.exists(self.path):
             with open(self.path, encoding="utf-8") as f:
                 self.edits = json.load(f).get("edits", {})
+            self.stamp = self._stamp()
         # tags are no longer set by hand: drop the old hand tags, and the entries that held only a tag; drop an edit
         # that only repeats the phone build's text of the line (placeholders once saved as edits by hand)
         phone = data.get("phoneTexts", {})
@@ -1305,6 +1307,29 @@ class Store:
         with open(self.path + ".tmp", "w", encoding="utf-8") as f:
             json.dump({"note": "story editor edits: key -> text / tag", "edits": self.edits}, f, ensure_ascii=False, indent=1)
         os.replace(self.path + ".tmp", self.path)
+        self.stamp = self._stamp()
+
+    def _stamp(self):
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_size
+
+    def sync(self):
+        """Reads edits.json again when another tool wrote it since this editor last read or wrote it (story-pack apply
+        and unpack): otherwise the next Save would write the old edits back over those lines."""
+        stamp = self._stamp()
+        if stamp is None or stamp == self.stamp:
+            return False
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                edits = json.load(f).get("edits", {})
+        except (OSError, ValueError):
+            return False                  # half written: try again on the next call
+        self.edits = {k: {f: v for f, v in e.items() if f != "tag"} for k, e in edits.items() if "text" in e}
+        self.stamp = stamp
+        return True
 
     def base(self, key):
         return self.data["texts"].get(key) or [None]
@@ -1378,6 +1403,7 @@ class Store:
 
     def save(self, key, text=None):
         with self.lock:
+            self.sync()
             e = dict(self.edits.get(key, {}))
             e.pop("tag", None)
             if text is not None:
@@ -1395,6 +1421,7 @@ class Store:
 
     def revert(self, key):
         with self.lock:
+            self.sync()
             self.edits.pop(key, None)
             self._write()
         return self.info(key)
@@ -2467,7 +2494,11 @@ def fresh_store(handler):
             if st is None or st.data["set"] != setname or st.data["stamps"] != stamps:
                 Handler.store = Store(load_data(setname, log=lambda *a: None))
                 print("game data loaded again", flush=True)
-            elif st.data.get("gcg1Stamps") != gcg1_stamps():
+            else:
+                with st.lock:
+                    if st.sync():
+                        print("edits read again (changed by another tool)", flush=True)
+            if st is not None and Handler.store is st and st.data.get("gcg1Stamps") != gcg1_stamps():
                 attach_gcg1(st.data)                      # the GCG-1 translation grew: read only its files again
                 print("GCG-1 text loaded again", flush=True)
             Handler.warning = None
