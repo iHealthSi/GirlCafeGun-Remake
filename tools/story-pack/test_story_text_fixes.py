@@ -8,7 +8,24 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import unittest  # noqa: E402
+
 import story_text_fixes as sf  # noqa: E402
+
+
+def _write_json(path, obj, **kw):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(obj, f, **kw)
+
+
+def _read_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _read_text(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
 
 
 def main():
@@ -24,16 +41,22 @@ def main():
                  "a.k2": {"was": "Bye ?", "text": "Bye?"},                    # in the cache, other text
                  "a.k3": {"was": "Go .", "text": "Go."},                      # not in the cache
                  "a.k4": {"was": "So ,", "text": "So,"}}                      # your own edit
-        json.dump({"version": 1, "items": items}, open(fixes, "w", encoding="utf-8"))
-        json.dump({"texts": {"a.k1": ["playname: Hi"], "a.k2": ["Farewell"], "a.k4": ["So ,"]}}, open(cache, "w", encoding="utf-8"))
-        json.dump({"note": "n", "edits": {"a.k4": {"text": "So then,", "updated": "x"}}}, open(out, "w", encoding="utf-8"))
+        _write_json(fixes, {"version": 1, "items": items})
+        _write_json(cache, {"texts": {"a.k1": ["playname: Hi"], "a.k2": ["Farewell"], "a.k4": ["So ,"]}})
+        _write_json(out, {"note": "n", "edits": {"a.k4": {"text": "So then,", "updated": "x"}}})
         sf.cmd_apply(argparse.Namespace(fixes=fixes, cache=cache, out=out))
-        e = json.load(open(out, encoding="utf-8"))["edits"]
+        e = _read_json(out)["edits"]
         assert e["a.k1"]["text"] == "playername: Hi", e
         assert "a.k2" not in e
         assert e["a.k3"]["text"] == "Go."
         assert e["a.k4"]["text"] == "So then,", "own edit must win"
     print("ok")
+
+
+class SelfTest(unittest.TestCase):
+    """The same checks under python -m unittest discover."""
+    def test_main(self):
+        main()
 
 
 if __name__ == "__main__":

@@ -124,10 +124,12 @@ class ClientDir(unittest.TestCase):
         out = os.path.join(self.tmp.name, "tables")
         game_data.materialize(data, out)
         stamp = os.path.join(out, "stamp.json")
-        before = open(stamp, encoding="utf-8").read()
+        with open(stamp, encoding="utf-8") as f:
+            before = f.read()
         self.make("release", "client")
         game_data.materialize(data, out)
-        self.assertNotEqual(open(stamp, encoding="utf-8").read(), before)
+        with open(stamp, encoding="utf-8") as f:
+            self.assertNotEqual(f.read(), before)
 
 
 class OutfitName(unittest.TestCase):

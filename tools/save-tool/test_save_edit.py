@@ -1,6 +1,7 @@
 """Checks of the save editor (save_edit.py, the Edit tab of save_gui.py) that need no phone and no game files:
 python tools/save-tool/test_save_edit.py"""
 import json, sys, tempfile
+import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -172,6 +173,24 @@ def test_gui_phone():
         assert app.do_wipe() and phone.save is None
         assert names_before <= {r['name'] for r in app.backups()}
     print('ok save manager: phone status, backup, push and wipe go through save_tool.py')
+
+
+class Checks(unittest.TestCase):
+    """The same checks under python -m unittest discover."""
+    def test_model(self):
+        test_model()
+
+    def test_apply(self):
+        test_apply()
+
+    def test_refusals(self):
+        test_refusals()
+
+    def test_gui_save(self):
+        test_gui_save()
+
+    def test_gui_phone(self):
+        test_gui_phone()
 
 
 if __name__ == '__main__':

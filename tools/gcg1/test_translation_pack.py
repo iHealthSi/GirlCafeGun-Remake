@@ -10,6 +10,20 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+def _write_json(path, obj, **kw):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(obj, f, **kw)
+
+
+def _read_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _read_text(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
 import translation_pack as tp  # noqa: E402
 
 HAN = re.compile("[㐀-䶿一-鿿]")
@@ -32,7 +46,7 @@ class Pack(unittest.TestCase):
             f = os.path.join(d, "p.json")
             items, _ = tp.make_pack({"第一句话": "Line one", "第二句": "Line two"})
             tp.write_pack(f, items)
-            raw = open(f, encoding="utf-8").read()
+            raw = _read_text(f)
             self.assertFalse(HAN.search(raw))
             self.assertEqual(tp.read_pack(f), items)
             self.assertEqual(raw.count("\n"), 4)                    # header, two lines, closing
@@ -40,7 +54,7 @@ class Pack(unittest.TestCase):
     def test_other_salt_refused(self):
         with tempfile.TemporaryDirectory() as d:
             f = os.path.join(d, "p.json")
-            json.dump({"version": 1, "salt": "other", "hashLen": tp.HASH_LEN, "items": {}}, open(f, "w"))
+            _write_json(f, {"version": 1, "salt": "other", "hashLen": tp.HASH_LEN, "items": {}})
             with self.assertRaises(SystemExit):
                 tp.read_pack(f)
 
@@ -64,13 +78,12 @@ class Unpack(unittest.TestCase):
     def test_round_trip_files(self):
         with tempfile.TemporaryDirectory() as d:
             j = lambda n: os.path.join(d, n)
-            json.dump({"items": {"你好": "Hello", "再见": "Bye"}}, open(j("tr.json"), "w", encoding="utf-8"), ensure_ascii=False)
-            json.dump({"units": {"x": {"zh": "你好"}, "y": {"zh": "谢谢"}}}, open(j("text.json"), "w", encoding="utf-8"),
-                      ensure_ascii=False)
+            _write_json(j("tr.json"), {"items": {"你好": "Hello", "再见": "Bye"}}, ensure_ascii=False)
+            _write_json(j("text.json"), {"units": {"x": {"zh": "你好"}, "y": {"zh": "谢谢"}}}, ensure_ascii=False)
             ns = lambda **k: type("A", (), k)
             tp.cmd_pack(ns(translation=j("tr.json"), official=j("none.json"), pack=j("pack.json")))
             tp.cmd_unpack(ns(pack=j("pack.json"), text=j("text.json"), out=j("out.json")))
-            out = json.load(open(j("out.json"), encoding="utf-8"))
+            out = _read_json(j("out.json"))
             self.assertEqual(out["items"], {"你好": "Hello"})
             self.assertEqual(out["models"], {"pack": "pack.json"})
 

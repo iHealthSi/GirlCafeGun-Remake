@@ -1,5 +1,6 @@
 """Checks of save_tool.py and playtest_apk.py that need no phone: python tools/save-tool/test_save_tool.py"""
 import contextlib, io, json, struct, sys, tempfile
+import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -286,6 +287,24 @@ def test_store_folder():
         (new / '20261118-000000').mkdir(parents=True)
         assert save_tool.old_store_note(new, old) == ''
     print('ok store: saves/ next to the script by default, $GCG_SAVES wins, a note for saves in the old folder')
+
+
+class Checks(unittest.TestCase):
+    """The same checks under python -m unittest discover."""
+    def test_store_folder(self):
+        test_store_folder()
+
+    def test_save_tool(self):
+        test_save_tool()
+
+    def test_package_name(self):
+        test_package_name()
+
+    def test_manifest(self):
+        test_manifest()
+
+    def test_failed_sign(self):
+        test_failed_sign()
 
 
 if __name__ == '__main__':

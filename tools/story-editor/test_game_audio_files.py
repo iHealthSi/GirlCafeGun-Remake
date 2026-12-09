@@ -12,6 +12,11 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game_audio as ga  # noqa: E402
 
+
+def _read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
 FAKE_VGM = r'''
 import os, sys
 a = sys.argv[1:]
@@ -137,14 +142,14 @@ class Decode(unittest.TestCase):
         base = os.path.join(self.d, "sub", "x")
         out = ga.decode(b"abc", base, self.tools["vgm"])
         self.assertEqual(out, base + ".wav")
-        self.assertEqual(open(out, "rb").read(), b"WAV:.wem:abc")
+        self.assertEqual(_read_bytes(out), b"WAV:.wem:abc")
         self.assertEqual(self.left(base), [".wav"])
 
     def test_ogg_with_ffmpeg(self):
         base = os.path.join(self.d, "x")
         out = ga.decode(b"abc", base, self.tools["vgm"], ffmpeg=self.tools["ff"])
         self.assertEqual(out, base + ".ogg")
-        self.assertEqual(open(out, "rb").read(), b"OGG:WAV:.wem:abc")
+        self.assertEqual(_read_bytes(out), b"OGG:WAV:.wem:abc")
         self.assertEqual(self.left(base), [".ogg"])
 
     def test_final_name_only_when_complete(self):
@@ -160,7 +165,7 @@ class Decode(unittest.TestCase):
     def test_other_extension(self):
         base = os.path.join(self.d, "y")
         out = ga.decode(b"fsb", base, self.tools["vgm"], ext=".fsb")
-        self.assertEqual(open(out, "rb").read(), b"WAV:.fsb:fsb")
+        self.assertEqual(_read_bytes(out), b"WAV:.fsb:fsb")
         self.assertEqual(self.left(base), [".wav"])
 
     def test_vgmstream_fails(self):
@@ -217,7 +222,7 @@ class Decode(unittest.TestCase):
         os.chmod(exe, 0o755)
         base = os.path.join(self.d, "t")
         out = ga.decode(b"q", base, exe)
-        self.assertEqual(open(out, "rb").read(), b"WAV:.wem:q")
+        self.assertEqual(_read_bytes(out), b"WAV:.wem:q")
 
 
 if __name__ == "__main__":
