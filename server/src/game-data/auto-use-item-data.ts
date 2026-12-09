@@ -49,6 +49,12 @@ export const MAIN_BACKGROUND_TASK_GROUP = 87;
 const MAIN_BACKGROUND_TASK_OFFSET = 2000;
 /** MoneyDef.txt id 7. */
 const COFFEE_COIN_MONEY_ID = 7;
+/**
+ * MoneyLogic.eMoneyType_NewyearFu = 23 (moneylogic.lua:34, the Spring Festival
+ * "Fu" token). Its item 15-37-1-1 (ItemNewyearFuAuto, ExtParam1 1, no ExtParam2)
+ * is the reward of The Nomads missions (AchievementOther 1112 and the rows after it).
+ */
+const NEWYEAR_FU_MONEY_ID = 23;
 /** MoneyDef.txt id 12: paid Earth Coins, which MoneyLogic:GetMoneyValue adds to id 3. */
 const PAY_DIAMOND_MONEY_ID = 12;
 
@@ -153,6 +159,8 @@ export class AutoUseItemCatalog {
         effect = { kind: "money", moneyId: second, perItem: first };
       } else if (className === "ItemGiftCoffeeCoinAuto" && first !== null) {
         effect = { kind: "money", moneyId: COFFEE_COIN_MONEY_ID, perItem: first };
+      } else if (className === "ItemNewyearFuAuto" && first !== null) {
+        effect = { kind: "money", moneyId: NEWYEAR_FU_MONEY_ID, perItem: first };
       } else if (className === "ItemPayDiamondAuto" && first !== null) {
         effect = { kind: "money", moneyId: PAY_DIAMOND_MONEY_ID, perItem: first };
       } else if (unlockTimeGroup !== undefined && first !== null && first <= 0xffff) {

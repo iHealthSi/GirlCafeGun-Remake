@@ -305,6 +305,16 @@ describe("event page achievement claims", () => {
     expect(coin.updatedMoney).toContainEqual({ id: 5, count: 20 });
     expect(coin.updatedItems).toEqual([]);
 
+    // The Nomads (activity 61), achievement 1112 "Accumulate a total of 60 Pt.": 100
+    // ItemNewyearFuAuto -> Fu tokens (money 23). Was refused as unsupported_award.
+    expect(catalog.achievement(ACTIVITY_ACHIEVEMENT_TASK_GROUP, 1112)!.awards).toEqual([
+      [15, 37, 1, 1, 100],
+    ]);
+    await complete(ACTIVITY_ACHIEVEMENT_TASK_GROUP, 1112);
+    const fu = await repository.claimActivityAchievementAward(account, 61, 1112);
+    expect(fu.updatedMoney).toEqual([{ id: 23, count: 100 }]);
+    expect(fu.updatedItems).toEqual([]);
+
     // Activity 27, achievement 197: head frame 6-28-8-4 (ExtParam1 = frame 9).
     expect(task(HEAD_FRAME_TASK_GROUP, 9)).toBe(0);
     await complete(ACTIVITY_ACHIEVEMENT_TASK_GROUP, 197);

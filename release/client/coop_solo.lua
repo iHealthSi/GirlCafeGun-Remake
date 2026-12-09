@@ -1393,53 +1393,247 @@ end
 -- below is on while CoopSolo.run exists, so no other mode gets a revive.
 -- Why here: the stock Revive / TeamMember.OnlineRevive do nothing offline (Revive returns at once when
 -- FightConfig.IsOnline is false, 0x163a6dc; OnlineRevive needs isTeamFight). A solo loss is decided in
--- SchoolPlayerController.CheckDieComplete (0x162d66c): once the die animation runs, GameEnd(3) when the team
--- leader's controller IsDead (= not IsAlive, from HP) after TeamFighting.OnGirlDeath (the last girl stays leader).
--- DealDie (0x16387b8) dispatches the Lua event OnNotifyGirlDeath (eEventName 40) after OnGirlDeath and before that
--- check, so the hook gives the last girl her HP back there and the check finds her alive. HP like the stock revive
--- (DamageCompent.set_currHitPoint 0x15f8308, MaxHitPoint x rate; rate = config.txt Online SingleReviveHp[1], 50%,
--- the 3P3C value [INFER]). The girls who fell earlier stay down (they are hidden, their models are off).
--- Not tried in play: the animation, weapon and HUD resets are best effort, each step reports to the server log.
+-- SchoolPlayerController.CheckDieComplete (0x162d66c): while isDieing is set and the die animation has run, it
+-- calls onPlayerDie and then GameEnd(3) when the team leader's controller IsDead (= not IsAlive, from HP).
+-- DealDie (0x16387b8) dispatches the Lua event OnNotifyGirlDeath (eEventName 40) after TeamFighting.OnGirlDeath and
+-- before that check. HP like the stock revive (DamageCompent.set_currHitPoint 0x15f8308, MaxHitPoint x rate;
+-- rate = config.txt Online SingleReviveHp[1], 50%, the 3P3C value [INFER]).
+-- Alex 2026-12-09 (release 118 play): "It's automatic, meaning user doesn't even see the revive. Add like a
+-- confirmation window"; "it brings back only 1 girl, other 2 are dead"; "the girl gets stuck in place and can't
+-- move after revive". Now:
+-- - The last fall pauses the fight (Timer.SetTimeScale(0) and GameMode.isPause, as UI_MissionPause does) and asks.
+--   While the question is open the girl who fell is held: isDieing off, so the die check (the loss) waits.
+-- - Revive: every girl of the team stands up with half her max HP. Give up: isDieing on again and the leader the
+--   stock OnGirlDeath chose; the die check ends the run as before (GameEnd(3) after REVIVE_GIVEUP_WAIT s if not).
+-- - Stuck (server.log 2026-12-09 09:36 and 10:05: 'revive finish' all true, then 'stuck' repairs with bCtl and
+--   bMove true and still no step): DealDie leaves a dead girl behind (navAgent off 0x1638f94, Body_Die animator,
+--   MoveController.EndMove). The stock end of a revive, TeamMember.CheckReviveOver (0x1a24484), does
+--   HidenWeapon(false), ReviveEnd (isRevive and isServerMove off, move direction zero), characterController.enabled
+--   = true and ChangeHeadAnimatorController(null); each girl gets those steps, her navAgent the value it had at the
+--   fight start, and MoveTo where she stands (as SetMemberEnabled does). In a tag team the girl on the field then
+--   comes in as after a swap (Arrive), the path that gives a girl a working stick.
+-- - Girls who fell earlier: offline onPlayerDie (0x1639f10) turned their GameObject off and isDieing off; they get
+--   the same steps and go to the bench.
+-- Not tried in play: each step reports to the server log ('revive ask', 'revive', 'revive girl', 'revive finish').
 CoopSolo.REVIVE_HP = 0.5;
 CoopSolo.REVIVE_GUARD = 3;
-CoopSolo.REVIVE_TEXT = 'Revived! This was your one revive in this run.';
+CoopSolo.REVIVE_GIVEUP_WAIT = 4;
+CoopSolo.REVIVE_TITLE = 'Revive';
+CoopSolo.REVIVE_ASK = 'All your girls are down. Use your one free revive of this run? Your whole team comes back '
+	.. 'with half HP.';
+CoopSolo.REVIVE_YES = 'Revive';
+CoopSolo.REVIVE_NO = 'Give up';
+CoopSolo.REVIVE_TEXT = 'Revived! That was your one revive in this run.';
 
 local function ReviveReport(t)
 	t.sWhere = 'progress';
 	pcall(function() LuaCall:CallServer(CoopSolo.CMD_REPORT, t) end);
 end
 
--- The visual and state resets, 0.1 s after the revive (outside DealDie). Each step on its own.
-local function ReviveFinish(team, g, d)
+-- The fight stops while the question is open.
+local function Pause(bOn)
+	local t = {};
+	t.bScale = pcall(function() CS.Game.Timer.SetTimeScale(bOn and 0 or 1) end);
+	if not t.bScale then t.bScale2 = pcall(function() U3D.Time.timeScale = bOn and 0 or 1 end) end
+	t.bPause = pcall(function() CS.Game.GameMode.isPause = bOn end);
+	return t;
+end
+
+-- navAgent.enabled of every girl at the fight start (DealDie turns it off).
+local function NavSnapshot()
+	local nav = {};
+	pcall(function()
+		for _, g in ipairs(TagGirls(Game.TeamFighting.GetLocalTeam())) do
+			local ok, b = pcall(function() return g.m.playerController.navAgent.enabled end);
+			if ok and type(b) == 'boolean' then nav[g.idx] = b end
+		end
+	end);
+	return nav;
+end
+
+-- HP and the dead flags of one girl; true when she lives afterwards. t gets what happened.
+local function StandUp(team, g, t)
 	local m = g.m;
 	local pc = m.playerController;
-	local t = { sStep = 'revive finish' };
+	local d = DamageOf(g);
+	Probe(t, 'nMax', function() return d.MaxHitPoint end);
+	local nMax = type(t.nMax) == 'number' and t.nMax or nil;
+	if not nMax then
+		Probe(t, 'nMax2', function() return pc.MaxHitPoint end);
+		nMax = type(t.nMax2) == 'number' and t.nMax2 or nil;
+	end
+	if not nMax or nMax <= 0 then
+		t.sResult = 'no max hp';
+		return false
+	end
+	local nHp = math.max(1, math.floor(nMax * CoopSolo.REVIVE_HP + 0.5));
+	t.nHp = nHp;
+	-- DamageCompent.currHitPoint as the stock revive writes it, else SchoolBaseController.SetCurrHitPoint.
+	t.bSet = d ~= nil and pcall(function() d.currHitPoint = nHp end) or false;
+	if not t.bSet or IsDead(m) then
+		t.bSet2 = pcall(function() pc:SetCurrHitPoint(nHp) end);
+	end
+	if IsDead(m) then
+		t.sResult = 'hp not set';
+		return false
+	end
+	pcall(function() xlua.private_accessible(CS.Game.SchoolPlayerController) end);
+	t.bDieing = pcall(function() pc.isDieing = false end);
+	t.bDealt = pcall(function() pc.isDealDead = false end);
+	t.bObj = pcall(function() if not m.gameObject.activeSelf then m.gameObject:SetActive(true) end end);
+	-- TeamFighting.OnGirlRevive (0x1a29dfc): her skill button open again, the team AI told.
+	t.bTeam = pcall(function() team:OnGirlRevive(m) end);
+	t.nNow = CurrHp(m);
+	t.sResult = 'revived';
+	return true;
+end
+
+-- The stock end of a revive (TeamMember.CheckReviveOver) and her HUD head, 0.1 s after she stood up.
+local function ReviveFinish(g, nav, bField)
+	local m = g.m;
+	local pc = m.playerController;
+	local t = { sStep = 'revive finish', nGirl = g.idx, bField = bField };
 	t.bReset = pcall(function() pc:ResetState() end);
-	t.bShow = pcall(function() m.gameObject:SetActive(false); m.gameObject:SetActive(true) end);
-	t.bRebind = pcall(function() pc.animator:Rebind(); pc.animator:Update(0) end);
-	t.bBody = pcall(function() pc.character:ChangeHeadAnimatorController(nil) end);
 	t.bWeapon = pcall(function() pc.character:HidenWeapon(false) end);
-	t.bHud = pcall(function() Game.UI_Fight.Ins:HideGirl(g.idx, false) end);
-	t.bCam = pcall(function() Game.GameMode.instance.fightCamera.playerTrans = m.transform end);
-	t.bLead = pcall(function() if team.leader ~= m then team.leader = m end end);
-	t.bScale = pcall(function() Game.Timer.SetTimeScale(1, 1, 0) end);
-	t.bScale2 = pcall(function() U3D.Time.timeScale = 1 end);
+	t.bSelf = pcall(function() pc.character:HidenSelf(false) end);
+	t.bEnd = pcall(function() pc:ReviveEnd() end);
+	t.bCc = pcall(function() pc.characterController.enabled = true end);
+	t.bBody = pcall(function() pc.character:ChangeHeadAnimatorController(nil) end);
+	t.bRebind = pcall(function() pc.animator:Rebind(); pc.animator:Update(0) end);
+	if nav ~= nil then t.bNav = pcall(function() pc.navAgent.enabled = nav end) end
+	t.bMoveTo = pcall(function() m:MoveTo(m.transform.position) end);
+	t.bRecover = pcall(function() pc:OnlineRecoveryNormalState() end);
+	-- UI_Fight.PlayerReborn(id, bNoHpBar) (static, 0x16e8384): the grey head is a living head again.
+	t.bReborn = pcall(function() Game.UI_Fight.PlayerReborn(m:GetIdInTeam(), not bField) end);
+	if bField then t.bHud = pcall(function() Game.UI_Fight.Ins:HideGirl(g.idx, false) end) end
+	Probe(t, 'bCcOn', function() return pc.characterController.enabled end);
+	Probe(t, 'bNavOn', function() return pc.navAgent.enabled end);
+	Probe(t, 'bMove', function() return pc:IsCanMove() end);
 	t.nHp = CurrHp(m);
 	t.bAlive = not IsDead(m);
 	ReviveReport(t);
-	-- A short guard so the boss does not finish her in the frame she stands up.
-	if d then
-		SetStacks(d, 1);
-		Game.Timer.Add(CoopSolo.REVIVE_GUARD, function()
-			if CoopSolo.run then SetStacks(d, 0) end
-		end);
+end
+
+-- In a tag team the girl on the field comes in as after a swap: another living girl leads for a moment where she
+-- stands, she is benched, then Arrive shows her (SetMemberEnabled + MoveTo) and benches the other one.
+local function ReArrive(tag, k)
+	local team = tag.team;
+	local g = tag.girls[k];
+	local ko = nil;
+	for j, x in ipairs(tag.girls) do
+		if j ~= k and not IsDead(x.m) then ko = j; break end
+	end
+	if not ko then return false end
+	local o = tag.girls[ko];
+	pcall(function() o.m.transform.position = g.m.transform.position end);
+	team.leader = o.m;
+	SetShown(team, g, false);
+	tag.active = ko;
+	Arrive(tag, k, o.m);
+	return team.leader == g.m;
+end
+
+-- The whole team stands up. hold = { team, g (the girl who fell last), leaderWas }.
+local function ReviveTeam(hold, tPause)
+	local run = CoopSolo.run;
+	local team, g = hold.team, hold.g;
+	local m = g.m;
+	local t = { sStep = 'revive', nGirl = g.idx, nAlive = team.AliveGirlCount, sPick = hold.sPick,
+		bUnpause = tPause and tPause.bScale or nil };
+	if not StandUp(team, g, t) then
+		-- The revive did not take: the run ends as it always did, the revive is not used up.
+		ReviveReport(t);
+		return false
+	end
+	run.revived = true;
+	-- She leads: the stock die check reads the leader's IsDead (OnGirlDeath had moved the lead to members[0]).
+	t.bLeader = pcall(function() team.leader = m end);
+	local tag = CoopSolo.tag;
+	local kField = nil;
+	if tag then
+		for k, x in ipairs(tag.girls) do if x.m == m then kField = k end end
+		if kField then tag.active = kField end
+	end
+	local back = { g };
+	for _, x in ipairs(TagGirls(team)) do
+		if x.m ~= m and IsDead(x.m) then
+			local tx = { sStep = 'revive girl', nGirl = x.idx };
+			if StandUp(team, x, tx) then back[#back + 1] = x end
+			ReviveReport(tx);
+		end
+	end
+	local nAlive = 0;
+	for _, x in ipairs(TagGirls(team)) do if not IsDead(x.m) then nAlive = nAlive + 1 end end
+	pcall(function() team.AliveGirlCount = nAlive end);
+	t.nAliveNow = team.AliveGirlCount;
+	t.nBack = #back;
+	ReviveReport(t);
+	Message(CoopSolo.REVIVE_TEXT);
+	local nav = run.nav or {};
+	Game.Timer.Add(0.1, function()
+		if CoopSolo.run ~= run then return end
+		for _, x in ipairs(back) do
+			local ok, err = pcall(function() ReviveFinish(x, nav[x.idx], x == g) end);
+			if not ok then Report('revive finish', err) end
+		end
+		if tag and kField and CoopSolo.tag == tag then
+			local ok, res = pcall(function() return ReArrive(tag, kField) end);
+			ReviveReport({ sStep = 'revive arrive', nGirl = kField, bOk = ok, bLeader = ok and res or nil,
+				sError = not ok and string.sub(tostring(res), 1, 200) or nil });
+			pcall(function() KeepBenched(tag) end);
+		else
+			pcall(function() Game.GameMode.instance.fightCamera.playerTrans = m.transform end);
+		end
+		-- A short guard so the boss does not finish her in the frame she stands up.
+		local d = DamageOf(g);
+		if d then
+			SetStacks(d, 1);
+			Game.Timer.Add(CoopSolo.REVIVE_GUARD, function()
+				if CoopSolo.run == run and (not CoopSolo.tag or CoopSolo.tag.girls[CoopSolo.tag.active].m == g.m) then
+					SetStacks(d, 0)
+				end
+			end);
+		end
+	end);
+	return true;
+end
+
+-- Give up (or a revive that did not take): the state DealDie left, so the stock die check ends the run.
+local function GiveUp(hold)
+	local run = CoopSolo.run;
+	local pc = hold.g.m.playerController;
+	pcall(function() xlua.private_accessible(CS.Game.SchoolPlayerController) end);
+	local t = { sStep = 'revive declined', nGirl = hold.g.idx };
+	t.bLeader = pcall(function() hold.team.leader = hold.leaderWas end);
+	t.bDieing = pcall(function() pc.isDieing = true end);
+	ReviveReport(t);
+	Game.Timer.Add(CoopSolo.REVIVE_GIVEUP_WAIT, function()
+		if CoopSolo.run ~= run or run.failed then return end
+		local ok, err = pcall(function() Game.GameMode.instance:GameEnd(3, false) end);
+		ReviveReport({ sStep = 'revive declined end', bOk = ok, sError = err and string.sub(tostring(err), 1, 200) });
+	end);
+end
+
+-- The answer to the question.
+function CoopSolo.ReviveAnswer(bYes)
+	local run = CoopSolo.run;
+	local hold = run and run.reviveHold;
+	if not hold then return end
+	run.reviveHold = nil;
+	local tPause = Pause(false);
+	local ok, res = true, false;
+	if bYes then ok, res = pcall(function() return ReviveTeam(hold, tPause) end) end
+	if not ok then Report('revive', res) end
+	if not (ok and res) then
+		local okG, errG = pcall(function() GiveUp(hold) end);
+		if not okG then Report('revive give up', errG) end
 	end
 end
 
--- Event OnNotifyGirlDeath: a girl fell. The last living girl of a run with a revive left stands up.
+-- Event OnNotifyGirlDeath: a girl fell. When nobody lives and the run has its revive, the fight stops and asks.
 function CoopSolo.OnGirlDeath()
 	local run = CoopSolo.run;
-	if not run or run.revived then return end
+	if not run or run.revived or run.reviveHold or run.reviveAsked then return end
 	local ok, err = pcall(function()
 		local team = Game.TeamFighting.GetLocalTeam();
 		local girls = TagGirls(team);
@@ -1463,56 +1657,21 @@ function CoopSolo.OnGirlDeath()
 			sPick = 'leader';
 			for _, x in ipairs(girls) do if x.m == team.leader then g = x end end
 		end
-		local m = g.m;
-		local pc = m.playerController;
-		local d = DamageOf(g);
-		local t = { sStep = 'revive', nGirl = g.idx, nAlive = team.AliveGirlCount, sPick = sPick };
-		Probe(t, 'nMax', function() return d.MaxHitPoint end);
-		local nMax = type(t.nMax) == 'number' and t.nMax or nil;
-		if not nMax then
-			Probe(t, 'nMax2', function() return pc.MaxHitPoint end);
-			nMax = type(t.nMax2) == 'number' and t.nMax2 or nil;
-		end
-		if not nMax or nMax <= 0 then
-			t.sResult = 'no max hp';
-			ReviveReport(t);
-			return
-		end
-		local nHp = math.max(1, math.floor(nMax * CoopSolo.REVIVE_HP + 0.5));
-		t.nHp = nHp;
-		-- DamageCompent.currHitPoint as the stock revive writes it, else SchoolBaseController.SetCurrHitPoint.
-		t.bSet = d ~= nil and pcall(function() d.currHitPoint = nHp end) or false;
-		if not t.bSet or IsDead(m) then
-			t.bSet2 = pcall(function() pc:SetCurrHitPoint(nHp) end);
-		end
-		if IsDead(m) then
-			-- The revive did not take: the run ends as it always did, the revive is not used up.
-			t.sResult = 'hp not set';
-			ReviveReport(t);
-			return
-		end
-		run.revived = true;
-		-- She leads: the stock die check reads the leader's IsDead (OnGirlDeath had moved the lead to members[0]).
-		t.bLeader = pcall(function() team.leader = m end);
-		if tag then
-			for k, x in ipairs(tag.girls) do if x.m == m then tag.active = k end end
-		end
-		-- CheckDieComplete only runs while isDieing is set; DealDie set it. Off, so the die check leaves her alone.
-		t.bDieing = pcall(function() pc.isDieing = false end);
-		t.bDealt = pcall(function() pc.isDealDead = false end);
-		-- TeamFighting.OnGirlRevive (0x1a29dfc) counts her alive again; by hand when it does not.
-		t.bTeam = pcall(function() team:OnGirlRevive(m) end);
-		if team.AliveGirlCount ~= 1 then pcall(function() team.AliveGirlCount = 1 end) end
-		t.nAliveNow = team.AliveGirlCount;
-		t.nNow = CurrHp(m);
-		t.sResult = 'revived';
-		ReviveReport(t);
-		Message(CoopSolo.REVIVE_TEXT);
-		Game.Timer.Add(0.1, function()
-			if not CoopSolo.run then return end
-			local okF, errF = pcall(function() ReviveFinish(team, g, d) end);
-			if not okF then Report('revive finish', errF) end
+		run.reviveAsked = true;
+		run.reviveHold = { team = team, g = g, sPick = sPick, leaderWas = team.leader };
+		-- Held: the die check waits while isDieing is off.
+		local t = { sStep = 'revive ask', nGirl = g.idx, sPick = sPick };
+		t.bHold = pcall(function() g.m.playerController.isDieing = false end);
+		local tPause = Pause(true);
+		t.bScale, t.bScale2, t.bPause = tPause.bScale, tPause.bScale2, tPause.bPause;
+		t.bAsk = pcall(function()
+			Game.MessageBox.Dialog(CoopSolo.REVIVE_TITLE, CoopSolo.REVIVE_ASK,
+				CoopSolo.REVIVE_NO, function() CoopSolo.ReviveAnswer(false) end,
+				CoopSolo.REVIVE_YES, function() CoopSolo.ReviveAnswer(true) end);
 		end);
+		ReviveReport(t);
+		-- No question on screen: the revive is used as before.
+		if not t.bAsk then CoopSolo.ReviveAnswer(true) end
 	end);
 	if not ok then Report('revive', err) end
 end
@@ -1536,6 +1695,7 @@ function CoopSolo.BossStart()
 	local w = { seen = {}, heals = 0, cut = 0, reports = 0 };
 	CoopSolo.bossWatch = w;
 	Game.Timer.Add(CoopSolo.BOSS_TICK, function() BossTick(w) end);
+	CoopSolo.run.nav = NavSnapshot();
 	ReviveHook(true);
 end
 
@@ -1607,6 +1767,7 @@ function CoopSolo.OnStageFail(map)
 	local run = CoopSolo.run;
 	CoopSolo.MarkLoaded();
 	if run then
+		run.failed = true;
 		CoopSolo.Register();
 		LuaCall:CallServer(CoopSolo.CMD_FAIL, { nId = run.nId, nDiff = run.nDiff });
 	end
@@ -1616,6 +1777,10 @@ end
 
 function CoopSolo.OnLeave()
 	if CoopSolo.run then CoopSolo.MarkLoaded() end
+	if CoopSolo.run and CoopSolo.run.reviveHold then
+		CoopSolo.run.reviveHold = nil;
+		Pause(false);
+	end
 	ReviveHook(false);
 	TagEnd();
 	CoopSolo.run = nil;

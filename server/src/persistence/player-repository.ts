@@ -212,6 +212,13 @@ import {
   type NamedTowerState,
 } from "../game-data/named-tower-data.js";
 import {
+  type EventRecord,
+  isRecordFamily,
+  listEventRecords,
+  type RecordFamily,
+  selectEventRecord,
+} from "../game-data/event-records-data.js";
+import {
   characterCardDecompositionReward,
   characterCardFeedValue,
   MAX_CARD_DECOMPOSITION_COUNT,
@@ -4873,6 +4880,20 @@ function applyNamedTowerRequest(
     reconcileGirlFetterUnlocks(player);
   };
   const state = namedState(player);
+  // A call that names its event works on that event's own record (event-records-data.ts).
+  if (
+    (request.kind === "enter" ||
+      request.kind === "pass" ||
+      request.kind === "fail" ||
+      request.kind === "scoreAward") &&
+    isRecordFamily(request.family)
+  )
+    selectEventRecord(
+      (state.records ??= {}),
+      player.taskValues,
+      request.family,
+      request.towerId,
+    );
 
   switch (request.kind) {
     case "echo":
@@ -14283,6 +14304,37 @@ export class PlayerRepository {
   }
 
   /**
+   * LuaCall EVENT_RECORDS_COMMAND of the event list (event-records-data.ts): selects the record of one event when
+   * the call names it, and lists every event's record for the completion percents.
+   */
+  async eventRecords(
+    account: string,
+    select?: { family: RecordFamily; eventId: number },
+  ): Promise<{
+    player: Player;
+    tasksChanged: boolean;
+    records: Record<RecordFamily, Record<string, EventRecord>>;
+  }> {
+    let tasksChanged = false;
+    let records: Record<RecordFamily, Record<string, EventRecord>> | undefined;
+    const player = await this.#store.update((state) => {
+      const draft = state.players[account];
+      if (!draft) throw new Error(`Unknown player account: ${account}`);
+      const named = namedState(draft);
+      if (select)
+        tasksChanged = selectEventRecord(
+          (named.records ??= {}),
+          draft.taskValues,
+          select.family,
+          select.eventId,
+        );
+      records = listEventRecords(named.records ?? {}, draft.taskValues);
+      return structuredClone(draft);
+    });
+    return { player, tasksChanged, records: records! };
+  }
+
+  /**
    * The side games of the first Anniversary hub (anniversary-data.ts): discovery map, thank-you board, girl
    * stories, capsules, puzzle, guess and the leftover calls of the other event screens. A refusal leaves the
    * save unchanged and returns the client's error reply (undefined where the client has no handler).
@@ -14607,6 +14659,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * save at all (wrong root, a newer schema, players that are not objects), so
  * the store can keep the file and stop, instead of failing later in a handler.
  * Field-level repair stays with the reconcile functions in `getOrCreate`.
+ * The id counters are the one repair made here: a missing, non-finite or
+ * lagging `nextRoleId` / `nextItemGuid` is raised to the largest id in the
+ * save plus one, because hand-edited saves would otherwise get duplicate ids.
  */
 export function assertLoadableState(
   document: unknown,
@@ -14631,6 +14686,31 @@ export function assertLoadableState(
     if (!isRecord(player.taskValues)) {
       throw new Error(`player ${account} has no taskValues`);
     }
+  }
+  repairIdCounters(document);
+}
+
+function isUsableCounter(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function repairIdCounters(document: Record<string, unknown>): void {
+  const players = document.players as Record<string, Record<string, unknown>>;
+  let maxRoleId = 0;
+  for (const player of Object.values(players)) {
+    if (isUsableCounter(player.roleId)) maxRoleId = Math.max(maxRoleId, player.roleId);
+    let maxGuid = 0;
+    for (const entry of player.inventory as unknown[]) {
+      if (isRecord(entry) && isUsableCounter(entry.guid)) {
+        maxGuid = Math.max(maxGuid, entry.guid);
+      }
+    }
+    if (!isUsableCounter(player.nextItemGuid) || player.nextItemGuid <= maxGuid) {
+      player.nextItemGuid = Math.max(maxGuid, 20_000) + 1;
+    }
+  }
+  if (!isUsableCounter(document.nextRoleId) || document.nextRoleId <= maxRoleId) {
+    document.nextRoleId = maxRoleId + 1;
   }
 }
 

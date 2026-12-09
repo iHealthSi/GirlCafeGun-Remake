@@ -55,6 +55,12 @@ describe("auto-use item rules", () => {
       moneyId: 7,
       perItem: 1,
     });
+    // ItemNewyearFuAuto -> the Spring Festival "Fu" token (MoneyLogic id 23).
+    expect(catalog.effect(15, 37, 1, 1)).toEqual({
+      kind: "money",
+      moneyId: 23,
+      perItem: 1,
+    });
   });
 
   it("unlocks profile decorations through their task group", () => {
@@ -94,7 +100,7 @@ describe("auto-use item rules", () => {
     expect(catalog.effect(9, 12, 1, 1)).toBeNull();
   });
 
-  it("leaves exactly nine award items of the achievement tables without a rule", () => {
+  it("leaves exactly eight award items of the achievement tables without a rule", () => {
     const achievements = ActivityAchievementCatalog.loadDefault();
     const wallets = new Set(["15-1", "15-2", "15-4", "15-10", "15-11", "15-20"]);
     const withoutRule = (group: number): string[] => {
@@ -112,13 +118,13 @@ describe("auto-use item rules", () => {
     };
     // Every award of the achievement panel can be paid.
     expect(withoutRule(ACHIEVEMENT_TASK_GROUP)).toEqual([]);
-    // A box with random content and eight scores of events that have ended.
+    // A box with random content and seven scores of events that have ended. The Fu
+    // token (15-37, The Nomads) is paid since 2026-12-09: our build shows that page.
     expect(withoutRule(ACTIVITY_ACHIEVEMENT_TASK_GROUP)).toEqual(
       [
         "8-17-1-2 ItemBoxAuto",
         "15-30-1-1 ItemAbsorbPeakScoreAuto",
         "15-35-1-1 ItemEighthTowerScoreAuto",
-        "15-37-1-1 ItemNewyearFuAuto",
         "15-40-1-1 ItemEatChickenScoreAuto",
         "15-41-1-1 ItemReturnMissionActivePointAuto",
         "15-45-1-1 ItemCoopEventScoreAuto",
