@@ -974,6 +974,8 @@ def run_bundle(built, stock_bundle, rows, setting=None):
         result.update(run_shops(patched['UI_FightMode.lua'], patched, texts, rows))
         page_texts = {key: table_text(setting, path) for key, path in PAGE_TABLES.items()}
         result.update(run_pages(patched['UI_FightMode.lua'], patched, page_texts, rows))
+        import test_event_completion
+        result['completion'] = test_event_completion.run_bundle(built, setting, patched['UI_FightMode.lua'])
     return result
 
 

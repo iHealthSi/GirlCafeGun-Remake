@@ -692,6 +692,304 @@ function M.FightModeTile(ui)
 	return true
 end
 
+-- Completion ---------------------------------------------------------------------------------------------
+-- The percent next to an event's name: the mean of the parts the event has, each part = done / total.
+-- Stages: every fight stage and difficulty that the event's own logic reports as cleared (story stages,
+-- LevelType 2, are left out: some write no clear). Missions: the mission rows of the event's pages (done =
+-- MissionManager state 1 or 2), without the daily rows. Shop: the goods with a total buy limit, bought up to it
+-- (goods with no limit cannot be bought out and are left out). Clears and missions are task values the client
+-- has from the login; shop counts come only with a Shop_ReqGoodsList reply, so the shop part joins when its
+-- replies land. Sources: .local/event-completion/research.md (stock Lua file:line per family).
+
+-- The config rows of an entry: one row, or every row of a family the hub shows together.
+local function entryRows(entry)
+	local ok, rows = pcall(entry.Family.rows)
+	if not ok or type(rows) ~= 'table' then return {} end
+	if entry.Key == ALL then
+		local out = {}
+		for id, tb in pairs(rows) do out[#out + 1] = { id = id, tb = tb } end
+		return out
+	end
+	return { { id = entry.Key, tb = rows[entry.Key] } }
+end
+
+local function counter() return { done = 0, total = 0 } end
+local function add(c, passed)
+	c.total = c.total + 1
+	if passed then c.done = c.done + 1 end
+end
+local function isStage(level) return type(level) == 'table' and level.LevelType ~= nil and level.LevelType ~= 2 end
+
+-- Tower.txt classes: the class logic (ActivitiesLogic:GetTowerLogic loads it, no date check), its level table
+-- (one per tower id for SmallTower, TwelfthTower, VariegatedTower; flat for the others) and its clear test.
+local TOWER_LEVELS = { 'tbSmallTowerLevelConfig', 'tbTwelfthTowerLevelConfig', 'tbAllLevelConfig',
+	'tbTenthTowerLevelConfig', 'tbFifteenthTowerLevelConfig', 'tbSixteenthTowerLevelConfig', 'tbSwimwearLevelConfig',
+	'tbNodeLevelConfig' }
+local function towerPass(logic, levelId)
+	if logic.IsLevelPass then return logic:IsLevelPass(levelId) and true or false end
+	if logic.IsSwinwearLevelPass then return logic:IsSwinwearLevelPass(levelId) and true or false end
+	if logic.GetStars then return (tonumber(logic:GetStars(levelId)) or 0) > 0 end
+	if logic.GetLevelScore then return (tonumber(logic:GetLevelScore(levelId)) or 0) > 0 end
+	return false
+end
+local function towerStages(c, tb)
+	-- Animalize and EighthTower are a card run with no stage list.
+	if tb.ClassName == 'Animalize' or tb.ClassName == 'EighthTower' then return end
+	if not (ActivitiesLogic and ActivitiesLogic.GetTowerLogic) then return end
+	-- GetTowerLogic sets the class's current tower; put back the one an open event screen may use.
+	local loaded = ActivitiesLogic.tbTowerLogic and ActivitiesLogic.tbTowerLogic[tb.ClassName]
+	local prevId, prevCfg = loaded and loaded.TowerId, loaded and loaded.tbCurTowerConfig
+	local logic = ActivitiesLogic:GetTowerLogic(tb.Id)
+	if not logic then return end
+	local ok, err = pcall(function()
+		for _, field in ipairs(TOWER_LEVELS) do
+			local levels = logic[field]
+			if type(levels) == 'table' then
+				-- nested by tower id when the table has a row for this id that holds level rows
+				local own = levels[tb.Id]
+				if type(own) == 'table' and own.LevelType == nil and own.LevelId == nil then levels = own end
+				for levelId, level in pairs(levels) do
+					if isStage(level) then add(c, towerPass(logic, levelId)) end
+				end
+				return
+			end
+		end
+	end)
+	if loaded then logic.TowerId, logic.tbCurTowerConfig = prevId, prevCfg end
+	if not ok then error(err) end
+end
+
+local function diffStages(c, byLevel, pass)
+	for levelId, diffs in pairs(byLevel or {}) do
+		if type(diffs) == 'table' then
+			for diff, level in pairs(diffs) do
+				if isStage(level) then add(c, pass(levelId, diff)) end
+			end
+		end
+	end
+end
+
+local function firstNumber(v)
+	if type(v) == 'number' then return v end
+	if type(v) == 'table' then return tonumber(v[1]) end
+	return tonumber(v)
+end
+
+M.STAGES = {
+	tower = function(c, tb) towerStages(c, tb) end,
+	micro = function(c, tb)
+		local logic = MicroClimbTower:GetLogic(tb.Id)
+		diffStages(c, logic and logic.tbFirstTower and logic.tbFirstTower[tb.Id], function(levelId, diff)
+			return (tonumber(logic:GetLevelPass(levelId, diff)) or 0) > 0
+		end)
+	end,
+	coop = function(c, tb)
+		local event = CoopClientEvent
+		for levelId, level in pairs(event.tbAllLevelConfig and event.tbAllLevelConfig[tb.Id] or {}) do
+			if isStage(level) then add(c, event:IsLevelPass(levelId) and true or false) end
+		end
+	end,
+	music = function(c, tb)
+		local logic = MusicActivityLogic
+		for _, stage in pairs(logic.tbMusicTowerConfig and logic.tbMusicTowerConfig[tb.Id] or {}) do
+			local ids = { stage.MainLevelId }
+			for _, sub in ipairs(stage.tbSubLevelIds or {}) do ids[#ids + 1] = firstNumber(sub) end
+			for _, levelId in ipairs(ids) do
+				for diff, level in pairs(levelId and levelId > 0 and logic.tbMusicLevelConfig[levelId] or {}) do
+					-- type 6: the interest score game, no clear
+					if isStage(level) and level.LevelType ~= 6 then
+						add(c, logic:GetLevelState(levelId, diff) == 2)
+					end
+				end
+			end
+		end
+	end,
+	anniversary = function(c, tb)
+		if GridActLogic and not GridActLogic.Maps and GridActLogic.LoadCfg then pcall(GridActLogic.LoadCfg, GridActLogic) end
+		local logic = AnniversaryMainLogic
+		for levelId, level in pairs(logic.tbTowerLevelConfig and logic.tbTowerLevelConfig[tb.Id] or {}) do
+			if isStage(level) then
+				local grid = (level.LevelType == 1 or level.LevelType == 3) and GridActLogic
+				add(c, (grid and grid:CheckLevelPass(tb.Id, levelId) or (not grid and logic:CheckLevelPass(tb.Id, levelId))) and true or false)
+			end
+		end
+	end,
+	mix = function(c, tb)
+		for nodeId, node in pairs(tb.tbNodeConf or {}) do
+			-- type 1: the cartoon (a story)
+			if type(node) == 'table' and (node.type == 2 or node.type == 3) then add(c, MixOnlineLogic:IsNodePass(nodeId) and true or false) end
+		end
+	end,
+	buff = function(c, tb)
+		local logic = BuffTowerLogic
+		diffStages(c, logic.tbChallengeLevelConfig and logic.tbChallengeLevelConfig[tb.Id], function(levelId, diff)
+			return logic:CheckLevelPass(levelId, diff) and true or false
+		end)
+	end,
+	linkage = function(c, tb)
+		local logic = LinkageActivityLogic
+		diffStages(c, logic.tbLevelConfig, function(levelId, diff) return logic:IsLevelPass(levelId, diff) and true or false end)
+	end,
+	anniversary2 = function(c, tb)
+		local logic = SecondAnniversaryTower
+		for levelId, level in pairs(logic.tbTowerLevelConfig and logic.tbTowerLevelConfig[tb.Id] or {}) do
+			if isStage(level) then add(c, logic:CheckLevelPass(tb.Id, levelId) and true or false) end
+		end
+	end,
+	warchess = function(c, tb)
+		local logic = WarChessTower
+		for _, level in ipairs(logic.tbTowerLevelConfig and logic.tbTowerLevelConfig[tb.Id] or {}) do
+			if isStage(level) then add(c, logic:CheckLevelPass(level.LevelId) and true or false) end
+		end
+	end,
+	girltest = function(c)
+		local ok, pass = pcall(GirlTestLogic.Get_GirlTest_LevelPass, GirlTestLogic)
+		if not ok or type(pass) ~= 'string' then return end
+		for i = 1, #pass do add(c, pass:sub(i, i) ~= '0') end
+	end,
+}
+
+-- Missions of a list of mission rows (MusicMission, MonthMission): done = state 1 (to claim) or 2 (claimed).
+local function missionDone(info)
+	local ok, state = pcall(MissionManager.CheckInfoState, MissionManager, info, 3)
+	return ok and (tonumber(state) or 0) >= 1
+end
+local function entryMissions(c, entry, rows)
+	local seen = {}
+	for _, r in ipairs(rows) do
+		for _, pageId in ipairs(M.PagesOf(entry.Family, r.tb or {}, r.id)) do
+			local page = not seen[pageId] and NormalActivityConfig and NormalActivityConfig.tbActivityListConfig
+				and NormalActivityConfig.tbActivityListConfig[pageId]
+			seen[pageId] = true
+			-- event pages (template 11) list their missions; the hub pages list none
+			if type(page) == 'table' and type(page.tbAchievements) == 'table' then
+				for _, id in ipairs(page.tbAchievements) do
+					local info = MissionManager:GetOtherAchieve(id)
+					if info then add(c, missionDone(info)) end
+				end
+			end
+		end
+	end
+	if entry.Kind == 'music' and MusicMission then
+		for _, info in ipairs(MusicMission.tbAchieveList or {}) do add(c, missionDone(info)) end
+	elseif entry.Kind == 'anniversary2' and MonthMission then
+		local event = MonthMission.EVENT_TYPE_2YEAR or 2
+		for _, info in ipairs(MonthMission.tbAchieveList or {}) do
+			if info.missionEvent == event then add(c, missionDone(info)) end
+		end
+	end
+end
+
+-- Shop counts: shop id -> { [goodsId] = totalbuynum }, filled by the Shop_ReqGoodsList replies.
+M.shopCounts = M.shopCounts or {}
+function M.ShopIds(entry)
+	local byRow = M.SHOPS[entry.Kind]
+	if not byRow then return {} end
+	local out, seen = {}, {}
+	local keys = {}
+	if entry.Key == ALL then for key in pairs(byRow) do keys[#keys + 1] = key end else keys[1] = entry.Key end
+	for _, key in ipairs(keys) do
+		for _, id in ipairs(byRow[key] or {}) do
+			if not seen[id] then seen[id] = true; out[#out + 1] = id end
+		end
+	end
+	return out
+end
+-- The goods of a shop that have a total buy limit: { [goodsId] = limit } (the goods table never changes).
+M.limitedCache = M.limitedCache or {}
+local function limitedGoods(shopId)
+	if M.limitedCache[shopId] then return M.limitedCache[shopId] end
+	local out = {}
+	for _, shops in pairs(GoodsLogicC and GoodsLogicC.shopsGoodsCFG or {}) do
+		for goodsId, cfg in pairs(type(shops) == 'table' and shops[shopId] or {}) do
+			local limit = type(cfg) == 'table' and tonumber(cfg.TotalLimitNum)
+			if limit and limit > 0 then out[goodsId] = limit end
+		end
+	end
+	M.limitedCache[shopId] = out
+	return out
+end
+local function entryShop(c, entry)
+	for _, shopId in ipairs(M.ShopIds(entry)) do
+		local counts = M.shopCounts[shopId]
+		if not counts then return false end
+		for goodsId, limit in pairs(limitedGoods(shopId)) do add(c, (counts[goodsId] or 0) >= limit) end
+	end
+	return true
+end
+
+-- { stages, missions, shop } counters of an entry and its percent (nil when it has no part yet).
+function M.Completion(entry)
+	local parts = {}
+	local rows = entryRows(entry)
+	local stages = counter()
+	local stageFn = M.STAGES[entry.Kind]
+	for _, r in ipairs(rows) do
+		if stageFn and type(r.tb) == 'table' then
+			local ok, err = pcall(stageFn, stages, r.tb)
+			if not ok then log('stages of ' .. tostring(entry.Kind) .. ':' .. tostring(r.id) .. ': ' .. tostring(err)) end
+		end
+	end
+	parts.stages = stages
+	local missions = counter()
+	local ok, err = pcall(entryMissions, missions, entry, rows)
+	if not ok then log('missions of ' .. tostring(entry.Kind) .. ': ' .. tostring(err)) end
+	parts.missions = missions
+	local shop = counter()
+	local okShop, ready = pcall(entryShop, shop, entry)
+	parts.shop = shop
+	parts.shopReady = okShop and ready
+	local sum, n = 0, 0
+	for _, key in ipairs({ 'stages', 'missions', 'shop' }) do
+		local p = parts[key]
+		if p.total > 0 and (key ~= 'shop' or parts.shopReady) then
+			sum, n = sum + p.done / p.total, n + 1
+		end
+	end
+	parts.percent = n > 0 and math.floor(sum / n * 100 + 0.0001) or nil
+	return parts
+end
+
+function M.PercentText(entry)
+	local ok, parts = pcall(M.Completion, entry)
+	if not ok or not parts.percent then return '' end
+	local color = parts.percent >= 100 and '#7CFC8A' or '#FFDB73'
+	return string.format('  <color=%s>%d%%</color>', color, parts.percent)
+end
+
+-- Ask the server for the buy counts of every event shop on the page; each reply redraws the names.
+function M.RequestShops(list, onReply)
+	if not (GoodsLogicC and LuaCall and LuaCall.CallServer and LuaCall.Shop_ReqGoodsList) then return 0 end
+	if not M.stockOnReqGoodsList then
+		M.stockOnReqGoodsList = GoodsLogicC.OnReqGoodsList
+		GoodsLogicC.OnReqGoodsList = function(self, tbParam)
+			if type(tbParam) == 'table' and type(tbParam.shopid) == 'number' and type(tbParam.goodslist) == 'table' then
+				local counts = {}
+				for _, good in ipairs(tbParam.goodslist) do
+					if type(good) == 'table' and good.goodsid then counts[good.goodsid] = tonumber(good.totalbuynum) or 0 end
+				end
+				M.shopCounts[tbParam.shopid] = counts
+				if M.onShopReply then pcall(M.onShopReply, tbParam.shopid) end
+			end
+			return M.stockOnReqGoodsList(self, tbParam)
+		end
+	end
+	M.onShopReply = onReply
+	local sent, seen = 0, {}
+	for _, entry in ipairs(list) do
+		if not M.Locked(entry) then
+			for _, shopId in ipairs(M.ShopIds(entry)) do
+				if not seen[shopId] then
+					seen[shopId] = true
+					sent = sent + 1
+					pcall(LuaCall.CallServer, LuaCall, LuaCall.Shop_ReqGoodsList, { shopid = shopId })
+				end
+			end
+		end
+	end
+	return sent
+end
+
 -- Page --------------------------------------------------------------------------------------------------
 
 local function newObject(name, parent)
@@ -785,6 +1083,34 @@ function M.SelectTab(page, section)
 	return true
 end
 
+-- The text under a tile: name and completion percent, then the unlock stage or the month and story scenes.
+function M.TileText(entry)
+	local locked, chapter, stage = M.Locked(entry)
+	local text = entry.Name
+	if locked then
+		return text .. string.format('\n<size=18>Clear %d-%d</size>', chapter, stage)
+	end
+	text = text .. M.PercentText(entry)
+	local small = M.SceneText(entry)
+	if entry.Month ~= '' then small = small ~= '' and (entry.Month .. '  ·  ' .. small) or entry.Month end
+	if small ~= '' then text = text .. '\n<size=18>' .. small .. '</size>' end
+	return text
+end
+
+-- Write the names again: all of them, or (shopId) those of the events that sell in that shop.
+function M.RefreshNames(page, shopId)
+	for _, n in ipairs(page and page.names or {}) do
+		local hit = shopId == nil
+		if not hit then
+			for _, id in ipairs(M.ShopIds(n.entry)) do if id == shopId then hit = true; break end end
+		end
+		if hit then
+			local ok, text = pcall(M.TileText, n.entry)
+			if ok then n.label.text = text end
+		end
+	end
+end
+
 local function tile(page, entry, pos, template)
 	local UGUI = U3D.UI
 	local parent = page.tabs[entry.Section].content
@@ -824,16 +1150,9 @@ local function tile(page, entry, pos, template)
 	btn.targetGraphic = img
 	btn.onClick:AddListener(function() M.Tap(entry) end)
 	if template then
-		local text = entry.Name
-		if locked then
-			text = text .. string.format('\n<size=18>Clear %d-%d</size>', chapter, stage)
-		else
-			local small = M.SceneText(entry)
-			if entry.Month ~= '' then small = small ~= '' and (entry.Month .. '  ·  ' .. small) or entry.Month end
-			if small ~= '' then text = text .. '\n<size=18>' .. small .. '</size>' end
-		end
-		local t = label(template, parent, text, pos.x - 10, -pos.y - M.TILE_H - 2, M.TILE_W + 20, M.LABEL_H)
+		local t = label(template, parent, M.TileText(entry), pos.x - 10, -pos.y - M.TILE_H - 2, M.TILE_W + 20, M.LABEL_H)
 		if locked then t.color = U3D.Color(0.62, 0.62, 0.62, 1) end
+		page.names[#page.names + 1] = { label = t, entry = entry }
 	end
 end
 
@@ -874,7 +1193,7 @@ function M.BuildPage(ui, list)
 	scroll.movementType = UGUI.ScrollRect.MovementType.Clamped
 	scroll.scrollSensitivity = 30
 	local tiles, tabs = M.Layout(list)
-	local page = { view = view, scroll = scroll, tabs = {}, count = #list, locks = M.LockSignature(list) }
+	local page = { view = view, scroll = scroll, tabs = {}, names = {}, count = #list, locks = M.LockSignature(list) }
 	local template = textTemplate(ui)
 	for k, tab in ipairs(tabs) do
 		local content, contentRt = newObject('Content' .. tab.section, area.transform)
@@ -914,12 +1233,20 @@ function M.ShowPage(ui, list)
 	if not page or page.count ~= #list or page.locks ~= M.LockSignature(list) then
 		local ok, err = pcall(M.BuildPage, ui, list)
 		if not ok then log('page failed: ' .. tostring(err)) end
+	else
+		M.RefreshNames(page)
 	end
+	-- Buy counts of the event shops: each reply writes the names again with the shop part.
+	local ok, err = pcall(M.RequestShops, list, function(shopId)
+		if ui.gcgEventPage then M.RefreshNames(ui.gcgEventPage, shopId) end
+	end)
+	if not ok then log('shop requests failed: ' .. tostring(err)) end
 	return true
 end
 
 -- Called from UI_CoopChoose:OnOpen for its stock uses: hide the page so the stock panels show.
 function M.HidePage(ui)
+	M.onShopReply = nil
 	ui.gcgEventList = nil
 	ui.gcgEventPage = nil
 	local mul = ui.transMul
