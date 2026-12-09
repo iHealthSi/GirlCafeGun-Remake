@@ -137,6 +137,11 @@ import {
   parseCardBreakRequest,
 } from "../game-data/card-break-data.js";
 import {
+  CardRefitError,
+  LUA_COMMAND_CARD_REFIT,
+  parseCardRefitRequest,
+} from "../game-data/card-refit-data.js";
+import {
   LUA_COMMAND_CARD_DECOMPOSE,
   parseCardDecompositionRequest,
 } from "../game-data/card-decomposition-data.js";
@@ -4934,6 +4939,67 @@ export function createGatewayServer({
             feature: "card.break",
             guid: request.guid,
             breakLevel: result.card.breakLevel,
+            coinCost: result.coinCost,
+          });
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_CARD_REFIT) {
+          // LuaCall.lua Card_Refit acts only on {ok = true}: a refusal gets no
+          // reply, as the client has no failure branch (the button checks first).
+          const request = parseCardRefitRequest(call?.parameters);
+          if (!request) {
+            logger.warn("card.refit.invalid_request", {
+              peer,
+              account: context.account,
+              parameters: call?.parameters,
+            });
+            return;
+          }
+          let result;
+          try {
+            result = await players.refitCard(
+              context.account,
+              request.guid,
+              request.step,
+            );
+          } catch (error) {
+            if (!(error instanceof CardRefitError)) throw error;
+            logger.warn("card.refit.rejected", {
+              peer,
+              account: context.account,
+              guid: request.guid,
+              step: request.step,
+              reason: error.reason,
+            });
+            return;
+          }
+          context.player = result.player;
+          // UI_CardMain:ReceiveUpResult reads the card again: update it first.
+          send(
+            COMMAND.ITEM_UPDATE_NTF,
+            0,
+            makeItemUpdateNotification([result.card, ...result.consumedItems]),
+          );
+          for (const money of result.updatedMoney) {
+            send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+          }
+          sendTaskValues(0, result.player.taskValues);
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: LUA_COMMAND_CARD_REFIT,
+              tbParam: { ok: true },
+            }),
+          );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            method: "LuaCall",
+            command: LUA_COMMAND_CARD_REFIT,
+            feature: "card.refit",
+            guid: request.guid,
+            refitNum: result.card.refitNum,
             coinCost: result.coinCost,
           });
           return;

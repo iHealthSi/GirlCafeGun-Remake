@@ -2,6 +2,7 @@ import { GachaCatalog, type Gdpl } from "./gacha-data.js";
 import { weaponRarityOf } from "./weapon-skill-data.js";
 import { runeTemplateCatalog } from "./rune-data.js";
 import { cardRarityOf } from "./custom-card-data.js";
+import { refitPower } from "./card-refit-data.js";
 
 export interface FormationPowerItem {
   guid: number;
@@ -11,6 +12,8 @@ export interface FormationPowerItem {
   templateLevel: number;
   enhanceLevel: number;
   breakLevel: number;
+  refitNum?: number;
+  syncRate?: number;
 }
 
 export interface FormationPowerPlayer {
@@ -103,9 +106,9 @@ function rounded(value: number): number {
 
 /**
  * Mirrors the client FormationCommon.ComputePowerValue formula for every
- * combat component represented by the offline save. Weapon calibration parts,
- * card refits and sync bonuses are not persisted yet, so this is deliberately
- * a conservative value when those systems are added later.
+ * combat component represented by the offline save, card refits and sync
+ * states included. Weapon calibration parts are not persisted yet, so this is
+ * deliberately a conservative value when that system is added later.
  */
 export function maximumFormationPower(player: FormationPowerPlayer): number {
   const inventory = new Map(player.inventory.map((item) => [item.guid, item]));
@@ -117,7 +120,7 @@ export function maximumFormationPower(player: FormationPowerPlayer): number {
       const main = inventory.get(fightCard.mainCardGuid);
       if (!main || main.genre !== 1) continue;
 
-      let groupPower = cardPower(main, "main");
+      let groupPower = cardPower(main, "main") + refitPower(main);
       const weapon = inventory.get(fightCard.weaponGuid);
       if (weapon?.genre === 2) {
         groupPower += weaponPower(weapon);

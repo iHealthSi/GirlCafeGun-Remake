@@ -21,7 +21,13 @@ import {
   readPacket,
   type GamePacket,
 } from "../src/protocol/packet.js";
-import { decodeFields, fieldBytes, firstString } from "../src/protocol/protobuf.js";
+import {
+  decodeFields,
+  fieldBytes,
+  firstBytes,
+  firstNumber,
+  firstString,
+} from "../src/protocol/protobuf.js";
 import { createGatewayServer } from "../src/servers/gateway-server.js";
 import { mkdtemp } from "./helpers/temp.js";
 
@@ -194,6 +200,7 @@ async function fixture({ verify = true } = {}) {
     );
   }
   return {
+    store,
     players,
     send,
     call,
@@ -512,4 +519,93 @@ describe("gateway error replies", () => {
       expect(f.players.get("offline")).toBeNull();
     },
   );
+});
+
+describe("card refit over LuaCall 8", () => {
+  async function refitFixture(syncRate: number) {
+    const f = await fixture();
+    const base = { createTime: 1, enhanceExp: 0, breakLevel: 0, lockOn: 0 };
+    await f.store.update((state) => {
+      const player = state.players[account]!;
+      // Girl 2's refit card (CardRefit.txt row 1) and its step 1 items.
+      player.inventory.push(
+        {
+          ...base,
+          guid: 9_100,
+          genre: 1,
+          detail: 2,
+          particular: 1,
+          templateLevel: 3,
+          count: 1,
+          enhanceLevel: 1,
+          syncRate,
+        },
+        {
+          ...base,
+          guid: 9_101,
+          genre: 7,
+          detail: 2,
+          particular: 7,
+          templateLevel: 3,
+          count: 5,
+          enhanceLevel: 0,
+        },
+      );
+      player.money = player.money.filter(({ id }) => id !== 2);
+      player.money.push({ id: 2, count: 100_000 });
+      const girl = player.girls.find(({ girlId }) => girlId === 2);
+      if (girl) girl.level = 40;
+      else
+        player.girls.push({
+          girlId: 2,
+          level: 40,
+          exp: 0,
+          modelId: 0,
+          moodValue: 0,
+          vigor: 0,
+          flag: 0,
+        });
+    });
+    return f;
+  }
+  const request = { sCmd: 8, tbParam: { guid: 9_100, refitNum: 1 } };
+
+  it("updates the card, then answers ok", async () => {
+    const f = await refitFixture(25_000);
+    const packets = await f.call("LuaCall", request, isCall("LuaCall", { sCmd: 8 }));
+
+    expect(calls(packets).at(-1)?.parameters).toEqual({
+      sCmd: 8,
+      tbParam: { ok: true },
+    });
+    const update = packets.findIndex(
+      ({ command }) => command === COMMAND.ITEM_UPDATE_NTF,
+    );
+    expect(update).toBeGreaterThanOrEqual(0);
+    expect(update).toBeLessThan(packets.findIndex(isCall("LuaCall", { sCmd: 8 })));
+    const info = decodeFields(firstBytes(decodeFields(packets[update]!.payload), 1)!);
+    expect(firstNumber(info, 1)).toBe(9_100);
+    expect(firstNumber(info, 19)).toBe(1);
+    expect(firstNumber(info, 18)).toBe(25_000);
+    expect(packets.some(({ command }) => command === COMMAND.MONEY_UPDATE_NTF)).toBe(
+      true,
+    );
+    const card = f.players.get(account)!.inventory.find(({ guid }) => guid === 9_100)!;
+    expect(card.refitNum).toBe(1);
+  });
+
+  it("sends nothing when the sync rate is too low", async () => {
+    const f = await refitFixture(24_999);
+    const [packets] = await Promise.all([
+      f.call("LuaCall", request, (packet) => packet.command === COMMAND.TASK_VALUE_RSP),
+      f.probe(),
+    ]);
+    // Only the transport ack of the call, then the probe's answer.
+    expect(packets.map(({ command }) => command)).toEqual([
+      COMMAND.C2S_CALL_RSP,
+      COMMAND.TASK_VALUE_RSP,
+    ]);
+    const card = f.players.get(account)!.inventory.find(({ guid }) => guid === 9_100)!;
+    expect(card.refitNum).toBeUndefined();
+  });
 });

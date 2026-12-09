@@ -590,6 +590,10 @@ function makeItemInfo(item: InventoryEntryState): Buffer {
       fieldBytes(11, makeMiniSkill(skill.skillId, skill.skillLevel, skill.skillType)),
     ),
     fieldVarint(13, item.lockOn),
+    // ItemInfo 18 syncrate and 19 refitnum: card refit (card-refit-data.ts).
+    // Left out at 0, which the client reads as the default.
+    ...(item.syncRate ? [fieldVarint(18, item.syncRate)] : []),
+    ...(item.refitNum ? [fieldVarint(19, item.refitNum)] : []),
   ]);
 }
 
