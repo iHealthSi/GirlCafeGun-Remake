@@ -36,8 +36,6 @@ import json
 import os
 import re
 
-import unity_l2d
-
 MIN_CLIPS = 10
 COVER_TIE = 0.01   # about one parameter of a base rig (80-146 parameters)
 OWN_SUFFIX = "_own"
@@ -67,6 +65,7 @@ def model_num(name):
 def choose_donor(girl_dir, base_params, base_parts, skin=False):
     """(donor bundle name, score rows of every candidate). None when no model of the girl has MIN_CLIPS clips.
     skin: also the skin stats of the textures of each candidate with MIN_CLIPS clips (row "skin")."""
+    import unity_l2d   # needs UnityPy; imported here so that patch discovery works without it
     rows = []
     for f in sorted(glob.glob(os.path.join(girl_dir, "l2d*.u"))):
         name = os.path.basename(f)[:-2]

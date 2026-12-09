@@ -15,7 +15,6 @@ import os
 import shutil
 
 import base_models
-import unity_l2d
 
 ID = "base-body-clips"
 TITLE = "Base body plays its outfit's clips"
@@ -31,6 +30,7 @@ def applies(key):
 
 
 def apply(ctx):
+    import unity_l2d   # needs UnityPy; imported here so that patch discovery works without it
     rep, start = ctx.rep, ctx.start
     params, parts = set(start["Parameters"]), set(start["Parts"])
     donor, rows = base_models.candidates(ctx)
