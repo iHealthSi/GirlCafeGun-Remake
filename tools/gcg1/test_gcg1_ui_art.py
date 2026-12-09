@@ -20,7 +20,8 @@ def icon_with_caption():
     return im
 
 
-needs_font = unittest.skipUnless(os.path.isfile(ua.FONT), "no font %s: set GCG_FONT_PATH to a .ttf" % ua.FONT)
+needs_font = unittest.skipUnless(os.path.isfile(ua.FONT) or ua._fallback(),
+                                 "no font %s: set GCG_FONT_PATH to a .ttf" % ua.FONT)
 
 
 class Redraw(unittest.TestCase):
@@ -55,6 +56,31 @@ class Redraw(unittest.TestCase):
     def test_labels_unique(self):
         names = [(w, n) for w, n, _, _ in ua.LABELS]
         self.assertEqual(len(names), len(set(names)))
+
+
+class Fallback(unittest.TestCase):
+    """Without Bahnschrift the labels use the bundled Barlow, one file per width."""
+    def test_bundled_barlow_draws(self):
+        old = ua.FONT
+        ua.FONT = ua.BAHNSCHRIFT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-such-font.ttf")
+        try:
+            self.assertTrue(ua._fallback())
+            for style in ua.STYLES:
+                self.assertIn("Barlow", ua._font(40, style).getname()[0])
+            out = ua.redraw(icon_with_caption(), "Ab", {"box": (0, 36, 60, 60)})
+            self.assertFalse((np.array(out)[36:] == np.array(icon_with_caption())[36:]).all(), "nothing drawn")
+        finally:
+            ua.FONT = ua.BAHNSCHRIFT = old
+
+    def test_asked_font_missing_is_an_error(self):
+        old = ua.FONT
+        ua.FONT = "no-such-font.ttf"
+        try:
+            self.assertFalse(ua._fallback())
+            with self.assertRaises(FileNotFoundError):
+                ua._font(40, "Bold")
+        finally:
+            ua.FONT = old
 
 
 if __name__ == "__main__":

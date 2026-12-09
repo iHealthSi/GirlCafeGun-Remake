@@ -25,9 +25,14 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 SHARED = "assets/bin/Data/00000000000000000000000000000000"
-# Bahnschrift ships with Windows 10 and later; elsewhere give a .ttf with patch --font or GCG_FONT_PATH
-FONT = os.environ.get("GCG_FONT_PATH") or r"C:\Windows\Fonts\bahnschrift.ttf"
+# Bahnschrift ships with Windows 10 and later. Without it the labels use the bundled Barlow (fonts/, SIL Open Font
+# License), one file per width. patch --font or GCG_FONT_PATH: any other .ttf.
+BAHNSCHRIFT = r"C:\Windows\Fonts\bahnschrift.ttf"
+FONT = os.environ.get("GCG_FONT_PATH") or BAHNSCHRIFT
 STYLES = ("Bold", "Bold SemiCondensed", "Bold Condensed")
+_FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+FALLBACK = dict(zip(STYLES, (os.path.join(_FONTS, f) for f in (
+    "Barlow-Bold.ttf", "BarlowSemiCondensed-Bold.ttf", "BarlowCondensed-Bold.ttf"))))
 SS = 4
 # the flat grey tile labels (dark text, no outline) and the gold labels of the home icons
 TILE = {"face": (72, 74, 80), "stroke": (246, 246, 246)}
@@ -230,13 +235,22 @@ LABELS = [
 
 
 # ------------------------------------------------------------------ drawing
+def _fallback():
+    """True when the labels use the bundled Barlow: no Bahnschrift and no other font asked for."""
+    return FONT == BAHNSCHRIFT and not os.path.isfile(FONT)
+
+
 def _need_font():
-    if not os.path.isfile(FONT):
-        raise FileNotFoundError("no font %s: give a .ttf with patch --font or GCG_FONT_PATH" % FONT)
+    files = list(FALLBACK.values()) if _fallback() else [FONT]
+    for f in files:
+        if not os.path.isfile(f):
+            raise FileNotFoundError("no font %s: give a .ttf with patch --font or GCG_FONT_PATH" % f)
 
 
 def _font(size, style):
     _need_font()
+    if _fallback():
+        return ImageFont.truetype(FALLBACK[style], size)
     f = ImageFont.truetype(FONT, size)
     try:
         f.set_variation_by_name(style)
