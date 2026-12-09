@@ -257,6 +257,10 @@ import {
   isWeaponBreakthroughMaterial,
 } from "../game-data/weapon-breakthrough-data.js";
 import {
+  chooseWeaponCalibration,
+  startWeaponCalibration,
+} from "../game-data/weapon-calibration-data.js";
+import {
   addWeaponExperience,
   sacrificedWeaponValue,
   weaponExperienceMaterial,
@@ -766,6 +770,10 @@ export interface InventoryEntryState {
   cardSkillLevels?: [number, number, number, number];
   runeSkills?: number[];
   runePendingSkills?: number[];
+  /** Weapon calibration: levels of the additional passive slots (default 1). */
+  calibrationLevels?: number[];
+  /** Weapon calibration: unanswered recast result, shown as skill type 4. */
+  calibrationPending?: number[];
 }
 
 export type CharacterCardState = InventoryEntryState;
@@ -13312,6 +13320,32 @@ export class PlayerRepository {
       coinCost: result.coinCost,
     });
     return result;
+  }
+
+  /** WeaponLogicMsg nCmd 4 (select null) and nCmd 5 (select 1 or 2). Throws WeaponCalibrationError. */
+  async calibrateWeapon(
+    account: string,
+    guid: number,
+    select: number | null,
+    draw?: (max: number) => number,
+  ) {
+    return this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const changes =
+        select === null
+          ? startWeaponCalibration(player, guid, draw)
+          : chooseWeaponCalibration(player, guid, select);
+      const snapshot = structuredClone(player);
+      return {
+        player: snapshot,
+        weapon: snapshot.inventory.find((item) => item.guid === guid)!,
+        updatedItems: snapshot.inventory.filter((item) =>
+          changes.itemGuids.has(item.guid),
+        ),
+        updatedMoney: snapshot.money.filter((entry) => changes.moneyIds.has(entry.id)),
+      };
+    });
   }
 
   async handleRuneRequest(

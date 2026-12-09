@@ -17,6 +17,7 @@ import type { AppConfig } from "../config.js";
 import type { CafePet } from "../game-data/cafe-pets.js";
 import type { TowerPet } from "../game-data/tower-pet-data.js";
 import { weaponPassiveSkills } from "../game-data/weapon-skill-data.js";
+import { weaponCalibrationSkills } from "../game-data/weapon-calibration-data.js";
 import { characterCardSkills } from "../game-data/card-skill-data.js";
 import { oathCardSkills } from "../game-data/oath-card-skill-data.js";
 import type {
@@ -578,6 +579,9 @@ function makeItemInfo(item: InventoryEntryState): Buffer {
       item.templateLevel,
       item.breakLevel,
     ).map((skill) =>
+      fieldBytes(11, makeMiniSkill(skill.skillId, skill.skillLevel, skill.skillType)),
+    ),
+    ...weaponCalibrationSkills(item).map((skill) =>
       fieldBytes(11, makeMiniSkill(skill.skillId, skill.skillLevel, skill.skillType)),
     ),
     ...oathCardSkills(item).map((skill) =>

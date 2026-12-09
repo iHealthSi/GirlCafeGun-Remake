@@ -150,6 +150,7 @@ import {
   WeaponBreakthroughError,
 } from "../game-data/weapon-breakthrough-data.js";
 import { parseWeaponEnhancementRequest } from "../game-data/weapon-enhancement-data.js";
+import { WeaponCalibrationError } from "../game-data/weapon-calibration-data.js";
 import { RUNE_SLOT_COUNT } from "../game-data/rune-data.js";
 import { RuneOperationError } from "../game-data/rune-progression-data.js";
 import {
@@ -3548,6 +3549,54 @@ export function createGatewayServer({
                 guid: error.guid,
                 reason: error.reason,
                 nError,
+              });
+            }
+            return;
+          }
+          if (weaponCommand === 4 || weaponCommand === 5) {
+            // Calibration (recast): 4 pays and rolls, 5 keeps or takes the result.
+            const guid = Number(parameters.nGuid);
+            const select = weaponCommand === 5 ? Number(parameters.nSelect) : null;
+            try {
+              const result = await players.calibrateWeapon(
+                context.account,
+                guid,
+                select,
+              );
+              context.player = result.player;
+              send(
+                COMMAND.ITEM_UPDATE_NTF,
+                0,
+                makeItemUpdateNotification([result.weapon, ...result.updatedItems]),
+              );
+              for (const money of result.updatedMoney) {
+                send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+              }
+              send(
+                COMMAND.NTF_S2C_CALL,
+                0,
+                makeServerLuaCall("WeaponLogicMsg", { nError: 0, nCmd: weaponCommand }),
+              );
+              logger.info("weapon.calibration.response", {
+                account: context.account,
+                nCmd: weaponCommand,
+                guid,
+                select,
+                pending: result.weapon.calibrationPending ?? null,
+                levels: result.weapon.calibrationLevels ?? null,
+              });
+            } catch (error) {
+              if (!(error instanceof WeaponCalibrationError)) throw error;
+              send(
+                COMMAND.NTF_S2C_CALL,
+                0,
+                makeServerLuaCall("WeaponLogicMsg", { nError: 1, nCmd: weaponCommand }),
+              );
+              logger.warn("weapon.calibration.rejected", {
+                account: context.account,
+                nCmd: weaponCommand,
+                guid,
+                reason: error.reason,
               });
             }
             return;

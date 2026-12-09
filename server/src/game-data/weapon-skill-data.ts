@@ -15,8 +15,8 @@ import type { Gdpl } from "./gacha-data.js";
  * - skilltype 1 -> `WeaponItem.MainSkillLevel` (not sent; battle-only);
  * - skilltype 2 -> `passiveskill[i]` / `passiveskilllevel[i]` (config
  *   passive skills, what the inspect page renders);
- * - skilltype 4 -> `recastskill[i]` / `recastskilllevel[i]` (recast skills;
- *   recast is unimplemented, so none are sent).
+ * - skilltype 4 -> `recastskill[i]` / `recastskilllevel[i]` (calibration result;
+ *   see weapon-calibration-data.ts, which also adds the type 2 calibration slots).
  *
  * A weapon's passive skills come from its template `PassiveSkill1` /
  * `PassiveSkill2` and their level is raised by 1 per breakthrough
