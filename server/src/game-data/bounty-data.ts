@@ -445,7 +445,7 @@ export function rollBountyRun(
 }
 
 /** Adds an award to the list, raising the count of an equal entry (same GDPL and flag). */
-function addMergedAward(list: Award[], award: Award): void {
+export function addMergedAward(list: Award[], award: Award): void {
   const same = list.find(
     (entry) =>
       entry[0] === award[0] &&
