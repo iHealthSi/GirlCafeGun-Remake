@@ -84,6 +84,12 @@ local function mock(name)
   return setmetatable({}, {
     __index = function(_, k)
       if k == 'AddListener' then return function(_, fn) LISTENERS[#LISTENERS + 1] = fn end end
+      if k == '__mockname' then return name end
+      -- Unity's Transform.SetParent takes a Transform: a GameObject there raises on the phone (release 114).
+      if k == 'SetParent' then return function(_, parent)
+        local n = type(parent) == 'table' and parent.__mockname or tostring(parent)
+        if not (n:find('transform$') or n == 'Mul') then error('SetParent with a non-Transform: ' .. n) end
+      end end
       if k == 'Find' then return function(_, path) if path == 'GcgEventView' then return nil end return mock(path) end end
       local v = store[k]
       if v == nil then v = mock(name .. '.' .. tostring(k)); store[k] = v end

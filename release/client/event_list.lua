@@ -889,7 +889,7 @@ function M.BuildPage(ui, list)
 			text.alignment = U3D.TextAnchor.MiddleCenter
 			text.fontSize = 26
 		end
-		page.tabs[tab.section] = { content = content, contentRt = contentRt, image = img, label = text,
+		page.tabs[tab.section] = { content = content.transform, contentRt = contentRt, image = img, label = text,
 			button = btnGo:AddComponent(typeof(UGUI.Button)) }
 		page.tabs[tab.section].button.targetGraphic = img
 	end
