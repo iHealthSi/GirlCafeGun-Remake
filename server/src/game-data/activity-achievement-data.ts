@@ -346,6 +346,11 @@ export class ActivityAchievementCatalog {
     return this.#activities.get(activityId) ?? null;
   }
 
+  /** Every activity that lists achievements, shown now or not. */
+  activityIds(): number[] {
+    return [...this.#byActivity.keys()];
+  }
+
   activityAchievementIds(activityId: number): readonly number[] {
     return this.#byActivity.get(activityId) ?? [];
   }
@@ -598,6 +603,7 @@ export function playerAchievementSources(
  * - 83 highest card level of one girl [level, girl]
  * - 85 girls at affection level N [girls, level]
  * - 135 affection level of one girl [level, girl]
+ * - 172 cards of one girl at level N [girl, level, cards] (a card refit gate)
  *
  * Types 83 and 135 follow the GCG2-Offline C# build (EventMissionProgress.Derive,
  * MissionFeature.DerivedProgress); a card's detail is its girl id.
@@ -731,9 +737,48 @@ export function derivedAchievementProgress(
     case 135:
       if (second === undefined) return null;
       return player.girls.find(({ girlId }) => girlId === second)?.level ?? 0;
+    case 172: {
+      // [girl, level, cards]: owned cards of the girl at that level or higher
+      // (SssjServer MissionFeature.DerivedProgress counts the stack sizes).
+      const girl = counts[0];
+      if (girl === undefined || second === undefined) return null;
+      return player.inventory
+        .filter(
+          (item) =>
+            item.genre === CARD_GENRE &&
+            item.detail === girl &&
+            item.enhanceLevel >= second &&
+            (item.count ?? 1) > 0,
+        )
+        .reduce((total, item) => total + (item.count ?? 1), 0);
+    }
     default:
       return null;
   }
+}
+
+/**
+ * The counted types that AchieveType.txt marks "counts only after the
+ * prerequisite achievement is done" (174 trainings of a girl, 175 head pats of
+ * a girl).
+ */
+export const PREREQUISITE_COUNTED_TYPES: ReadonlySet<number> = new Set([174, 175]);
+
+/** False while a PREREQUISITE_COUNTED_TYPES mission's preMissionId is not done. */
+export function prerequisiteMet(
+  player: ActivityAchievementPlayer,
+  catalog: ActivityAchievementCatalog,
+  config: AchievementConfig,
+): boolean {
+  if (!PREREQUISITE_COUNTED_TYPES.has(config.type) || config.previousId <= 0)
+    return true;
+  const previous = catalog.achievement(config.group, config.previousId);
+  if (!previous) return false;
+  const stored = achievementProgress(
+    player.taskValues[String(makeAchievementTaskId(previous.group, previous.id))] ?? 0,
+  );
+  const derived = derivedAchievementProgress(player, previous) ?? 0;
+  return Math.max(stored, derived) >= requiredAchievementCount(previous);
 }
 
 /**
@@ -877,6 +922,13 @@ export function reconcileActivityAchievements(
  *   board's help text, lang key activity.birthdayparty_help)
  *
  * Not counted: co-op solo, Girl Trial and club boss fights (types 103 and 147).
+ *
+ * Added for the card refit gates (card-refit-data.ts; AchieveType.txt):
+ * - 173 bounty clears with one card at a refit step [clears, 2, difficulty,
+ *   refit step, G, D, P, L]
+ * - 174 trainings of one girl [count, girl] and 175 head pats of one girl
+ *   [count, girl]: both count only after the previous mission is done
+ *   (prerequisiteMet)
  */
 /**
  * The counter of a "mission.counted" event that one mission reads, from its
@@ -1135,6 +1187,42 @@ export function countedAchievementIncrement(
         : 0;
     case 149:
       return event.type === "diamonds.spent" ? event.amount : 0;
+    case 173: {
+      // [clears, level type, difficulty, refit step, G, D, P, L]: a clear with
+      // that card at that refit step or higher. [INFER] Level type: every row
+      // has 2 and says "bounty" (悬赏) in its text, though AchieveType.txt names
+      // tbLogic.ActivityType, where Bounty is 1; SssjServer
+      // ChapterCombatProgress.RecordBounty reads 2 as a bounty too.
+      const [, kind, difficulty, refit, genre, detail, particular, level] =
+        config.counts;
+      if (
+        event.type !== "bounty.cleared" ||
+        kind !== 2 ||
+        difficulty !== event.difficulty
+      )
+        return 0;
+      return event.cards?.some(
+        (card) =>
+          card.refitNum >= (refit ?? 0) &&
+          card.genre === genre &&
+          card.detail === detail &&
+          card.particular === particular &&
+          card.templateLevel === level,
+      )
+        ? 1
+        : 0;
+    }
+    case 174:
+      // [trainings, girl]
+      return event.type === "girl.training_finished" &&
+        config.counts[1] === event.girlId
+        ? 1
+        : 0;
+    case 175:
+      // [head pats, girl]
+      return event.type === "girl.head_patted" && config.counts[1] === event.girlId
+        ? 1
+        : 0;
     default:
       return 0;
   }
@@ -1154,6 +1242,7 @@ export function countActivityAchievements(
   reconcileBirthdayBoards(player, catalog, now);
   reconcileEventPageDailies(player, catalog, now);
   for (const config of catalog.achievements(ACHIEVEMENT_TASK_GROUP)) {
+    if (!prerequisiteMet(player, catalog, config)) continue;
     addAchievementCount(player, config, countedAchievementIncrement(config, event));
   }
   const counted = new Set<number>();
@@ -1178,6 +1267,7 @@ export function countActivityAchievements(
       )
         continue;
       counted.add(achievementId);
+      if (!prerequisiteMet(player, catalog, config)) continue;
       addAchievementCount(player, config, countedAchievementIncrement(config, event));
     }
   }
@@ -1300,7 +1390,8 @@ function raiseAchievementProgress(
   );
 }
 
-function addAchievementCount(
+/** Adds to the stored progress; keeps the claim mark. */
+export function addAchievementCount(
   player: ActivityAchievementPlayer,
   config: AchievementConfig,
   increment: number,

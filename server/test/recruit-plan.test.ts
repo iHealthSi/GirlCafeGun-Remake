@@ -11,7 +11,7 @@ import { loadConfig } from "../src/config.js";
 import { AutoUseItemCatalog } from "../src/game-data/auto-use-item-data.js";
 import { makeIBShopTaskId } from "../src/game-data/ib-shop-data.js";
 import {
-  EARTH_COINS_PER_YEN,
+  EARTH_COINS_PER_CNY,
   makeRecruitPlanTaskId,
   RecruitPlanCatalog,
   recruitDayFlag,
@@ -110,7 +110,7 @@ function flags(store: JsonStore<PersistedState>): number[] {
 
 describe("recruit plan table", () => {
   it("serves the Escort Plan (activity 149) as pack 131 for 1280 Earth Coins", () => {
-    expect(EARTH_COINS_PER_YEN).toBe(10);
+    expect(EARTH_COINS_PER_CNY).toBe(10);
     expect(plan).toMatchObject({
       id: ACTIVITY,
       packId: PACK,

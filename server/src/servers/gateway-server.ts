@@ -137,6 +137,11 @@ import {
   parseCardBreakRequest,
 } from "../game-data/card-break-data.js";
 import {
+  CardRefitError,
+  LUA_COMMAND_CARD_REFIT,
+  parseCardRefitRequest,
+} from "../game-data/card-refit-data.js";
+import {
   LUA_COMMAND_CARD_DECOMPOSE,
   parseCardDecompositionRequest,
 } from "../game-data/card-decomposition-data.js";
@@ -145,8 +150,16 @@ import {
   WeaponBreakthroughError,
 } from "../game-data/weapon-breakthrough-data.js";
 import { parseWeaponEnhancementRequest } from "../game-data/weapon-enhancement-data.js";
+import { WeaponCalibrationError } from "../game-data/weapon-calibration-data.js";
 import { RUNE_SLOT_COUNT } from "../game-data/rune-data.js";
 import { RuneOperationError } from "../game-data/rune-progression-data.js";
+import {
+  BAG_SELL_COMMANDS,
+  BagSellError,
+  bagSellErrorReply,
+  bagSellReply,
+  parseBagSellRequest,
+} from "../game-data/bag-sell-data.js";
 import { cardRarityOf, isCustomGirlCard } from "../game-data/custom-card-data.js";
 import {
   rotationSelectorCatalog,
@@ -206,6 +219,7 @@ import {
 import {
   FREE_GIFT_PACK_AWARD,
   FREE_GIFT_PACK_ID,
+  FreeIBItemCatalog,
   IB_SHOP_ERROR_UNKNOWN_ITEM,
   LUA_COMMAND_DO_RECHARGE,
   LUA_COMMAND_PAY_RESULT_SUCCESS,
@@ -238,7 +252,7 @@ import {
   parseDeleteHouseThemeRequest,
   isNativeFixedHouseObjectId,
 } from "../game-data/house-data.js";
-import { YEN_COIN_PACKS, YenPackCatalog } from "../game-data/yen-shop-data.js";
+import { GiftPackCatalog } from "../game-data/gift-pack-data.js";
 import type { Logger } from "../logger.js";
 import {
   AchievementAwardError,
@@ -308,7 +322,9 @@ import {
   makeSettlementReply,
   makeTaskValueSync,
   makeVerifyResponse,
+  makePlayerFieldUpdateNotification,
   makePlayerUpdateNotification,
+  PLAYER_UPDATE_TYPE,
   parseRenameName,
   parseTaskChanges,
 } from "../protocol/messages.js";
@@ -689,6 +705,31 @@ function parseGirlAppearanceCall(call: LuaCall | null): GirlAppearanceCall | nul
 interface FormationUpdateCall {
   command: number;
   formation: FormationState;
+}
+
+/** LuaCall 24 Formation_Change_Name: `{ Id, Name }` from ui_formation.lua OnBtnClickRename. */
+export const LUA_COMMAND_FORMATION_CHANGE_NAME = 24;
+/**
+ * The rename dialog (ui_changeteamname.lua) allows 2-18 characters in English and
+ * 4-12 in Chinese; the server only refuses empty or clearly too long names.
+ */
+export const FORMATION_TITLE_MAX_LENGTH = 24;
+
+export function parseFormationRenameCall(
+  call: LuaCall | null,
+): { id: number; title: string } | null {
+  if (!call || typeof call.parameters !== "object" || call.parameters === null) {
+    return null;
+  }
+  const tbParam = (call.parameters as Record<string, unknown>).tbParam;
+  if (typeof tbParam !== "object" || tbParam === null) return null;
+  const { Id: id, Name: name } = tbParam as Record<string, unknown>;
+  if (!Number.isSafeInteger(id) || (id as number) <= 0 || typeof name !== "string") {
+    return null;
+  }
+  const title = name.trim();
+  if (!title || [...title].length > FORMATION_TITLE_MAX_LENGTH) return null;
+  return { id: id as number, title };
 }
 
 export function parseFormationUpdateCall(
@@ -2745,6 +2786,14 @@ export function createGatewayServer({
             return;
           }
           context.player = await players.setHeadFrame(context.account, id);
+          // The client keeps me.headframe from this push; ui_changeportrait.lua
+          // compares it before it sends, so without it the old frame stays
+          // until the next login.
+          send(
+            COMMAND.PLAYER_UPDATE_NTF,
+            0,
+            makePlayerFieldUpdateNotification(PLAYER_UPDATE_TYPE.HEAD_FRAME, id),
+          );
           send(
             COMMAND.NTF_S2C_CALL,
             0,
@@ -3505,6 +3554,54 @@ export function createGatewayServer({
             }
             return;
           }
+          if (weaponCommand === 4 || weaponCommand === 5) {
+            // Calibration (recast): 4 pays and rolls, 5 keeps or takes the result.
+            const guid = Number(parameters.nGuid);
+            const select = weaponCommand === 5 ? Number(parameters.nSelect) : null;
+            try {
+              const result = await players.calibrateWeapon(
+                context.account,
+                guid,
+                select,
+              );
+              context.player = result.player;
+              send(
+                COMMAND.ITEM_UPDATE_NTF,
+                0,
+                makeItemUpdateNotification([result.weapon, ...result.updatedItems]),
+              );
+              for (const money of result.updatedMoney) {
+                send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+              }
+              send(
+                COMMAND.NTF_S2C_CALL,
+                0,
+                makeServerLuaCall("WeaponLogicMsg", { nError: 0, nCmd: weaponCommand }),
+              );
+              logger.info("weapon.calibration.response", {
+                account: context.account,
+                nCmd: weaponCommand,
+                guid,
+                select,
+                pending: result.weapon.calibrationPending ?? null,
+                levels: result.weapon.calibrationLevels ?? null,
+              });
+            } catch (error) {
+              if (!(error instanceof WeaponCalibrationError)) throw error;
+              send(
+                COMMAND.NTF_S2C_CALL,
+                0,
+                makeServerLuaCall("WeaponLogicMsg", { nError: 1, nCmd: weaponCommand }),
+              );
+              logger.warn("weapon.calibration.rejected", {
+                account: context.account,
+                nCmd: weaponCommand,
+                guid,
+                reason: error.reason,
+              });
+            }
+            return;
+          }
           if (weaponCommand === 1) {
             const request = parseWeaponEnhancementRequest(parameters);
             if (!request) {
@@ -3755,19 +3852,44 @@ export function createGatewayServer({
                 ),
             ),
           ].slice(0, 2);
-          if (!pool || pool.judgeType !== 1 || itemIds.length !== 2) {
+          // The client shows Game.Blocking.Show(300) after this call
+          // (ui_weaponselected.lua Confirm), so every refusal must answer:
+          // S2C.CallClientError hides the overlay.
+          const currentPlayer =
+            context.player ?? (await players.getOrCreate(context.account));
+          const changesUsed =
+            currentPlayer.taskValues[String(makeGachaTaskId(5001 + poolId))] ?? 0;
+          if (
+            !pool ||
+            pool.judgeType !== 1 ||
+            itemIds.length !== 2 ||
+            changesUsed >= pool.setUpNum
+          ) {
             logger.warn("weapon_gacha.custom_up.rejected", {
               account: context.account,
               poolId,
               itemIds,
+              changesUsed,
             });
+            sendCallClientError(BAD_REQUEST);
             return;
           }
-          context.player = await players.setWeaponGachaCustomUp(
-            context.account,
-            poolId,
-            itemIds,
-          );
+          try {
+            context.player = await players.setWeaponGachaCustomUp(
+              context.account,
+              poolId,
+              itemIds,
+            );
+          } catch (error) {
+            logger.warn("weapon_gacha.custom_up.rejected", {
+              account: context.account,
+              poolId,
+              itemIds,
+              message: String(error),
+            });
+            sendCallClientError(BAD_REQUEST);
+            return;
+          }
           sendTaskValues(0, context.player.taskValues);
           send(
             COMMAND.NTF_S2C_CALL,
@@ -4400,6 +4522,63 @@ export function createGatewayServer({
           }
           return;
         }
+        if (luaCommand !== null && BAG_SELL_COMMANDS.has(luaCommand)) {
+          const replyBagSell = (tbParam: unknown) =>
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", { sCmd: luaCommand, tbParam }),
+            );
+          const request = parseBagSellRequest(luaCommand, call?.parameters);
+          if (!request) {
+            replyBagSell(
+              bagSellErrorReply(luaCommand, new BagSellError("invalid_request", 0)),
+            );
+            logger.warn("bag.sell.invalid_request", {
+              peer,
+              account: context.account,
+              command: luaCommand,
+              parameters: call?.parameters,
+            });
+            return;
+          }
+          try {
+            const result = await players.sellBagItems(context.account, request);
+            context.player = result.player;
+            const updatedItems = [...result.removedItems, ...result.updatedItems];
+            if (updatedItems.length > 0) {
+              send(
+                COMMAND.ITEM_UPDATE_NTF,
+                0,
+                makeItemUpdateNotification(updatedItems),
+              );
+            }
+            for (const money of result.updatedMoney) {
+              send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+            }
+            replyBagSell(bagSellReply(luaCommand, result.gold, result.itemList));
+            logger.info("lua.callback", {
+              peer,
+              account: context.account,
+              method: "LuaCall",
+              command: luaCommand,
+              feature: "bag.sell",
+              gold: result.gold,
+              itemList: result.itemList,
+            });
+          } catch (error) {
+            if (!(error instanceof BagSellError)) throw error;
+            replyBagSell(bagSellErrorReply(luaCommand, error));
+            logger.warn("bag.sell.rejected", {
+              peer,
+              account: context.account,
+              command: luaCommand,
+              guid: error.guid,
+              reason: error.reason,
+            });
+          }
+          return;
+        }
         if (luaCommand !== null && [31, 33, 34, 35].includes(luaCommand)) {
           try {
             const result = await players.handleRuneRequest(
@@ -4874,6 +5053,67 @@ export function createGatewayServer({
             feature: "card.break",
             guid: request.guid,
             breakLevel: result.card.breakLevel,
+            coinCost: result.coinCost,
+          });
+          return;
+        }
+        if (luaCommand === LUA_COMMAND_CARD_REFIT) {
+          // LuaCall.lua Card_Refit acts only on {ok = true}: a refusal gets no
+          // reply, as the client has no failure branch (the button checks first).
+          const request = parseCardRefitRequest(call?.parameters);
+          if (!request) {
+            logger.warn("card.refit.invalid_request", {
+              peer,
+              account: context.account,
+              parameters: call?.parameters,
+            });
+            return;
+          }
+          let result;
+          try {
+            result = await players.refitCard(
+              context.account,
+              request.guid,
+              request.step,
+            );
+          } catch (error) {
+            if (!(error instanceof CardRefitError)) throw error;
+            logger.warn("card.refit.rejected", {
+              peer,
+              account: context.account,
+              guid: request.guid,
+              step: request.step,
+              reason: error.reason,
+            });
+            return;
+          }
+          context.player = result.player;
+          // UI_CardMain:ReceiveUpResult reads the card again: update it first.
+          send(
+            COMMAND.ITEM_UPDATE_NTF,
+            0,
+            makeItemUpdateNotification([result.card, ...result.consumedItems]),
+          );
+          for (const money of result.updatedMoney) {
+            send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+          }
+          sendTaskValues(0, result.player.taskValues);
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: LUA_COMMAND_CARD_REFIT,
+              tbParam: { ok: true },
+            }),
+          );
+          logger.info("lua.callback", {
+            peer,
+            account: context.account,
+            method: "LuaCall",
+            command: LUA_COMMAND_CARD_REFIT,
+            feature: "card.refit",
+            guid: request.guid,
+            refitNum: result.card.refitNum,
             coinCost: result.coinCost,
           });
           return;
@@ -6072,6 +6312,46 @@ export function createGatewayServer({
           return;
         }
 
+        if (luaCommand === LUA_COMMAND_FORMATION_CHANGE_NAME) {
+          // ui_formation.lua OnChangeNameEnd reads tbParam.nError, then shows the
+          // name from the team's FormationInfo title: push the team first.
+          const request = parseFormationRenameCall(call);
+          const renamed = request
+            ? await players.renameFormation(context.account, request.id, request.title)
+            : null;
+          if (!request || !renamed) {
+            logger.warn("formation.rename_rejected", {
+              peer,
+              account: context.account,
+              request: request ?? null,
+            });
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", {
+                sCmd: LUA_COMMAND_FORMATION_CHANGE_NAME,
+                tbParam: { nError: BAD_REQUEST },
+              }),
+            );
+            return;
+          }
+          context.player = renamed.player;
+          send(
+            COMMAND.FORMATION_UPDATE_NTF,
+            0,
+            makeFormationUpdateNotification(renamed.formation),
+          );
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: LUA_COMMAND_FORMATION_CHANGE_NAME,
+              tbParam: { nError: 0, Id: request.id, Name: request.title },
+            }),
+          );
+          return;
+        }
+
         let formationUpdate: FormationUpdateCall | null;
         let formationPlayer: Player | null = null;
         try {
@@ -7074,10 +7354,10 @@ export function createGatewayServer({
               }
             } else if (
               doRechargeCall.shopType === 2 &&
-              YEN_COIN_PACKS.has(doRechargeCall.id)
+              FreeIBItemCatalog.loadDefault().item(doRechargeCall.id) !== undefined
             ) {
               try {
-                const result = await players.buyYenEarthCoins(
+                const result = await players.buyFreeIBItem(
                   context.account,
                   doRechargeCall.id,
                 );
@@ -7085,23 +7365,30 @@ export function createGatewayServer({
                 for (const money of result.updatedMoney) {
                   send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
                 }
-                // The purchase count task hides the row's "Double" flag.
+                if (result.updatedItems.length > 0) {
+                  send(
+                    COMMAND.ITEM_UPDATE_NTF,
+                    0,
+                    makeItemUpdateNotification(result.updatedItems),
+                  );
+                }
+                // The lifetime count hides the row's "Double" flag; the month task
+                // (42/1000 + Id) shows "sold out" until the next game month.
                 sendTaskValues(0, result.player.taskValues);
                 // tbItem tells the patched IBLogic:ResponseTradeNo (Type 2) that
-                // the price was taken in yen: reward window, no payment SDK.
+                // the pack is free: reward window, no payment SDK.
                 sendRechargeCallback({
                   Type: 2,
                   Id: doRechargeCall.id,
                   Error: 0,
-                  tbItem: [[15, 2, 1, 1, result.earthCoins]],
+                  tbItem: result.awards,
                 });
-                logger.info("ib_item.yen_earth_coins.bought", {
+                logger.info("ib_item.free_pack.bought", {
                   peer,
                   account: context.account,
                   itemId: doRechargeCall.id,
-                  cost: result.pack.cost,
-                  earthCoins: result.earthCoins,
-                  yen: result.yen,
+                  awards: result.awards,
+                  month: result.month,
                   purchaseCount: result.purchaseCount,
                 });
               } catch (error) {
@@ -7111,7 +7398,7 @@ export function createGatewayServer({
                   Id: doRechargeCall.id,
                   Error: error.clientError,
                 });
-                logger.warn("ib_item.yen_earth_coins.rejected", {
+                logger.warn("ib_item.free_pack.rejected", {
                   peer,
                   account: context.account,
                   itemId: doRechargeCall.id,
@@ -7275,10 +7562,10 @@ export function createGatewayServer({
               }
             } else if (
               doRechargeCall.shopType === 1 &&
-              YenPackCatalog.loadDefault().pack(doRechargeCall.id) !== undefined
+              GiftPackCatalog.loadDefault().pack(doRechargeCall.id) !== undefined
             ) {
               try {
-                const result = await players.buyYenPack(
+                const result = await players.buyGiftPack(
                   context.account,
                   doRechargeCall.id,
                 );
@@ -7295,19 +7582,17 @@ export function createGatewayServer({
                 }
                 sendTaskValues(0, result.player.taskValues);
                 // tbItem tells the patched IBLogic:ResponseTradeNo that the pack
-                // is paid: it opens the reward window instead of the payment SDK.
+                // is free: it opens the reward window instead of the payment SDK.
                 sendRechargeCallback({
                   Type: 1,
                   Id: doRechargeCall.id,
                   Error: 0,
                   tbItem: result.contents,
                 });
-                logger.info("ib_shop.yen_pack.bought", {
+                logger.info("ib_shop.gift_pack.bought", {
                   peer,
                   account: context.account,
                   packId: doRechargeCall.id,
-                  cost: result.pack.cost,
-                  yen: result.yen,
                   purchaseCount: result.purchaseCount,
                 });
               } catch (error) {
@@ -7317,7 +7602,7 @@ export function createGatewayServer({
                   Id: doRechargeCall.id,
                   Error: error.clientError,
                 });
-                logger.warn("ib_shop.yen_pack.rejected", {
+                logger.warn("ib_shop.gift_pack.rejected", {
                   peer,
                   account: context.account,
                   packId: doRechargeCall.id,

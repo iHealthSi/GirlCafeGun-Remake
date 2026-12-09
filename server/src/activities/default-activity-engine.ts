@@ -7,6 +7,7 @@ import {
   activityAchievementActivity,
   type ActivityAchievementPlayer,
 } from "../game-data/activity-achievement-data.js";
+import { cardRefitGateActivity } from "../game-data/card-refit-data.js";
 import {
   guideMissionActivity,
   type GuideMissionPlayer,
@@ -21,6 +22,7 @@ export function createDefaultActivityEngine(): ActivityEngine<DefaultActivityPla
     new ActivityRegistry<DefaultActivityPlayer>([
       guideMissionActivity,
       activityAchievementActivity,
+      cardRefitGateActivity,
     ]),
   );
 }

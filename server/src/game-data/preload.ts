@@ -16,7 +16,7 @@ import { RikiCodexCatalog } from "./riki-codex-data.js";
 import { runeTemplateCatalog } from "./rune-data.js";
 import { WeaponBreakthroughCatalog } from "./weapon-breakthrough-data.js";
 import { weaponTemplateCatalog } from "./weapon-skill-data.js";
-import { YenPackCatalog } from "./yen-shop-data.js";
+import { GiftPackCatalog } from "./gift-pack-data.js";
 
 export interface GameDataLoader {
   name: string;
@@ -53,7 +53,7 @@ export const GAME_DATA_LOADERS: readonly GameDataLoader[] = [
   { name: "rune", load: () => runeTemplateCatalog() },
   { name: "weapon-breakthrough", load: () => WeaponBreakthroughCatalog.loadDefault() },
   { name: "weapon-skill", load: () => weaponTemplateCatalog() },
-  { name: "yen-pack", load: () => YenPackCatalog.loadDefault() },
+  { name: "gift-pack", load: () => GiftPackCatalog.loadDefault() },
 ];
 
 /**

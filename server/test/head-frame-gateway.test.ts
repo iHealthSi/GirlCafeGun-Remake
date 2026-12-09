@@ -259,6 +259,31 @@ describe("head frame LuaCall", () => {
     }
   });
 
+  it("pushes PLAYER_UPDATE_NTF type 5 with the new frame before the reply", async () => {
+    // The client keeps me.headframe from pf 1029 type 5 (the C# server sssj-new,
+    // DecorFeature.cs, pushes it too); ui_changeportrait.lua compares me.headframe
+    // before it sends, so a stale value hides the change until the next login.
+    const test = await fixture();
+    try {
+      const packets = await test.setHeadFrame(21);
+      const replyIndex = packets.length - 1;
+      const updateIndex = packets.findIndex(
+        (packet) => packet.command === COMMAND.PLAYER_UPDATE_NTF,
+      );
+      expect(updateIndex).toBeGreaterThanOrEqual(0);
+      expect(updateIndex).toBeLessThan(replyIndex);
+      const fields = decodeFields(packets[updateIndex]!.payload);
+      const numbers = (fieldNumber: number): number[] =>
+        fields
+          .filter((field) => field.fieldNumber === fieldNumber)
+          .map(({ value }) => Number(value));
+      expect(numbers(1)).toEqual([5]);
+      expect(numbers(2)).toEqual([21]);
+    } finally {
+      await test.cleanup();
+    }
+  });
+
   it("accepts an owned frame", async () => {
     const test = await fixture();
     try {

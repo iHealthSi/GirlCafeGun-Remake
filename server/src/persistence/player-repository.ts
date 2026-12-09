@@ -53,12 +53,19 @@ import {
   cardMaximumLevel,
 } from "../game-data/card-break-data.js";
 import {
+  CardRefitCatalog,
+  CardRefitError,
+  raiseCardSync,
+  refitCollectionTask,
+} from "../game-data/card-refit-data.js";
+import {
   applyCardSkillPoints,
   cardSkillFeedPoints,
   cardSkillPointsRemaining,
 } from "../game-data/card-skill-data.js";
 import { CharacterCardCatalog } from "../game-data/character-card-template-data.js";
 import {
+  addMergedAward,
   BOUNTY_DAILY_REWARD_COUNT,
   bountyOperationalDate,
   effectiveBountyEnergyCost,
@@ -192,7 +199,9 @@ import {
   CHESS_TEAM_FORMATION,
   MUSIC_GAME_TASK,
   BUFF_TASK,
+  COOP_MAX_CLEARS,
   COOP_TASK,
+  coopMultiClear,
   LINKAGE_TASK,
   MICRO_DIFF_MAX,
   MICRO_TASK,
@@ -232,12 +241,28 @@ import {
   mutateRune,
   parseRuneRequest,
   reconcileRuneSkills,
+  runeProgressionCatalog,
 } from "../game-data/rune-progression-data.js";
+import {
+  BagSellError,
+  itemSellPriceCatalog,
+  LUA_COMMAND_ITEM_SELL_ITEM,
+  LUA_COMMAND_ITEM_SELL_STUFF,
+  MONEY_RECYCLE_STUFF,
+  RECYCLE_STUFF_ITEM,
+  runeSellReward,
+  stuffSellReward,
+  type BagSellRequest,
+} from "../game-data/bag-sell-data.js";
 import {
   WeaponBreakthroughCatalog,
   WeaponBreakthroughError,
   isWeaponBreakthroughMaterial,
 } from "../game-data/weapon-breakthrough-data.js";
+import {
+  chooseWeaponCalibration,
+  startWeaponCalibration,
+} from "../game-data/weapon-calibration-data.js";
 import {
   addWeaponExperience,
   sacrificedWeaponValue,
@@ -322,6 +347,9 @@ import {
   FREE_GIFT_PACK_AWARD,
   FREE_GIFT_PACK_DAILY_LIMIT,
   FREE_GIFT_PACK_ID,
+  FreeIBItemCatalog,
+  isPaidEarthCoinItem,
+  makeIBItemMonthTaskId,
   makeIBItemTaskId,
   makeIBShopTaskId,
   makeMonthCardTaskId,
@@ -638,7 +666,6 @@ import {
   makeMailbox,
   reconcileDailyPullMail,
   reconcileWelcomeMail,
-  reconcileYenAllowanceMail,
   type MailAction,
   type MailboxState,
 } from "../game-data/mail-data.js";
@@ -665,15 +692,16 @@ import {
   type MomentsState,
 } from "../game-data/moments-data.js";
 import {
-  IB_SHOP_ERROR_NOT_ENOUGH_YEN,
-  IB_SHOP_ERROR_PACK_OFFLINE,
-  MONEY_YEN,
-  YEN_COIN_PACKS,
-  YEN_ITEM_DETAIL,
-  YenPackCatalog,
-  type YenCoinPack,
-  type YenPack,
-} from "../game-data/yen-shop-data.js";
+  GiftPackCatalog,
+  mergeGiftAwards,
+  type GiftPack,
+} from "../game-data/gift-pack-data.js";
+import {
+  CycleGiftCatalog,
+  CYCLE_GIFT_ACTIVE,
+  cycleGiftDayNumber,
+  makeCycleGiftTaskId,
+} from "../game-data/cycle-gift-data.js";
 import {
   markRikiCodex,
   reconcileRikiCodex,
@@ -741,9 +769,17 @@ export interface InventoryEntryState {
   enhanceExp: number;
   breakLevel: number;
   lockOn: number;
+  /** Character cards: sync rate in 1/1000 % (card-refit-data.ts). */
+  syncRate?: number;
+  /** Character cards: refit steps done (LuaCall 8). */
+  refitNum?: number;
   cardSkillLevels?: [number, number, number, number];
   runeSkills?: number[];
   runePendingSkills?: number[];
+  /** Weapon calibration: levels of the additional passive slots (default 1). */
+  calibrationLevels?: number[];
+  /** Weapon calibration: unanswered recast result, shown as skill type 4. */
+  calibrationPending?: number[];
 }
 
 export type CharacterCardState = InventoryEntryState;
@@ -1186,8 +1222,14 @@ export interface GirlViewStoryResult {
 
 export interface IBShopState {
   operationalDate: string;
-  /** ¥ packs: the day, week or month that each pack's purchase count belongs to. */
+  /** Gift packs: the day, week or month that each pack's purchase count belongs to. */
+  packPeriods?: Record<string, string>;
+  /** Old name of packPeriods (retired currency build); read once at login, then removed. */
   yenPeriods?: Record<string, string>;
+  /** Active cycle gifts by cycle id: the day number of the purchase and the days mailed. */
+  cycles?: Record<string, { start: number; sent: number }>;
+  /** Currency packs (PurchaseIB Type 0): the game month "yyyy-MM" of the last free claim, by row id. */
+  monthlyItems?: Record<string, string>;
 }
 
 export interface ShopShelfEntry {
@@ -1314,7 +1356,6 @@ export class IBShopError extends Error {
       | "limit_reached"
       | "month_card_active"
       | "insufficient_diamonds"
-      | "not_enough_yen"
       | "pack_offline"
       | "level_too_low",
     readonly clientError: number = IB_SHOP_CLIENT_ERRORS[reason],
@@ -1330,29 +1371,30 @@ const IB_SHOP_CLIENT_ERRORS = {
   month_card_active: 20021,
   insufficient_diamonds: 20013,
   level_too_low: 20079,
-  not_enough_yen: IB_SHOP_ERROR_NOT_ENOUGH_YEN,
-  pack_offline: IB_SHOP_ERROR_PACK_OFFLINE,
+  // Stock text "IB item error": the pack cannot be granted by this server.
+  pack_offline: 20074,
 } as const;
 
-export interface YenPackResult {
+export interface GiftPackResult {
   player: Player;
-  pack: YenPack;
+  pack: GiftPack;
   contents: BaseAward[];
   updatedMoney: MoneyState[];
   updatedItems: InventoryEntryState[];
   purchaseCount: number;
-  yen: number;
 }
 
-export interface YenCoinPackResult {
+export interface FreeIBItemResult {
   player: Player;
-  pack: YenCoinPack;
-  /** Paid plus bonus Earth Coins this purchase gave. */
-  earthCoins: number;
-  bonus: number;
+  itemId: number;
+  /** What the reply lists: the main award and the bonus, equal items added up. */
+  awards: BaseAward[];
   updatedMoney: MoneyState[];
+  updatedItems: InventoryEntryState[];
+  /** Lifetime purchases of the row (task 42/Id), this one included. */
   purchaseCount: number;
-  yen: number;
+  /** Game month of the claim, yyyyMM (task 42/(1000 + Id)). */
+  month: number;
 }
 
 export interface CardEnhancementResult {
@@ -1374,6 +1416,8 @@ export interface CardBreakResult {
   updatedMoney: MoneyState[];
 }
 
+export type CardRefitResult = CardBreakResult;
+
 export interface ItemLockResult {
   player: Player;
   item: InventoryItemState;
@@ -1392,6 +1436,15 @@ export interface CharacterCardDecompositionResult {
 export interface WeaponDecompositionResult {
   player: Player;
   removedWeapons: InventoryItemState[];
+  updatedItems: InventoryItemState[];
+  updatedMoney: MoneyState[];
+  itemList: Gdpln[];
+  gold: number;
+}
+
+export interface BagSellResult {
+  player: Player;
+  removedItems: InventoryItemState[];
   updatedItems: InventoryItemState[];
   updatedMoney: MoneyState[];
   itemList: Gdpln[];
@@ -2247,6 +2300,49 @@ function reconcileGirlAppearanceState(
   return { updatedGirlIds, tasksChanged };
 }
 
+/** Several clears in a row as one update: from the first clear's start to the last clear's end. */
+function mergeExperienceUpdates(
+  updates: readonly PlayerExperienceUpdate[],
+): PlayerExperienceUpdate {
+  const first = updates[0]!;
+  const last = updates.at(-1)!;
+  return {
+    previousLevel: first.previousLevel,
+    previousExperience: first.previousExperience,
+    addedExperience: updates.reduce((sum, u) => sum + u.addedExperience, 0),
+    level: last.level,
+    experience: last.experience,
+    levelsGained: updates.reduce((sum, u) => sum + u.levelsGained, 0),
+    vigourRecovery: updates.reduce((sum, u) => sum + u.vigourRecovery, 0),
+  };
+}
+
+/**
+ * Armed survey Multi-Clear Fight: how many of the requested clears the Power pays, each at the player's
+ * level of that clear, its exp counted (a level-up refills Power), as affordableBountyRuns.
+ */
+function affordableCoopClears(
+  player: Player,
+  level: NamedLevel,
+  requested: number,
+): number {
+  let clears = 0,
+    currentLevel = player.level,
+    experience = player.exp,
+    left = towerVigour(player);
+  while (clears < requested) {
+    const cost = levelEnergyCost(currentLevel, level.cost);
+    if (left < cost) break;
+    left -= cost;
+    const next = addPlayerExperience(currentLevel, experience, level.masterExp);
+    currentLevel = next.level;
+    experience = next.experience;
+    left += next.vigourRecovery;
+    clears += 1;
+  }
+  return clears;
+}
+
 function applyPlayerExperience(
   player: Player,
   addedExperience: number,
@@ -2543,11 +2639,9 @@ function awardMoneyId(genre: number, detail: number): number | null {
             ? MONEY_CARD_DECOMPOSITION_TOKEN
             : genre === 15 && detail === 20
               ? MONEY_WEAPON_DECOMPOSITION_TOKEN
-              : genre === 15 && detail === YEN_ITEM_DETAIL
-                ? MONEY_YEN
-                : genre === 15 && detail === CLUB_COIN_ITEM_DETAIL
-                  ? MONEY_CLUB_COIN
-                  : null;
+              : genre === 15 && detail === CLUB_COIN_ITEM_DETAIL
+                ? MONEY_CLUB_COIN
+                : null;
 }
 
 /**
@@ -2698,8 +2792,8 @@ function grantAwards(
   }
 }
 
-/** The period a ¥ pack's purchase count belongs to; null when it never resets. */
-function yenPackPeriod(pack: YenPack, now: number): string | null {
+/** The period a gift pack's purchase count belongs to; null when it never resets. */
+function giftPackPeriod(pack: GiftPack, now: number): string | null {
   switch (pack.limitType) {
     case 1:
       return shopOperationalDate(now);
@@ -2713,22 +2807,95 @@ function yenPackPeriod(pack: YenPack, now: number): string | null {
 }
 
 /**
- * Starts a new purchase count for each ¥ pack whose day, week or month has
+ * Starts a new purchase count for each gift pack whose day, week or month has
  * passed. The client checks the count before it sends a purchase
  * (IBLogic:DoBuyBox), so the reset cannot wait for one.
  */
-function reconcileYenPackLimits(player: Player, now: number): void {
-  const periods = player.ibShop?.yenPeriods;
-  // No ¥ purchase yet: do not load the pack tables at login.
+function reconcileGiftPackLimits(player: Player, now: number): void {
+  const periods = player.ibShop?.packPeriods;
+  // No pack bought yet: do not load the pack tables at login.
   if (!periods || Object.keys(periods).length === 0) return;
-  const catalog = YenPackCatalog.loadDefault();
+  const catalog = GiftPackCatalog.loadDefault();
   for (const [id, stored] of Object.entries(periods)) {
     const pack = catalog.pack(Number(id));
     if (!pack) continue;
-    const period = yenPackPeriod(pack, now);
+    const period = giftPackPeriod(pack, now);
     if (period === null || period === stored) continue;
     periods[id] = period;
     player.taskValues[String(makeIBShopTaskId(pack.id))] = 0;
+  }
+}
+
+/**
+ * The yen wallet of the retired currency build is gone: the client has no
+ * MoneyDef 95 and no ItemList 15-200-1-1 any more, so a save that still holds
+ * them would show a broken row or an item that opens nothing. Takes the wallet
+ * out of the money list, drops unclaimed 15-200-1-1 mail attachments (a mail that
+ * held nothing else goes too) and renames the old ibShop.yenPeriods field to
+ * packPeriods. deliveredCampaigns entries stay: they only stop a mail coming back.
+ */
+const RETIRED_YEN_MONEY_ID = 95;
+const RETIRED_YEN_ITEM: readonly number[] = [15, 200, 1, 1];
+const isRetiredYenAttachment = (award: readonly number[]): boolean =>
+  RETIRED_YEN_ITEM.every((value, index) => award[index] === value);
+function removeRetiredYen(player: Player): void {
+  if (player.money.some(({ id }) => id === RETIRED_YEN_MONEY_ID))
+    player.money = player.money.filter(({ id }) => id !== RETIRED_YEN_MONEY_ID);
+  const messages = player.mail?.messages;
+  if (messages?.some((message) => message.attachments.some(isRetiredYenAttachment))) {
+    player.mail!.messages = messages.filter((message) => {
+      const kept = message.attachments.filter(
+        (award) => !isRetiredYenAttachment(award),
+      );
+      if (kept.length === message.attachments.length) return true;
+      message.attachments = kept;
+      return kept.length > 0;
+    });
+  }
+  const ibShop = player.ibShop;
+  if (ibShop?.yenPeriods) {
+    ibShop.packPeriods = { ...ibShop.yenPeriods, ...ibShop.packPeriods };
+    delete ibShop.yenPeriods;
+  }
+}
+
+/**
+ * Mails the due days of every active cycle gift (cycle-gift-data.ts): one mail
+ * per day with sent < Day <= days since the purchase. Then updates the saved
+ * days mailed and the client's task 89/cycleId, and drops a cycle after its last
+ * day. A second call on the same day changes nothing.
+ */
+function reconcileCycleGifts(player: Player, now: number): void {
+  const cycles = player.ibShop?.cycles;
+  if (!cycles || Object.keys(cycles).length === 0) return;
+  const catalog = CycleGiftCatalog.loadDefault();
+  const today = cycleGiftDayNumber(now);
+  for (const [key, state] of Object.entries(cycles)) {
+    const cycle = catalog.cycle(Number(key));
+    if (!cycle) {
+      delete cycles[key];
+      continue;
+    }
+    const elapsed = today - state.start;
+    for (const row of cycle.days) {
+      if (row.day <= state.sent || row.day > elapsed) continue;
+      const mailbox = (player.mail ??= makeMailbox());
+      mailbox.messages.unshift({
+        id: mailbox.nextId++,
+        operationalDate: dailySignUpOperationalDate(now),
+        receivedAt: Math.floor(now / 1000),
+        read: false,
+        title: `Cycle Gift: Day ${row.day}`,
+        sender: "Cafe Staff",
+        content: `Your daily reward from the cycle gift pack, day ${row.day}.`,
+        attachments: row.awards.map((award) => [...award] as BaseAward),
+      });
+      state.sent = row.day;
+    }
+    const active = state.sent < cycle.maxDay;
+    player.taskValues[String(makeCycleGiftTaskId(cycle.id))] =
+      state.sent | (active ? CYCLE_GIFT_ACTIVE : 0);
+    if (!active) delete cycles[key];
   }
 }
 
@@ -3593,7 +3760,11 @@ function towerAwardRows(awards: readonly (readonly number[])[]): number[][] {
  * discount of the Animalize/Eighth towers comes off (`buffSale`).
  */
 function towerEnergyCost(player: Player, cost: number, buffSale = 0): number {
-  const sale = player.level < 35 ? 0.5 : 0;
+  return levelEnergyCost(player.level, cost, buffSale);
+}
+
+function levelEnergyCost(playerLevel: number, cost: number, buffSale = 0): number {
+  const sale = playerLevel < 35 ? 0.5 : 0;
   return Math.max(0, Math.ceil(cost - cost * sale) - buffSale);
 }
 
@@ -5411,6 +5582,16 @@ function applyNamedTowerRequest(
               : family.activityType
             : (whole(request.body[field]) ?? (field === "nodeId" ? request.node : 0));
       }
+      if (coopMultiClear(family.key, level)) {
+        // Multi-Clear Fight: nTimes is the Continuous Fight box count; the Power caps it.
+        const requested = Math.max(
+          1,
+          Math.min(COOP_MAX_CLEARS, whole(request.body.nTimes) ?? 1),
+        );
+        const times = Math.max(1, affordableCoopClears(player, level, requested));
+        state.run!.times = times;
+        data.nTimes = times;
+      }
       outcome.response = { tbData: data, tbDrop: [], tbDropItems: [] };
       return outcome;
     }
@@ -5440,8 +5621,25 @@ function applyNamedTowerRequest(
       const counted = missionCounted(family, level);
       if (counted) refreshMissions(player);
       const wallet = walletSnapshot(player);
-      const cost = level.type === 2 ? 0 : towerEnergyCost(player, level.cost);
-      spendTowerVigour(player, cost, outcome, true);
+      // Multi-Clear Fight (coopMultiClear): this one fight pays the clears Enter answered.
+      const times = coopMultiClear(family.key, level)
+        ? Math.max(1, Math.min(COOP_MAX_CLEARS, run.times ?? 1))
+        : 1;
+      let cost = 0;
+      const multiExperience: PlayerExperienceUpdate[] = [];
+      if (times > 1) {
+        // Each clear costs the Power of the player's level at that time; its exp may level up and refill
+        // Power, as Enter counted (affordableCoopClears) and the bounty charges.
+        for (let clear = 0; clear < times; clear += 1) {
+          const clearCost = towerEnergyCost(player, level.cost);
+          spendTowerVigour(player, clearCost, outcome, true);
+          cost += clearCost;
+          multiExperience.push(applyPlayerExperience(player, level.masterExp));
+        }
+      } else {
+        cost = level.type === 2 ? 0 : towerEnergyCost(player, level.cost);
+        spendTowerVigour(player, cost, outcome, true);
+      }
       if (level.otherCost) {
         const wallet = player.money.find(({ id }) => id === level.otherCost!.moneyId);
         if (!wallet || wallet.count < level.otherCost.count)
@@ -5460,21 +5658,31 @@ function applyNamedTowerRequest(
         run.id,
       );
       if (interest) awards.push(...interestScoreAwards(level, score));
+      if (times > 1) {
+        // The other clears roll as single fights would; the first clear award comes once.
+        const merged: Award[] = [];
+        for (const award of awards) addMergedAward(merged, award as Award);
+        for (let clear = 1; clear < times; clear += 1)
+          for (const award of rollTowerAwards(level, false, `${run.id}:${clear}`))
+            addMergedAward(merged, award);
+        awards.splice(0, awards.length, ...merged);
+      }
       grantTowerAwards(player, awards, outcome);
       const bit = family.recordBit(level);
       setTowerTask(
         player,
         family.group,
         family.recordKey(level),
-        bit >= 0 ? (before | (1 << bit)) >>> 0 : before + 1,
+        bit >= 0 ? (before | (1 << bit)) >>> 0 : before + times,
       );
 
       const reply: Record<string, unknown> = {
-        nMasterExp: level.masterExp,
+        nMasterExp: level.masterExp * times,
         nCardExp: level.cardExp,
         newGoalIds: [] as number[],
         isPass: true,
       };
+      if (coopMultiClear(family.key, level)) reply.nTimes = times;
 
       switch (family.key) {
         case "micro": {
@@ -5631,7 +5839,10 @@ function applyNamedTowerRequest(
         refreshMissions(player);
       }
 
-      if (level.masterExp > 0) {
+      if (multiExperience.length > 0) {
+        outcome.experience = mergeExperienceUpdates(multiExperience);
+        if (outcome.experience.vigourRecovery > 0) outcome.moneyIds.add(MONEY_VIGOUR);
+      } else if (level.masterExp > 0) {
         outcome.experience = applyPlayerExperience(player, level.masterExp);
         if (outcome.experience.vigourRecovery > 0) outcome.moneyIds.add(MONEY_VIGOUR);
       }
@@ -5641,29 +5852,31 @@ function applyNamedTowerRequest(
         // A coop SP boss level (type 3) is also sent after a loss
         // (CoopClientEvent:FailTower): no level, time or stats for the missions then.
         const lost = family.key === "coop" && level.type === 3;
-        towerCleared(
-          player,
-          outcome,
-          run,
-          lost
-            ? { period: level.tower }
-            : {
-                period: level.tower,
-                levelId: level.levelId,
-                sp: towerLevelSp(level.type),
-                kill,
-                ...(seconds > 0 ? { seconds } : {}),
-              },
-        );
+        // A Multi-Clear Fight counts as `times` clears of this fight for the missions.
+        for (let clear = 0; clear < times; clear += 1)
+          towerCleared(
+            player,
+            outcome,
+            run,
+            lost
+              ? { period: level.tower }
+              : {
+                  period: level.tower,
+                  levelId: level.levelId,
+                  sp: towerLevelSp(level.type),
+                  kill,
+                  ...(seconds > 0 ? { seconds } : {}),
+                },
+          );
         const counts: Record<string, number> = {};
         if (family.key === "coop" && level.type !== 3) {
           // An Armed Survey stage is a co-op battle (type 104). Its SP boss level (type 3)
           // is also sent after a loss (CoopClientEvent:FailTower), so it does not count.
-          counts["104"] = 1;
+          counts["104"] = times;
         }
         if (family.key === "coop" && !lost)
           // Enemies defeated in one survey (type 202 [count, period]).
-          counts[`202:${level.tower}`] = whole(kill?.totalkillMonster) ?? 0;
+          counts[`202:${level.tower}`] = (whole(kill?.totalkillMonster) ?? 0) * times;
         if (family.key === "mix" && (level.type === 1 || level.type === 3))
           // [INFER] House rule as for 134: the secret stage "with N managers online"
           // (type 218) counts every clear, nobody joins offline.
@@ -8444,14 +8657,14 @@ export class PlayerRepository {
       if (player) {
         if (this.#welcomeGifts) reconcileStarterCafe(player, now);
         reconcileEnergyActivity(player, now);
-        reconcileYenPackLimits(player, now);
+        removeRetiredYen(player);
+        reconcileGiftPackLimits(player, now);
+        reconcileCycleGifts(player, now);
         reconcileFreeGiftPack(player, now);
         reconcileDataDrill(player);
         reconcileVigourRecovery(player, MONEY_VIGOUR, now);
         if (this.#welcomeGifts) {
-          // The ¥ mail first, so that a new save shows the welcome mail on top.
-          reconcileYenAllowanceMail((player.mail ??= makeMailbox()), now);
-          reconcileWelcomeMail(player.mail, now);
+          reconcileWelcomeMail((player.mail ??= makeMailbox()), now);
         }
         reconcileCustomGirlOutfits(player);
         reconcileHeadpatCharges(player.taskValues, now);
@@ -8551,8 +8764,7 @@ export class PlayerRepository {
       reconcileHeadpatCharges(player.taskValues, now);
       state.players[safeAccount] = player;
       if (this.#welcomeGifts) {
-        reconcileYenAllowanceMail((player.mail ??= makeMailbox()), now);
-        reconcileWelcomeMail(player.mail, now, true);
+        reconcileWelcomeMail((player.mail ??= makeMailbox()), now, true);
       }
       this.#logger.info("player.created", { account: safeAccount, roleId });
     });
@@ -11335,16 +11547,17 @@ export class PlayerRepository {
   }
 
   /**
-   * Buys a gift pack of PurchaseIBShop that the original sold for real money
-   * (Currency -1) with ¥ (money 95): checks level, limit and balance first,
-   * then takes the price and grants the opened box (yen-shop-data.ts).
+   * Gives away a gift pack of PurchaseIBShop that the original sold for real
+   * money (Currency -1; gift-pack-data.ts): checks level and limit, then grants
+   * the opened box. A cycle gift pack grants its Day 0 award and starts the
+   * cycle (ibShop.cycles, task 89); it is refused while that cycle is active.
    */
-  async buyYenPack(
+  async buyGiftPack(
     account: string,
     packId: number,
     now = Date.now(),
-    catalog = YenPackCatalog.loadDefault(),
-  ): Promise<YenPackResult> {
+    catalog = GiftPackCatalog.loadDefault(),
+  ): Promise<GiftPackResult> {
     const pack = catalog.pack(packId);
     if (!pack) throw new IBShopError("unknown_item");
     if (!pack.contents) throw new IBShopError("pack_offline");
@@ -11358,11 +11571,11 @@ export class PlayerRepository {
       if (!player) throw new Error(`Unknown player account: ${account}`);
       if (player.level < pack.level) throw new IBShopError("level_too_low");
       const taskId = String(makeIBShopTaskId(pack.id));
-      const period = yenPackPeriod(pack, now);
+      const period = giftPackPeriod(pack, now);
       const ibShop = (player.ibShop ??= {
         operationalDate: bountyOperationalDate(now),
       });
-      const periods = (ibShop.yenPeriods ??= {});
+      const periods = (ibShop.packPeriods ??= {});
       if (period !== null && periods[pack.id] !== period) {
         periods[pack.id] = period;
         player.taskValues[taskId] = 0;
@@ -11370,10 +11583,14 @@ export class PlayerRepository {
       purchaseCount = player.taskValues[taskId] ?? 0;
       if (pack.limitType > 0 && pack.limitTimes > 0 && purchaseCount >= pack.limitTimes)
         throw new IBShopError("limit_reached");
-      const wallet = player.money.find(({ id }) => id === MONEY_YEN);
-      if (!wallet || wallet.count < pack.cost) throw new IBShopError("not_enough_yen");
-      wallet.count -= pack.cost;
-      updatedMoneyIds.add(MONEY_YEN);
+      const cycleTaskId =
+        pack.cycleId === undefined ? null : String(makeCycleGiftTaskId(pack.cycleId));
+      if (
+        pack.cycleId !== undefined &&
+        (ibShop.cycles?.[pack.cycleId] ||
+          (player.taskValues[cycleTaskId!] ?? 0) >= CYCLE_GIFT_ACTIVE)
+      )
+        throw new IBShopError("limit_reached");
       grantAwards(player, contents, updatedItemGuids, updatedMoneyIds);
       reconcileGirlAppearanceState(player, updatedItemGuids);
       // A pack of the "Ext. Setup" tab holds backyard exteriors (items 11-19-N-1): they unlock at once.
@@ -11381,19 +11598,24 @@ export class PlayerRepository {
         consumeItem: (gdpl, count) =>
           promiseConsume(player!, gdpl, count, updatedItemGuids),
       });
+      if (pack.cycleId !== undefined) {
+        (ibShop.cycles ??= {})[pack.cycleId] = {
+          start: cycleGiftDayNumber(now),
+          sent: 0,
+        };
+        player.taskValues[cycleTaskId!] = CYCLE_GIFT_ACTIVE;
+      }
       purchaseCount += 1;
       player.taskValues[taskId] = purchaseCount;
       incrementDailyMissionProgress(player, 108, 1, now);
     });
-    if (!player) throw new Error(`Failed to buy yen pack: ${account}`);
+    if (!player) throw new Error(`Failed to buy gift pack: ${account}`);
     const snapshot = structuredClone(player);
-    const yen = snapshot.money.find(({ id }) => id === MONEY_YEN)?.count ?? 0;
-    this.#logger.info("player.ib_shop.yen_pack_bought", {
+    this.#logger.info("player.ib_shop.gift_pack_bought", {
       account,
       packId: pack.id,
-      cost: pack.cost,
-      yen,
       purchaseCount,
+      ...(pack.cycleId === undefined ? {} : { cycleId: pack.cycleId }),
     });
     return {
       player: snapshot,
@@ -11402,7 +11624,6 @@ export class PlayerRepository {
       updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
       updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
       purchaseCount,
-      yen,
     };
   }
 
@@ -11456,68 +11677,70 @@ export class PlayerRepository {
   }
 
   /**
-   * Buys an Earth Coin Pool row (PurchaseIB.txt rows 2-7) with ¥ (money 95):
-   * paid Earth Coins (money 12) plus the first-purchase double or the later
-   * bonus as free Earth Coins (money 3); see YEN_COIN_PACKS.
+   * Gives away a currency pack of PurchaseIB.txt (Type 0: the Earth Coin rows
+   * and the hair clip rows; ib-shop-data.ts), once per game month. The bonus is
+   * the row's FirstCharge while the lifetime count (task 42/Id) is 0, else its
+   * NormalCharge. Task 42/(1000 + Id) holds the month of the last claim.
    */
-  async buyYenEarthCoins(
+  async buyFreeIBItem(
     account: string,
     itemId: number,
     now = Date.now(),
-  ): Promise<YenCoinPackResult> {
-    const pack = YEN_COIN_PACKS.get(itemId);
-    if (!pack) throw new IBShopError("unknown_item");
+  ): Promise<FreeIBItemResult> {
+    const item = FreeIBItemCatalog.loadDefault().item(itemId);
+    if (!item) throw new IBShopError("unknown_item");
+    const monthKey = shopOperationalDate(now).slice(0, 7);
+    const month = Number(monthKey.replace("-", ""));
     let player: Player | undefined;
     let purchaseCount = 0;
-    let bonus = 0;
+    let awards: BaseAward[] = [];
+    const updatedItemGuids = new Set<number>();
     const updatedMoneyIds = new Set<number>();
     await this.#store.update((state) => {
-      const current = state.players[account];
-      if (!current) throw new Error(`Unknown player account: ${account}`);
-      player = current;
-      const wallet = current.money.find(({ id }) => id === MONEY_YEN);
-      if (!wallet || wallet.count < pack.cost) throw new IBShopError("not_enough_yen");
-      const taskId = String(makeIBItemTaskId(pack.id));
-      purchaseCount = current.taskValues[taskId] ?? 0;
-      bonus = purchaseCount === 0 ? pack.firstBonus : pack.laterBonus;
-      wallet.count -= pack.cost;
-      updatedMoneyIds.add(MONEY_YEN);
-      const add = (id: number, count: number): void => {
-        if (count <= 0) return;
-        let money = current.money.find((entry) => entry.id === id);
-        if (!money) {
-          money = { id, count: 0 };
-          current.money.push(money);
-        }
-        money.count += count;
-        updatedMoneyIds.add(id);
-      };
-      add(MONEY_PAY_DIAMOND, pack.coins);
-      add(MONEY_DIAMOND, bonus);
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const ibShop = (player.ibShop ??= {
+        operationalDate: bountyOperationalDate(now),
+      });
+      const monthly = (ibShop.monthlyItems ??= {});
+      if (monthly[itemId] === monthKey) throw new IBShopError("limit_reached");
+      const taskId = String(makeIBItemTaskId(itemId));
+      purchaseCount = player.taskValues[taskId] ?? 0;
+      const bonus = purchaseCount === 0 ? item.firstBonus : item.normalBonus;
+      const earthCoins = isPaidEarthCoinItem(item.main);
+      // The Earth Coin rows pay paid Earth Coins (money 12); the reply lists them
+      // as one Earth Coin entry together with a free-coin bonus (15-2-1-1).
+      awards = mergeGiftAwards([
+        earthCoins ? [15, 2, 1, 1, item.main[4]] : item.main,
+        ...bonus,
+      ]);
+      if (earthCoins)
+        addMoney(player, MONEY_PAY_DIAMOND, item.main[4], updatedMoneyIds);
+      else grantAwards(player, [item.main], updatedItemGuids, updatedMoneyIds);
+      grantAwards(player, bonus, updatedItemGuids, updatedMoneyIds);
+      monthly[itemId] = monthKey;
       purchaseCount += 1;
-      current.taskValues[taskId] = purchaseCount;
-      incrementDailyMissionProgress(current, 108, 1, now);
+      player.taskValues[taskId] = purchaseCount;
+      player.taskValues[String(makeIBItemMonthTaskId(itemId))] = month;
+      incrementDailyMissionProgress(player, 108, 1, now);
     });
-    if (!player) throw new Error(`Failed to buy Earth Coins: ${account}`);
+    if (!player) throw new Error(`Failed to buy IB item: ${account}`);
     const snapshot = structuredClone(player);
-    const yen = snapshot.money.find(({ id }) => id === MONEY_YEN)?.count ?? 0;
-    this.#logger.info("player.ib_item.yen_earth_coins_bought", {
+    this.#logger.info("player.ib_item.free_bought", {
       account,
-      itemId: pack.id,
-      cost: pack.cost,
-      coins: pack.coins,
-      bonus,
-      yen,
+      itemId,
+      awards,
+      month,
       purchaseCount,
     });
     return {
       player: snapshot,
-      pack,
-      earthCoins: pack.coins + bonus,
-      bonus,
+      itemId,
+      awards,
       updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
+      updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
       purchaseCount,
-      yen,
+      month,
     };
   }
 
@@ -12408,6 +12631,164 @@ export class PlayerRepository {
     };
   }
 
+  /**
+   * Warehouse break-down: LuaCall 25 (by template), 26 (Stuff tab, by guid)
+   * and 32 (modules). One bad entry rejects the whole request, as weapon and
+   * card decomposition do; nothing changes then.
+   */
+  async sellBagItems(account: string, request: BagSellRequest): Promise<BagSellResult> {
+    let player: Player | undefined;
+    let removedItems: InventoryItemState[] = [];
+    let gold = 0;
+    let recycleStuff = 0;
+    const returned = new Map<string, Gdpln>();
+    const updatedItemGuids = new Set<number>();
+    const updatedMoneyIds = new Set<number>();
+    const addReturned = ([genre, detail, particular, level, count]: Gdpln) => {
+      const key = [genre, detail, particular, level].join(":");
+      const entry = returned.get(key);
+      if (entry) entry[4] += count;
+      else returned.set(key, [genre, detail, particular, level, count]);
+    };
+
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const owner = player;
+      reconcileInventoryLockState(owner);
+      const takes: [InventoryItemState, number][] = [];
+
+      if (request.command === LUA_COMMAND_ITEM_SELL_ITEM) {
+        const prices = itemSellPriceCatalog();
+        for (const { gdpl, count } of request.items) {
+          const price = prices.price(gdpl);
+          if (price === undefined || INSTANCE_GENRES.has(gdpl[0])) {
+            throw new BagSellError("not_sellable", 0);
+          }
+          const stacks = owner.inventory
+            .filter(
+              (item) =>
+                item.count > 0 &&
+                item.genre === gdpl[0] &&
+                item.detail === gdpl[1] &&
+                item.particular === gdpl[2] &&
+                item.templateLevel === gdpl[3],
+            )
+            .sort((a, b) => a.createTime - b.createTime || a.guid - b.guid);
+          const unlocked = stacks.filter((item) => item.lockOn !== 1);
+          let left = count;
+          for (const stack of unlocked) {
+            if (left === 0) break;
+            const used = Math.min(left, stack.count);
+            takes.push([stack, used]);
+            left -= used;
+          }
+          if (left > 0) {
+            throw new BagSellError(
+              stacks.length === 0
+                ? "item_not_owned"
+                : unlocked.length < stacks.length
+                  ? "item_locked"
+                  : "not_enough",
+              stacks[0]?.guid ?? 0,
+            );
+          }
+          gold += price * count;
+        }
+      } else if (request.command === LUA_COMMAND_ITEM_SELL_STUFF) {
+        for (const { guid, count } of request.items) {
+          const item = owner.inventory.find(
+            (candidate) => candidate.guid === guid && candidate.count > 0,
+          );
+          if (!item) throw new BagSellError("item_not_owned", guid);
+          if (isInventoryInstance(item)) throw new BagSellError("not_sellable", guid);
+          if (item.lockOn === 1) throw new BagSellError("item_locked", guid);
+          const reward = stuffSellReward([
+            item.genre,
+            item.detail,
+            item.particular,
+            item.templateLevel,
+          ]);
+          if (!reward) throw new BagSellError("not_sellable", guid);
+          if (item.count < count) throw new BagSellError("not_enough", guid);
+          gold += reward.gold * count;
+          recycleStuff += reward.recycleStuff * count;
+          takes.push([item, count]);
+        }
+      } else {
+        const catalog = runeProgressionCatalog();
+        const equipped = new Set(
+          owner.formations.flatMap(({ fightCards }) =>
+            fightCards.flatMap(({ runeItemGuids }) => runeItemGuids),
+          ),
+        );
+        const runes: InventoryItemState[] = [];
+        for (const guid of request.guids) {
+          const rune = owner.inventory.find(
+            (candidate) =>
+              candidate.guid === guid &&
+              candidate.count > 0 &&
+              candidate.genre === RUNE_GENRE,
+          );
+          if (!rune) throw new BagSellError("item_not_owned", guid);
+          if (rune.lockOn === 1) throw new BagSellError("item_locked", guid);
+          if (equipped.has(guid)) throw new BagSellError("item_equipped", guid);
+          const template = catalog.template(rune);
+          const reward =
+            template &&
+            runeSellReward(
+              template.rarity,
+              rune.enhanceLevel,
+              rune.breakLevel,
+              (level) => catalog.data.costs[level]?.[template.rarity - 1],
+            );
+          if (!reward) throw new BagSellError("not_sellable", guid);
+          gold += reward.gold;
+          reward.items.forEach(addReturned);
+          runes.push(rune);
+        }
+        const removedGuids = new Set(request.guids);
+        removedItems = runes.map((rune) => ({ ...rune, count: 0 }));
+        owner.inventory = owner.inventory.filter(({ guid }) => !removedGuids.has(guid));
+      }
+
+      for (const [item, count] of takes) {
+        item.count -= count;
+        updatedItemGuids.add(item.guid);
+      }
+      grantAwards(
+        owner,
+        [[15, 1, 1, 1, gold], ...returned.values()],
+        updatedItemGuids,
+        updatedMoneyIds,
+      );
+      if (recycleStuff > 0) {
+        // 15-38 has no wallet rule in awardMoneyId; pay money 22 directly.
+        addMoney(owner, MONEY_RECYCLE_STUFF, recycleStuff, updatedMoneyIds);
+        addReturned([...RECYCLE_STUFF_ITEM, recycleStuff]);
+      }
+    });
+    if (!player) throw new Error(`Failed to sell bag items: ${account}`);
+
+    const snapshot = structuredClone(player);
+    const itemList = [...returned.values()];
+    this.#logger.info("player.bag.sold", {
+      account,
+      command: request.command,
+      request,
+      gold,
+      itemList,
+    });
+    return {
+      player: snapshot,
+      removedItems: structuredClone(removedItems),
+      updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
+      updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
+      itemList,
+      gold,
+    };
+  }
+
   async enhanceCard(
     account: string,
     guid: number,
@@ -12761,6 +13142,115 @@ export class PlayerRepository {
     return result;
   }
 
+  /**
+   * LuaCall 8 Card_Refit: refit step `step` of a card, with the checks of
+   * UI_CardMain:RefreshRefitInfo (card-refit-data.ts). A refusal changes nothing.
+   */
+  async refitCard(
+    account: string,
+    guid: number,
+    step: number,
+    now = Date.now(),
+  ): Promise<CardRefitResult> {
+    let result: CardRefitResult | undefined;
+    await this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      reconcileInventoryLockState(player);
+      const card = player.inventory.find(
+        (entry) => entry.guid === guid && entry.count > 0 && isCharacterCard(entry),
+      );
+      if (!card) throw new CardRefitError("card_not_owned", guid);
+      const row = CardRefitCatalog.loadDefault().row(card, Math.floor(now / 1_000));
+      if (!row) throw new CardRefitError("not_refittable", guid);
+      const done = card.refitNum ?? 0;
+      const stage = row.steps[done];
+      if (!stage) throw new CardRefitError("maximum_refit", guid);
+      if (step !== done + 1) throw new CardRefitError("wrong_step", guid);
+      if ((card.syncRate ?? 0) < stage.requiredSync) {
+        throw new CardRefitError("insufficient_sync", guid);
+      }
+      if (stage.missionId > 0) {
+        // The client checks the stored task value; bring it up to date first.
+        const config = ActivityAchievementCatalog.loadDefault().achievement(
+          ACTIVITY_ACHIEVEMENT_TASK_GROUP,
+          stage.missionId,
+        );
+        const value = config
+          ? projectAchievementProgress(player, config, playerAchievementSources(player))
+          : 0;
+        if (!config || achievementProgress(value) < requiredAchievementCount(config)) {
+          throw new CardRefitError("mission_not_done", guid);
+        }
+      }
+      const consumedGuids = new Set<number>();
+      for (const need of stage.items) {
+        let remaining = need.count;
+        for (const item of player.inventory) {
+          if (remaining === 0) break;
+          if (
+            item.count <= 0 ||
+            item.lockOn === 1 ||
+            item.genre !== need.genre ||
+            item.detail !== need.detail ||
+            item.particular !== need.particular ||
+            item.templateLevel !== need.templateLevel
+          ) {
+            continue;
+          }
+          const taken = Math.min(item.count, remaining);
+          item.count -= taken;
+          remaining -= taken;
+          consumedGuids.add(item.guid);
+        }
+        if (remaining > 0) throw new CardRefitError("insufficient_items", guid);
+      }
+      const money = player.money.find((entry) => entry.id === stage.currencyId);
+      if (stage.currencyCount > 0) {
+        if (!money || money.count < stage.currencyCount) {
+          throw new CardRefitError("insufficient_money", guid);
+        }
+        money.count -= stage.currencyCount;
+      }
+      card.refitNum = stage.step;
+      if (stage.step === row.steps.length) {
+        // CardCommon:HasRefitMax: the album keeps the refitted art.
+        const mark = refitCollectionTask(card);
+        if (mark) {
+          player.taskValues[mark.taskId] =
+            (player.taskValues[mark.taskId] ?? 0) | mark.mask;
+        }
+      }
+      // Card refits (type 171).
+      const refitEvents: DomainEvent[] = [
+        { type: "mission.counted", counts: { "171": 1 } },
+      ];
+      if (reconcileMaximumFightPower(player)) {
+        refitEvents.push({ type: "fight_power.changed", value: player.fightPower });
+      }
+      this.#activities.dispatch(player, refitEvents);
+      const snapshot = structuredClone(player);
+      result = {
+        player: snapshot,
+        card: snapshot.inventory.find((entry) => entry.guid === guid)!,
+        consumedItems: snapshot.inventory.filter((entry) =>
+          consumedGuids.has(entry.guid),
+        ),
+        coinCost: stage.currencyCount,
+        updatedMoney: snapshot.money.filter((entry) => entry.id === stage.currencyId),
+      };
+    });
+    if (!result) throw new CardRefitError("not_committed", guid);
+    this.#logger.info("player.card.refit", {
+      account,
+      guid,
+      refitNum: result.card.refitNum,
+      syncRate: result.card.syncRate ?? 0,
+      coinCost: result.coinCost,
+    });
+    return result;
+  }
+
   async enhanceWeapon(
     account: string,
     guid: number,
@@ -13014,6 +13504,32 @@ export class PlayerRepository {
     return result;
   }
 
+  /** WeaponLogicMsg nCmd 4 (select null) and nCmd 5 (select 1 or 2). Throws WeaponCalibrationError. */
+  async calibrateWeapon(
+    account: string,
+    guid: number,
+    select: number | null,
+    draw?: (max: number) => number,
+  ) {
+    return this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const changes =
+        select === null
+          ? startWeaponCalibration(player, guid, draw)
+          : chooseWeaponCalibration(player, guid, select);
+      const snapshot = structuredClone(player);
+      return {
+        player: snapshot,
+        weapon: snapshot.inventory.find((item) => item.guid === guid)!,
+        updatedItems: snapshot.inventory.filter((item) =>
+          changes.itemGuids.has(item.guid),
+        ),
+        updatedMoney: snapshot.money.filter((entry) => changes.moneyIds.has(entry.id)),
+      };
+    });
+  }
+
   async handleRuneRequest(
     account: string,
     command: number,
@@ -13046,6 +13562,28 @@ export class PlayerRepository {
         updatedMoney: snapshot.money.filter((entry) => changes.moneyIds.has(entry.id)),
       };
     });
+  }
+
+  /**
+   * Sets the title of a saved team (LuaCall 24 Formation_Change_Name).
+   * Returns null when the player has no team with this id.
+   */
+  async renameFormation(
+    account: string,
+    formationId: number,
+    title: string,
+  ): Promise<{ player: Player; formation: FormationState } | null> {
+    let player: Player | undefined;
+    let formation: FormationState | undefined;
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      formation = player.formations.find(({ id }) => id === formationId);
+      if (formation) formation.title = title;
+    });
+    if (!player || !formation) return null;
+    this.#logger.info("player.formation.renamed", { account, formationId, title });
+    return { player: structuredClone(player), formation: structuredClone(formation) };
   }
 
   async updateFormation(account: string, formation: FormationState): Promise<Player> {
@@ -13916,20 +14454,12 @@ export class PlayerRepository {
         experienceUpdates.push(applyPlayerExperience(player, level.masterExp));
       }
       updatedMoneyIds.add(MONEY_VIGOUR);
-      const firstUpdate = experienceUpdates[0]!;
-      const lastUpdate = experienceUpdates.at(-1)!;
-      const runExperience: PlayerExperienceUpdate = {
-        previousLevel: firstUpdate.previousLevel,
-        previousExperience: firstUpdate.previousExperience,
-        addedExperience: experienceUpdates.reduce(
-          (sum, u) => sum + u.addedExperience,
-          0,
-        ),
-        level: lastUpdate.level,
-        experience: lastUpdate.experience,
-        levelsGained: experienceUpdates.reduce((sum, u) => sum + u.levelsGained, 0),
-        vigourRecovery: experienceUpdates.reduce((sum, u) => sum + u.vigourRecovery, 0),
-      };
+      // The team's refit cards gain sync from the vigour the clears cost.
+      const syncedGuids = promiseFight
+        ? raiseCardSync(player.inventory, promiseFight.cardGuids, energyCost)
+        : [];
+      for (const guid of syncedGuids) updatedItemGuids.add(guid);
+      const runExperience = mergeExperienceUpdates(experienceUpdates);
 
       if (keyItem) {
         const [genre, detail, particular, templateLevel, keyCount] = keyItem;
@@ -14000,16 +14530,33 @@ export class PlayerRepository {
       const bountyGirlIds = promiseFight
         ? cardGirlIds(player, promiseFight.cardGuids)
         : undefined;
+      const bountyCards = promiseFight
+        ? player.inventory
+            .filter(
+              (card) =>
+                promiseFight.cardGuids.includes(card.guid) && isCharacterCard(card),
+            )
+            .map(({ genre, detail, particular, templateLevel, refitNum }) => ({
+              genre,
+              detail,
+              particular,
+              templateLevel,
+              refitNum: refitNum ?? 0,
+            }))
+        : undefined;
       const bountyEvents: DomainEvent[] = Array.from({ length: runs }, () => ({
         type: "bounty.cleared" as const,
         activityId: level.activityId,
         difficulty: level.difficulty,
         ...(bountyGirlIds ? { girlIds: bountyGirlIds } : {}),
+        ...(bountyCards ? { cards: bountyCards } : {}),
       }));
       if (energyCost > 0)
         bountyEvents.push({ type: "vigour.spent", amount: energyCost });
       if (experienceUpdate.levelsGained > 0)
         bountyEvents.push({ type: "player.level_changed", level: player.level });
+      if (syncedGuids.length > 0 && reconcileMaximumFightPower(player))
+        bountyEvents.push({ type: "fight_power.changed", value: player.fightPower });
       this.#activities.dispatch(player, bountyEvents);
       const girlReconciliation = reconcileGirlAppearanceState(player, updatedItemGuids);
       for (const girlId of girlReconciliation.updatedGirlIds) {
@@ -14469,6 +15016,7 @@ export class PlayerRepository {
         player.levels.push({ id: levelId, star: (1 << 3) | starMask });
       }
       reconcileChapterStarTaskValues(player);
+      let syncedGuids: number[] = [];
       if (starMask > 0) {
         if (promiseFight)
           promiseFightProgress(
@@ -14493,6 +15041,14 @@ export class PlayerRepository {
         ]);
         incrementDailyMissionProgress(player, 101);
         girlMissionFightProgress(player, promiseFight, now);
+        // The team's refit cards gain sync from the vigour the win cost.
+        if (promiseFight)
+          syncedGuids = raiseCardSync(
+            player.inventory,
+            promiseFight.cardGuids,
+            energyCost,
+          );
+        for (const guid of syncedGuids) updatedItemGuids.add(guid);
       }
       experienceUpdate = applyPlayerExperience(player, masterExp);
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
@@ -14504,6 +15060,11 @@ export class PlayerRepository {
         settlementEvents.push({ type: "vigour.spent", amount: energyCost });
       if (experienceUpdate.levelsGained > 0)
         settlementEvents.push({ type: "player.level_changed", level: player.level });
+      if (syncedGuids.length > 0 && reconcileMaximumFightPower(player))
+        settlementEvents.push({
+          type: "fight_power.changed",
+          value: player.fightPower,
+        });
       if (settlementEvents.length > 0)
         this.#activities.dispatch(player, settlementEvents);
 

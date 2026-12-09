@@ -4,7 +4,8 @@ replay(script) loads ActivitiesLogic.lua with stub globals and plays: Continuous
 bounty level, Join, the server's Join reply (it caps the count to 3), Pass, the key count, then "Again" (a
 second Join with no formation in between). The patched script must send nTimes 4, keep the answered 3, send it
 with Pass, count 3 keys as used, send 1 for "Again", stop treating a bounty as a looping mode, and leave the
-tower loop alone. The stock script must send no nTimes and keep the bounty loop (the test proves the old
+tower loop alone. run_coop does the same for an armed survey stage (CoopClientEvent.lua Enter, gcg2#207).
+The stock script must send no nTimes and keep the bounty loop (the test proves the old
 behavior and the new one).
 run_bundle(built) reads ActivitiesLogic.lua from a built lua.u and checks that it holds the change.
 Command: python test_bounty_multi.py <release APK or lua.u>
@@ -81,7 +82,7 @@ function UIText(key) return '#' .. key end
 Game = { MessageBox = { Simple = function(t) lastTip = t end },
   GlobalEvent = { AddLuaEvent = function() end, RemoveLuaEvent = function() end },
   eEventName = { OnNotifyMoneyChange = 1 } }
-ActivitiesLogic = { ActivityType = { Bounty = 1, SmallTower = 2, BossRush = 26 },
+ActivitiesLogic = { ActivityType = { Bounty = 1, SmallTower = 2, CoopClient = 17, BossRush = 26 },
   GetEeventUsekeyCount = function() return nil end }
 ActivitiesConfig = { GetAllVigour = function(_, id, diff) return 20 end }
 RewardActivityLogic = { GetActivityEnergySale = function(_, n) return n end }
@@ -148,7 +149,13 @@ local amount = ActivitiesLogic.nConFightAmount
 -- the same box on a tower: stock texts again
 c:OnOpen(2, { PreCost = 10, Id = 5, LevelId = 1 }, function() end)
 local towerLine = line()
-return maxLine, twoLine, threeLine, fiveLine, amount, fought, towerLine
+-- Frost Camp (armed survey 8) stage 2, Power 12 a clear: at most 14 clears of 175
+c:OnOpen(17, { Id = 8, LevelId = 2, LevelType = 0, PreCost = 12, tbOtherCost = {} }, function() end)
+local coopLine = line()
+-- an armed survey challenge stage (LevelType 1, no Power cost) keeps the stock box
+c:OnOpen(17, { Id = 5, LevelId = 5, LevelType = 1, PreCost = 0, tbOtherCost = {} }, function() end)
+local coopChallengeLine = line()
+return maxLine, twoLine, threeLine, fiveLine, amount, fought, towerLine, coopLine, coopChallengeLine
 """
 
 
@@ -164,19 +171,65 @@ STOCK_LINE = 'Cont. Fight Settings|Termination Conditions|#UI_Formation.Multifig
 
 def check_box(patched, stock=None):
     result = replay_box(patched)
-    max_line, two, three, five, amount, fought, tower = result
+    max_line, two, three, five, amount, fought, tower, coop, coop_challenge = result
     assert max_line == 'Multi-Clear Fight|Power 160 / 175|Max: 8 clears|Choose clears|Fight x8', max_line
     assert two == 'Multi-Clear Fight|Power 40 / 175|Max: 8 clears|Choose clears|Fight x2', two
     assert three.endswith('Power 60 / 175|Max: 8 clears|Choose clears|Fight x3'), three
     assert five.endswith('Power 100 / 175|Max: 8 clears|Choose clears|Fight x5'), five
     assert amount == 5 and fought == 1, (amount, fought)
     assert tower == STOCK_LINE, tower
-    out = {'boxMax': max_line, 'boxChosen5': five, 'boxSends': amount, 'boxTowerStock': tower == STOCK_LINE}
+    # The box object keeps the bounty's choice (Choose clears; count 2 at open).
+    assert coop == 'Multi-Clear Fight|Power 24 / 175|Max: 14 clears|Choose clears|Fight x2', coop
+    assert coop_challenge == STOCK_LINE, coop_challenge
+    out = {'boxMax': max_line, 'boxChosen5': five, 'boxSends': amount, 'boxTowerStock': tower == STOCK_LINE,
+           'boxCoopStage': coop, 'boxCoopChallengeStock': coop_challenge == STOCK_LINE}
     if stock is not None:
         before = replay_box(stock)
         assert before[0] == STOCK_LINE, before[0]  # stock: the bounty box says nothing of clears or cost
+        assert before[7] == STOCK_LINE, before[7]  # stock: nor does the armed survey box
         out['stockBoxBounty'] = before[0]
+        out['stockBoxCoop'] = before[7]
     return out
+
+
+# The armed survey (CoopClientEvent.lua) with the patched ActivitiesLogic.lua: Continuous Fight with count 4 on
+# Frost Camp stage 2, Enter, then "Again" (a second Enter with nothing reset in between).
+COOP_HARNESS = r'''
+RegisterLoginEvents = function() end
+MODULE_SERVER = false
+'''
+
+COOP_SCENARIO = r'''
+local L = ActivitiesLogic
+LuaCall.CoopClient_EnterTower = 336
+L.nConFightType, L.nConFightAmount, L.nConFightCount = 2, 4, 0
+L:SetConFight(true)
+local coopLoops = L:CanConFight(L.ActivityType.CoopClient, { LevelType = 0 })
+CoopClientEvent:EnterTower(8, { LevelId = 2 })
+local enter = sent[#sent]
+CoopClientEvent:EnterTower(8, { LevelId = 2 }, true)
+local again = sent[#sent].tb.nTimes
+return coopLoops, enter.cmd, enter.tb.nTimes, again
+'''
+
+
+def replay_coop(activities, coop):
+    lua = LuaRuntime()
+    lua.execute(HARNESS)
+    lua.execute(COOP_HARNESS)
+    for script in (activities, coop):
+        lua.execute(script.decode('utf8') if isinstance(script, bytes) else script)
+    return tuple(lua.execute(COOP_SCENARIO))
+
+
+def run_coop(activities, coop):
+    before = replay_coop(activities, coop)
+    assert before[0] is True and before[1] == 336 and before[2] is None, before  # stock: the survey loops
+    after = replay_coop(g.lua_script('ActivitiesLogic.lua', activities), g.lua_script(g.COOP_NAME, coop))
+    loops, cmd, times, again = after
+    assert loops is False and cmd == 336 and times == 4 and again == 1, after
+    return {'stockCoopLoops': before[0], 'patchedCoopLoops': loops, 'coopEnterSendsCount': times,
+            'coopAgainCount': again}
 
 
 def scripts_from_bundle(bundle):
@@ -198,6 +251,10 @@ def run_bundle(built):
     assert bounty is False and tower is True and join == 4 and passed == 3 and keys == 1 and plain == 1
     assert b'BountyMulti' in scripts[g.BOX_NAME], 'UI_ConFightBox.lua lacks the bounty box'
     check_box(scripts[g.BOX_NAME])
+    coop = scripts[g.COOP_NAME].decode('utf8')
+    assert 'CoopMulti' in coop, 'CoopClientEvent.lua lacks the armed survey change'
+    loops, cmd, times, again = replay_coop(script, coop)
+    assert loops is False and cmd == 336 and times == 4 and again == 1
     return True
 
 
@@ -207,4 +264,5 @@ if __name__ == '__main__':
     source = zipfile.ZipFile(path).read('assets/lua.u') if path.endswith('.apk') else Path(path).read_bytes()
     scripts = scripts_from_bundle(source)
     print(run_script(scripts['ActivitiesLogic.lua']))
+    print(run_coop(scripts['ActivitiesLogic.lua'], scripts[g.COOP_NAME]))
     print(check_box(g.lua_script(g.BOX_NAME, scripts[g.BOX_NAME]), scripts[g.BOX_NAME]))

@@ -16,7 +16,7 @@ import {
   exteriorPack,
 } from "../src/game-data/exterior-shop-data.js";
 import { makeIBShopTaskId } from "../src/game-data/ib-shop-data.js";
-import { YenPackCatalog, YEN_ALLOWANCE } from "../src/game-data/yen-shop-data.js";
+import { GiftPackCatalog } from "../src/game-data/gift-pack-data.js";
 import type { Logger } from "../src/logger.js";
 import { JsonStore } from "../src/persistence/json-store.js";
 import {
@@ -92,13 +92,11 @@ function setMoney(
   store: JsonStore<PersistedState>,
   free: number,
   paid: number,
-  yen = 0,
 ): Promise<void> {
   return store.update((state) => {
     const player = state.players.tester!;
-    player.money = player.money.filter(({ id }) => ![3, 12, 95].includes(id));
+    player.money = player.money.filter(({ id }) => ![3, 12].includes(id));
     player.money.push({ id: 3, count: free }, { id: 12, count: paid });
-    if (yen > 0) player.money.push({ id: 95, count: yen });
   });
 }
 const diamonds = (store: JsonStore<PersistedState>): [number, number] => {
@@ -163,7 +161,7 @@ describe("exterior packs of the Ext. Setup tab", () => {
     ]);
     expect(new Set(EXTERIORS.map(({ type }) => type))).toEqual(new Set(["72"]));
     const catalog = CafeCatalog.loadDefault();
-    const yen = YenPackCatalog.loadDefault().packs();
+    const gifts = GiftPackCatalog.loadDefault().packs();
     for (const { templateId, item } of EXTERIORS) {
       const [g, d, p, l] = item.split("-").map(Number) as [
         number,
@@ -176,15 +174,15 @@ describe("exterior packs of the Ext. Setup tab", () => {
       const fromEarthCoins = EXTERIOR_PACKS.filter((pack) =>
         pack.contents.some((award) => award.slice(0, 4).join("-") === item),
       );
-      const fromYen = yen.filter((pack) =>
+      const fromGifts = gifts.filter((pack) =>
         pack.contents?.some((award) => award.slice(0, 4).join("-") === item),
       );
       expect(
-        fromEarthCoins.length + fromYen.length,
+        fromEarthCoins.length + fromGifts.length,
         `exterior ${templateId} (${item}) needs a pack`,
       ).toBe(1);
     }
-    // Summer Island, Winter Resort and Christmas Resort are the three that no yen pack sells.
+    // Summer Island, Winter Resort and Christmas Resort are the three that no free gift pack gives.
     expect(
       EXTERIORS.filter(({ item }) =>
         EXTERIOR_PACKS.some((pack) =>
@@ -262,11 +260,10 @@ describe("buyExteriorPack", () => {
   });
 });
 
-describe("buyYenPack with an exterior", () => {
-  it("unlocks the exterior of the yen pack at once", async () => {
+describe("buyGiftPack with an exterior", () => {
+  it("unlocks the exterior of the gift pack at once", async () => {
     const { repository, store } = await fixture();
-    await setMoney(store, 0, 0, YEN_ALLOWANCE);
-    const pack = YenPackCatalog.loadDefault()
+    const pack = GiftPackCatalog.loadDefault()
       .packs()
       .find((row) =>
         row.contents?.some(
@@ -274,7 +271,7 @@ describe("buyYenPack with an exterior", () => {
         ),
       )!;
     expect(pack.id).toBe(52);
-    await repository.buyYenPack("tester", pack.id, NOW);
+    await repository.buyGiftPack("tester", pack.id, NOW);
     expect(furnitureIds(store)).toContain(1300);
     expect(stock(store, [11, 19, 4, 1])).toBe(0);
   });

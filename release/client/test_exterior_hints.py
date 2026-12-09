@@ -6,7 +6,7 @@ every switch of the training view) and taps the lock button the way the engine d
 button holds runs. It returns (listener count, messages shown) per template id.
 The stock script keeps both listeners: two windows with "This Exterior is locked" and nothing else (the test
 proves the old behavior). The patched script keeps one listener and shows how to get that exterior: Earth Coins
-for Summer Island, Winter Resort and Christmas Resort, yen for the other seven, and the stock text for an id that
+for Summer Island, Winter Resort and Christmas Resort, free for the other seven, and the stock text for an id that
 the table does not know.
 run_bundle(built) reads UI_OutdoorSelect.lua from a built lua.u and checks that it holds the change.
 Command: python test_exterior_hints.py <release APK or lua.u>
@@ -69,18 +69,19 @@ return table.concat(out, '\30'), #logged
 LOCKED = 'This Exterior is locked'
 IDS = [1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 72]
 SHOP = '.\nBuy it in the Shop, tab "Ext. Setup": '
+FREE = '.\nGet it free in the Shop, tab "Ext. Setup".'
 
 EXPECTED = {
     1000: LOCKED + SHOP + '860 Earth Coins.',
     1100: LOCKED + SHOP + '1500 Earth Coins.\nThe same pack also unlocks Christmas Resort.',
     1200: LOCKED + SHOP + '1500 Earth Coins.\nThe same pack also unlocks Winter Resort.',
-    1300: LOCKED + SHOP + '60 yen.',
-    1400: LOCKED + SHOP + '88 yen.',
-    1500: LOCKED + SHOP + '60 yen.',
-    1600: LOCKED + SHOP + '88 yen.',
-    1700: LOCKED + SHOP + '88 yen.',
-    1800: LOCKED + SHOP + '88 yen.',
-    1900: LOCKED + SHOP + '88 yen.',
+    1300: LOCKED + FREE,
+    1400: LOCKED + FREE,
+    1500: LOCKED + FREE,
+    1600: LOCKED + FREE,
+    1700: LOCKED + FREE,
+    1800: LOCKED + FREE,
+    1900: LOCKED + FREE,
     72: LOCKED,
 }
 

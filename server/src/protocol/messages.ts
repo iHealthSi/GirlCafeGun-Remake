@@ -17,6 +17,7 @@ import type { AppConfig } from "../config.js";
 import type { CafePet } from "../game-data/cafe-pets.js";
 import type { TowerPet } from "../game-data/tower-pet-data.js";
 import { weaponPassiveSkills } from "../game-data/weapon-skill-data.js";
+import { weaponCalibrationSkills } from "../game-data/weapon-calibration-data.js";
 import { characterCardSkills } from "../game-data/card-skill-data.js";
 import { oathCardSkills } from "../game-data/oath-card-skill-data.js";
 import type {
@@ -392,6 +393,19 @@ export function makePlayerUpdateNotification(player: Player): Buffer {
   ]);
 }
 
+/** Player data update types the client reads from PLAYER_UPDATE_NTF (pf 1029). */
+export const PLAYER_UPDATE_TYPE = {
+  LEVEL: 1,
+  EXP: 2,
+  /** me.headframe (sssj-new PlayerProgress.cs: type 5 = headframe). */
+  HEAD_FRAME: 5,
+} as const;
+
+/** One PLAYER_UPDATE_NTF pair: field 1 = update type, field 2 = new value. */
+export function makePlayerFieldUpdateNotification(type: number, value: number): Buffer {
+  return Buffer.concat([fieldVarint(1, type), fieldVarint(2, value)]);
+}
+
 export function makeLive2DEnableLevelNotification(level: number): Buffer {
   return fieldVarint(1, level);
 }
@@ -567,6 +581,9 @@ function makeItemInfo(item: InventoryEntryState): Buffer {
     ).map((skill) =>
       fieldBytes(11, makeMiniSkill(skill.skillId, skill.skillLevel, skill.skillType)),
     ),
+    ...weaponCalibrationSkills(item).map((skill) =>
+      fieldBytes(11, makeMiniSkill(skill.skillId, skill.skillLevel, skill.skillType)),
+    ),
     ...oathCardSkills(item).map((skill) =>
       fieldBytes(11, makeMiniSkill(skill.skillId, skill.skillLevel, skill.skillType)),
     ),
@@ -577,6 +594,10 @@ function makeItemInfo(item: InventoryEntryState): Buffer {
       fieldBytes(11, makeMiniSkill(skill.skillId, skill.skillLevel, skill.skillType)),
     ),
     fieldVarint(13, item.lockOn),
+    // ItemInfo 18 syncrate and 19 refitnum: card refit (card-refit-data.ts).
+    // Left out at 0, which the client reads as the default.
+    ...(item.syncRate ? [fieldVarint(18, item.syncRate)] : []),
+    ...(item.refitNum ? [fieldVarint(19, item.refitNum)] : []),
   ]);
 }
 

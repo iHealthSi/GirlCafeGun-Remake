@@ -100,7 +100,8 @@ describe("makeItemUpdateNotification skillinfo", () => {
     expect(item).toBeDefined();
     const itemFields = decodeFields(item!.value as Buffer);
     const skills = itemFields.filter(({ fieldNumber }) => fieldNumber === 11);
-    expect(skills).toHaveLength(1);
+    // The fixed passive first, then the calibration slots (weapon-calibration-data.ts).
+    expect(skills.length).toBeGreaterThanOrEqual(1);
     const miniSkill = decodeFields(skills[0]!.value as Buffer);
     expect(miniSkill).toEqual([
       { fieldNumber: 1, wireType: 0, value: 40239n },
@@ -110,13 +111,19 @@ describe("makeItemUpdateNotification skillinfo", () => {
     expect(itemFields.some(({ fieldNumber }) => fieldNumber === 13)).toBe(true);
   });
 
-  it("omits skillinfo for items without config passive skills", () => {
+  it("sends only calibration slots (type 2, level 1) for items without config passive skills", () => {
     const fields = decodeFields(
       makeItemUpdateNotification([weapon({ particular: 2, templateLevel: 2 })]),
     );
     const itemFields = decodeFields(
       fields.find(({ fieldNumber }) => fieldNumber === 1)!.value as Buffer,
     );
-    expect(itemFields.some(({ fieldNumber }) => fieldNumber === 11)).toBe(false);
+    const skills = itemFields
+      .filter(({ fieldNumber }) => fieldNumber === 11)
+      .map(({ value }) => decodeFields(value as Buffer).map((field) => field.value));
+    expect(skills).toEqual([
+      [40001n, 1n, 2n],
+      [40037n, 1n, 2n],
+    ]);
   });
 });
