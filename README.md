@@ -24,6 +24,10 @@ ordinary play does not require an Internet connection.
 On a Windows PC with MuMu Player 12, [tools/emulator-install](tools/emulator-install/README.md) installs the
 APK and any update packages on the emulator from one double-click.
 
+The GCG2 build (English pictures and title, help pages, our fixes and server) comes as an asset pack that is not
+in this repository. [tools/gcg2-patcher](tools/gcg2-patcher/README.md) turns the pack and your APK into one update
+package that the game installs with its own **Update** screen.
+
 The local server also works with Wi-Fi and mobile data switched off. Internet
 access is needed for the initial automatic data download and manual online update
 checks, rather than for ordinary login or play.

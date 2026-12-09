@@ -16,3 +16,4 @@ server/dist/
 .env
 tools/save-tool/saves/
 tools/save-tool/work/
+tools/gcg2-patcher/work/
