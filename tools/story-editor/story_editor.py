@@ -2166,18 +2166,19 @@ class Unpack:
                                      stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                                      cwd=CFG["gcg1_tools"], env=dict(os.environ, PYTHONUTF8="1", GCG1_DIR=GCG1_DIR))
                 tail = collections.deque(maxlen=8)
-                for line in p.stdout:
-                    line = line.rstrip()
-                    if line:
-                        tail.append(line)
-                        st["current"] = "%s: %s" % (name, line[:120])
-                        if log:
-                            log("    " + line)
-                    if cls.stop:
-                        p.terminate()
-                        p.wait()
-                        st["state"] = "stopped"
-                        return
+                with p:                                  # closes the pipe and waits, also on the stop return
+                    for line in p.stdout:
+                        line = line.rstrip()
+                        if line:
+                            tail.append(line)
+                            st["current"] = "%s: %s" % (name, line[:120])
+                            if log:
+                                log("    " + line)
+                        if cls.stop:
+                            p.terminate()
+                            p.wait()
+                            st["state"] = "stopped"
+                            return
                 key, value = gcg1_step_mark(name, cmd, stamp)
                 if p.wait() in INTERRUPTED:              # stopped from outside: the next start runs it again
                     st["errors"].append("GCG-1 %s was stopped (exit %d)" % (name, p.returncode))
