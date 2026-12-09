@@ -11,7 +11,8 @@ from make_channel import descriptor,artifact,MAX_IMPORT
 
 class ChannelTests(unittest.TestCase):
     def setUp(self):
-        self.temporary=tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1]/'work',prefix='channel-test-')
+        work=Path(__file__).resolve().parents[1]/'work';work.mkdir(parents=True,exist_ok=True)   # absent in a fresh clone
+        self.temporary=tempfile.TemporaryDirectory(dir=work,prefix='channel-test-')
         self.root=Path(self.temporary.name)
         self.old=self.root/'old.gcgupdate';self.old.write_bytes(b'base-zero-exact-package')
         self.current=self.root/'current.gcgupdate';self.current.write_bytes(b'base-one-exact-package')

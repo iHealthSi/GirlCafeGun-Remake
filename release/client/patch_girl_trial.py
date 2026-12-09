@@ -27,6 +27,13 @@ paid, and the star reward page had 0 stars. The goal text gets the 34_1 branch, 
 the stock page runs in pcall as GirlTestShowStock; when it stops before its call, the wrapper sends 203 itself (the
 goal digits of GirlTestLogic:GetGoldResult), shows the "tap to continue" hint so the page can be closed, and reports
 the error to the phone's server log (LuaCall 9605, logged as lua.unhandled with sWhere 'girl trial result').
+The first tap on that page shows the prize with ShowAward, which turns off the tap of the page (the Button of Panel);
+only the mission flow turns it on again, so the second tap, which closes the page, never arrived. GotoNext's trial
+branch turns the tap on again 1 s after the prize.
+
+UI_MissionFailed.lua (the page after a lost fight): a lost trial fight opens it with no activity data, and its
+activity branch binds Exit and Try Again only when it has data, so no button did anything (Try Again showed the
+prefab's placeholder cost 99). With no data the page hides Try Again and Exit leaves the fight.
 
 The screen's Back button (girl_trial.lua): uiconfig.txt puts UI_GirlTest (layer 101) over UI_Player (99), the top bar
 with Back and Home, and UI.Open sets the canvas order to the layer; OnOpen sets it to 82 (UI_FightMode's layer).
@@ -43,7 +50,8 @@ Tower_21_4). Only the scene field of these five rows changes.
 import copy
 from pathlib import Path
 
-LUA_NAMES = {'UI_GirlTest.lua', 'UI_LevelInfoNew.lua', 'UI_MissionSuccess.lua', 'UI_MissionPause.lua'}
+LUA_NAMES = {'UI_GirlTest.lua', 'UI_LevelInfoNew.lua', 'UI_MissionSuccess.lua', 'UI_MissionPause.lua',
+             'UI_MissionFailed.lua'}
 MODULE = Path(__file__).with_name('girl_trial.lua')
 STOCK_MARKER = "UI.Register('UI_GirlTest')"
 STOCK_NODE = 'Right/ImageGirl'
@@ -90,6 +98,37 @@ end
 
 '''
 
+# UI_MissionSuccess:GotoNext, trial branch, first tap: ShowAward turns off the Button of Panel (the tap of the page)
+# and only the mission flow turns it on again (InitStar, after 3.2 s). The trial branch never did, so the second tap,
+# the one that closes the page, never arrived and the result page stayed until a restart (release 113).
+RESULT_TAP_ANCHOR = (
+    "                self.pnlReward.tran.gameObject:SetActive(false);\n"
+    "                self:ShowAward( self.tbAwards  );\n")
+RESULT_TAP_FIX = (
+    "                -- release recipe patch_girl_trial.py: ShowAward turns off the tap of the page; turn it on again\n"
+    "                local tapButton = self.rootPanel.gameObject:GetComponent('Button')\n"
+    "                Game.Timer.Add(1, function() pcall(function() tapButton.enabled = true end) end)\n")
+
+# UI_MissionFailed:OnOpen. A lost trial fight opens the page with no activity data (activity.lua OnFailed, type 5:
+# UI.Open('UI_MissionFailed')), and the trial stage set LevelManager.bActivity. The bActivity branch binds Exit and
+# Try Again only `if self.tbActivityData`, so neither button had a listener: the page stayed until a restart, and Try
+# Again showed the prefab's placeholder cost "99" (release 115). With no data the page now does what its last
+# branch does: Try Again hidden, Exit leaves the fight (OnOk).
+FAIL_ANCHOR = (
+    "                self:OnClickAndClear(\"Panel/Content/CoopBtns/Btns/BtnExit\", function ()\n"
+    "                    self:OnOk( )\n"
+    "                end);\n"
+    "            end\n"
+    "        end\n"
+    "    else\n"
+    "        self.nMapID = levelinfo.nMapID;\n")
+FAIL_FIX = (
+    "        else -- release recipe patch_girl_trial.py: no activity data (a Girl Trial fight): Exit only\n"
+    "            self:Find(\"Panel/Content/CoopBtns/Btns/BtnContinue\").gameObject:SetActive(false)\n"
+    "            self:OnClickAndClear(\"Panel/Content/CoopBtns/Btns/BtnExit\", function ()\n"
+    "                self:OnOk( )\n"
+    "            end);\n")
+
 
 def replace_one(text, old, new, name):
     assert text.count(old) == 1, name + ': not the stock script: ' + old[:80]
@@ -119,7 +158,13 @@ def lua_script(name, source):
         text = replace_one(text, RESULT_GOAL_ANCHOR, STAGE_PAGE_BRANCH + RESULT_GOAL_ANCHOR, name)
         text = replace_one(text, RESULT_HEAD, RESULT_WRAPPER + "function tbClass:GirlTestShowStock()\n", name)
         text = replace_one(text, RESULT_CALL, "    self.GirlTest_Sent = true\n" + RESULT_CALL, name)
+        cut = RESULT_TAP_ANCHOR.index('                self:ShowAward')
+        text = replace_one(text, RESULT_TAP_ANCHOR,
+                           RESULT_TAP_ANCHOR[:cut] + RESULT_TAP_FIX + RESULT_TAP_ANCHOR[cut:], name)
         return text.encode('utf8')
+    if name == 'UI_MissionFailed.lua':
+        cut = FAIL_ANCHOR.index('        end\n    else\n')
+        return replace_one(text, FAIL_ANCHOR, FAIL_ANCHOR[:cut] + FAIL_FIX + FAIL_ANCHOR[cut:], name).encode('utf8')
     assert STOCK_MARKER in text and STOCK_NODE in text, name + ' is not the stock script'
     return MODULE.read_text(encoding='utf8').encode('utf8')
 

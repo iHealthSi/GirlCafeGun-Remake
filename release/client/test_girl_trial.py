@@ -270,6 +270,11 @@ local function node(path, comps, active)
   for _, c in ipairs(comps) do if COMPONENTS[c] then n.comp[c] = COMPONENTS[c]() end end
   n.gameObject = { SetActive = function(_, v) n.active = v end }
   n.transform = n
+  n.localScale = { x = 1, y = 1, z = 1 }
+  n.position = { x = 0, y = 0, z = 0 }
+  n.rect = { xMin = -100, xMax = 100 }
+  function n:InverseTransformPoint(p) return p end
+  function n:TransformPoint(p) return p end
   function n:Find(rel)
     if rel == '' then return self end
     return NODES[(self.path == '' and '' or self.path .. '/') .. rel]
@@ -333,6 +338,27 @@ for _, row in ipairs(LoadTabFile('uiconfig.txt', 2)) do LAYERS[row.Name] = tonum
 out.layers = { girlTest = LAYERS.UI_GirlTest, player = LAYERS.UI_Player, challenge = LAYERS.UI_Challenge,
   help = LAYERS.UI_CafeImgHelp, item = LAYERS.UI_ItemNormal }
 root.comp.Canvas = { sortingOrder = LAYERS.UI_GirlTest }
+-- Unity's Instantiate of the next arrow: a new node Right/BtnPrev with a Button and no listeners.
+NODES['Right/BtnNext'].position = { x = 400, y = 7, z = 0 }
+CS.UnityEngine = {
+  Vector3 = function(x, y, z) return { x = x, y = y, z = z } end,
+  Object = { Instantiate = function(go, parent)
+    assert(go == NODES['Right/BtnNext'].gameObject and parent == NODES['Right'], 'not a copy of the next arrow')
+    local copy = { path = 'Right/BtnPrev', active = true, comp = { Button = nil }, localScale = { x = 1, y = 1, z = 1 },
+      position = { x = 400, y = 7, z = 0 } }
+    copy.comp.Button = (function()
+      local b = { listeners = {} }
+      b.onClick = { RemoveAllListeners = function() b.listeners = {} end,
+        AddListener = function(_, fn) b.listeners[#b.listeners + 1] = fn end }
+      return b end)()
+    copy.transform = copy
+    copy.gameObject = copy
+    function copy:GetComponent(kind) return self.comp[kind] end
+    PREV = copy
+    return copy
+  end },
+}
+NODES['Right/BtnNext'].parent = NODES['Right']
 try('init', function() ui:OnInit() end)
 try('open', function() ui:OnOpen() end)
 out.canvasOrder = root.comp.Canvas.sortingOrder
@@ -365,6 +391,17 @@ out.stage5 = { title = text(B .. 'TitleBg/Text'), boss = active('Node/List/Top/B
   normal = active('Node/List/Top/BtnGo/Normal') }
 arrow()
 out.wrapped = text(B .. 'TitleBg/Text')
+-- the back arrow: from stage 1 to 5, then 4
+local prev = PREV and PREV.comp.Button.listeners[1]
+if prev then
+  prev(); local p1 = text(B .. 'TitleBg/Text')
+  prev(); local p2 = text(B .. 'TitleBg/Text')
+  arrow(); arrow()
+  out.prev = { name = PREV.name, scaleX = PREV.localScale.x, x = PREV.position.x, y = PREV.position.y,
+    steps = { p1, p2 }, back = text(B .. 'TitleBg/Text') }
+else
+  out.prev = { missing = true }
+end
 tap()
 -- stage 2: start
 NODES[B .. 'Btn'].comp.Button.listeners[1]()
@@ -625,6 +662,119 @@ def check_result_pages(texts, scripts, stock_result, patched_result, lib_script)
             'goals1': got[1]['texts'], 'pageFailedStillSends': True}
 
 
+# Taps on the result page of a trial fight: GotoNext of UI_MissionSuccess.lua. A tap reaches GotoNext only while the
+# Button of Panel is on; ShowAward turns it off on its first line (checked on the stock script below).
+RESULT_TAPS = r'''
+function runResultTaps(src, haveReward)
+  local tbClass = {}
+  local body = ('\n' .. src):match('\n(function tbClass:GotoNext%(%)\n.-\nend)\n')
+  assert(body, 'no GotoNext')
+  assert(load('local tbClass = ...\n' .. body))(tbClass)
+  local timers = {}
+  Game = { Timer = { Add = function(_, fn) timers[#timers + 1] = fn end } }
+  local button = { enabled = true }
+  local function obj() return { gameObject = { SetActive = function() end } } end
+  local page = setmetatable({ IsGirlTest = true, GirlTest_ClickNum = 0, HaveReward = haveReward, ends = 0,
+    delayShow = obj(), pageInfo = obj(), pageInfo_2 = obj(), pnlReward = { tran = obj() },
+    rootPanel = { gameObject = { GetComponent = function(_, kind) assert(kind == 'Button'); return button end } } },
+    { __index = tbClass })
+  function page:ShowAward() button.enabled = false end
+  function page:OnEnd() self.ends = self.ends + 1 end
+  local function tap() if button.enabled then page:GotoNext() end end
+  tap()
+  local afterPrize = button.enabled
+  for _, fn in ipairs(timers) do fn() end
+  tap()
+  return { ends = page.ends, enabledAfterPrize = afterPrize, enabledAfterTimer = button.enabled, timers = #timers }
+end
+'''
+
+
+def result_taps(result_script, have_reward=True):
+    from lupa.lua53 import LuaRuntime
+    rt = LuaRuntime(unpack_returned_tuples=True)
+    rt.execute(RESULT_TAPS)
+    return to_python(rt.eval('runResultTaps')(result_script.decode('utf8').replace('\r\n', '\n'), have_reward))
+
+
+def check_result_taps(stock_result, patched_result):
+    """Stock: the first tap shows the prize, ShowAward turns off the tap of the page and the trial branch never turns
+    it on, so the second tap never closes the page (Alex, release 113). Patched: a timer turns it on, the second tap
+    closes the page."""
+    text = stock_result.decode('utf8').replace('\r\n', '\n')
+    show = text[text.index('function tbClass:ShowAward('):]
+    assert "self.rootPanel.gameObject:GetComponent('Button').enabled = false;" in show[:400], show[:400]
+    stock = result_taps(stock_result)
+    assert stock == {'ends': 0, 'enabledAfterPrize': False, 'enabledAfterTimer': False, 'timers': 0}, stock
+    got = result_taps(patched_result)
+    assert got == {'ends': 1, 'enabledAfterPrize': False, 'enabledAfterTimer': True, 'timers': 1}, got
+    no_prize = result_taps(patched_result, have_reward=False)
+    # No prize: the first tap already closes the page (OnEnd); the tap is never turned off.
+    assert no_prize['ends'] >= 1 and no_prize['timers'] == 0 and no_prize['enabledAfterPrize'] is True, no_prize
+    return {'stock': stock, 'patched': got}
+
+
+# OnOpen of UI_MissionFailed.lua as a lost trial fight opens it (activity.lua OnFailed, type 5): no activity data,
+# LevelManager.bActivity set by the trial stage. OnClickAndClear and SetActive are recorded.
+FAILED_PAGE = r'''
+function runFailedPage(src, withData)
+  local tbClass = {}
+  local body = ('\n' .. src):match('\n(function tbClass:OnOpen%(tbActivityData%)\n.-\nend)\n')
+  assert(body, 'no OnOpen')
+  assert(load('local tbClass = ...\n' .. body))(tbClass)
+  local types = setmetatable({}, { __index = function(t, k) local v = 1000 + #k; rawset(t, k, v); return v end })
+  types.Bounty = 3
+  ActivitiesLogic = { ActivityType = types, CurActivityType = withData and 3 or 5, tbCurTowerLevelConfig = {} }
+  RemakeActivity = { AutoState = 0 }
+  LevelManager = { bActivity = true, GetCurrLevelInfo = function() return nil end }
+  CS = { Online = { FightConfig = { IsOnlineClient = false } }, UNet = { ReConnection = {} } }
+  Game = { GameMode = { levelType = 5, levelName = 'Trial Stage 2' }, Timer = { Add = function() end } }
+  UI = { IsOpen = function() return false end }
+  UIText = function(k) return k end
+  Text = function(k) return k end
+  me = { GetPlayerLevelData = function() return true end }
+  local binds, active = {}, {}
+  local page = setmetatable({ objBtnReport = { SetActive = function() end }, txtTitle = {}, tips = {}, oks = 0 },
+    { __index = tbClass })
+  function page:Find(path)
+    return { gameObject = { SetActive = function(_, v) active[path] = v end } }
+  end
+  function page:GetComponent() return {} end
+  function page:OnClickAndClear(path, fn, from) if not from then binds[path] = fn end end
+  function page:OnOk() self.oks = self.oks + 1 end
+  function page:SetEnerge() end
+  function page:CloseOther() end
+  function page:ShowResourceBar() end
+  function page:ReflashTips() end
+  page:OnOpen(withData and { tbLevelConfig = {} } or nil)
+  local exit = binds['Panel/Content/CoopBtns/Btns/BtnExit']
+  if exit then exit() end
+  return { exitBound = exit ~= nil, oks = page.oks,
+           continueShown = active['Panel/Content/CoopBtns/Btns/BtnContinue'] ~= false }
+end
+'''
+
+
+def failed_page(failed_script, with_data=False):
+    from lupa.lua53 import LuaRuntime
+    rt = LuaRuntime(unpack_returned_tuples=True)
+    rt.execute(FAILED_PAGE)
+    return to_python(rt.eval('runFailedPage')(failed_script.decode('utf8').replace('\r\n', '\n'), with_data))
+
+
+def check_failed_pages(stock_failed, patched_failed):
+    """Stock: a lost trial fight (no activity data) leaves Exit without a listener and Try Again on screen (Alex,
+    release 115). Patched: Exit leaves the fight (OnOk), Try Again hidden; a fight with data (Bounty) unchanged."""
+    stock = failed_page(stock_failed)
+    assert stock == {'exitBound': False, 'oks': 0, 'continueShown': True}, stock
+    got = failed_page(patched_failed)
+    assert got == {'exitBound': True, 'oks': 1, 'continueShown': False}, got
+    for script in (stock_failed, patched_failed):
+        bounty = failed_page(script, with_data=True)
+        assert bounty == {'exitBound': True, 'oks': 1, 'continueShown': True}, bounty
+    return {'stock': stock, 'patched': got}
+
+
 def pause_pages(texts, scripts, pause_script):
     rt = fight_runtime(texts, scripts)
     out = to_python(rt.eval('runPausePages')(pause_script.decode('utf8').replace('\r\n', '\n')))
@@ -663,6 +813,7 @@ end''')()
 
 # The scripts the recipe changes and the ones the checks read.
 SCREEN, STAGE_PAGE_NAME, RESULT, PAUSE = 'UI_GirlTest.lua', 'UI_LevelInfoNew.lua', 'UI_MissionSuccess.lua',     'UI_MissionPause.lua'
+FAILED = 'UI_MissionFailed.lua'
 READ = {'GirlTestConfig.lua', 'GirlTestLogic.lua', 'Lib.lua'}
 
 
@@ -693,6 +844,10 @@ def check_all(texts, scripts, stock_scripts, patched_scripts, event_list_lua):
     assert got['afterTap']['complete'] is False, got
     assert got['stage5'] == {'title': 'Trial Stage 5', 'boss': True, 'normal': False}, got
     assert got['wrapped'] == 'Trial Stage 1', got
+    # The back arrow (Alex, release 117: "I want 5 4 3 2 1"): a copy of the next arrow turned left, on the left of
+    # the stage panel at a third of the next arrow's distance; from stage 1 it shows 5, then 4.
+    assert got['prev'] == {'name': 'BtnPrev', 'scaleX': -1, 'x': -200, 'y': 7,
+                           'steps': {1: 'Trial Stage 5', 2: 'Trial Stage 4'}, 'back': 'Trial Stage 1'}, got['prev']
     assert got['start'] == {'level': 2, 'name': 'UI_LevelInfoNew', 'child': True, 'type': 5, 'row': 2,
                             'hidden': True}, got
     assert got['back'] == {'result': False, 'shown': True, 'call': 'UI_LevelInfoNew:OnClickClose'}, got
@@ -704,7 +859,9 @@ def check_all(texts, scripts, stock_scripts, patched_scripts, event_list_lua):
     pages = check_stage_pages(texts, scripts, stock_scripts[STAGE_PAGE_NAME], patched_scripts[STAGE_PAGE_NAME])
     result = check_result_pages(texts, scripts, stock_scripts[RESULT], patched_scripts[RESULT], scripts['Lib.lua'])
     pause = check_pause_pages(texts, scripts, stock_scripts[PAUSE], patched_scripts[PAUSE])
-    return {'stockInit': stock['init'][:60], 'stage1': s1['title'], 'goals1': [s1['goal%d' % k] for k in (1, 4, 6)],
+    taps = check_result_taps(stock_scripts[RESULT], patched_scripts[RESULT])
+    failed = check_failed_pages(stock_scripts[FAILED], patched_scripts[FAILED])
+    return {'resultTaps': taps, 'failedPage': failed,'stockInit': stock['init'][:60], 'stage1': s1['title'], 'goals1': [s1['goal%d' % k] for k in (1, 4, 6)],
             'tileIcon': icon, 'canvas': {'stock': stock['canvasOrder'], 'patched': got['canvasOrder'],
                                          'player': layers['player']},
             'stagePage': pages, 'resultPage': result, 'pauseMenu': pause}
@@ -774,7 +931,7 @@ def main(argv):
     import asset_tools as w
     with zipfile.ZipFile(argv[1]) as z:
         bundle, setting = z.read('assets/lua.u'), z.read('assets/setting.u')
-    names = {SCREEN, STAGE_PAGE_NAME, RESULT, PAUSE}
+    names = {SCREEN, STAGE_PAGE_NAME, RESULT, PAUSE, FAILED}
     scripts = scripts_from_bundle(bundle, names | READ)
     patched = {name: g.lua_script(name, scripts[name]) for name in names}
     for name in names:

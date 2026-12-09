@@ -84,6 +84,12 @@ local function mock(name)
   return setmetatable({}, {
     __index = function(_, k)
       if k == 'AddListener' then return function(_, fn) LISTENERS[#LISTENERS + 1] = fn end end
+      if k == '__mockname' then return name end
+      -- Unity's Transform.SetParent takes a Transform: a GameObject there raises on the phone (release 114).
+      if k == 'SetParent' then return function(_, parent)
+        local n = type(parent) == 'table' and parent.__mockname or tostring(parent)
+        if not (n:find('transform$') or n == 'Mul') then error('SetParent with a non-Transform: ' .. n) end
+      end end
       if k == 'Find' then return function(_, path) if path == 'GcgEventView' then return nil end return mock(path) end end
       local v = store[k]
       if v == nil then v = mock(name .. '.' .. tostring(k)); store[k] = v end
@@ -355,11 +361,15 @@ for i, e in ipairs(list) do
   if locked then lockedCount = lockedCount + 1; firstLocked = firstLocked or i; lockedIn[e.Section] = true
   elseif lockedIn[e.Section] then sorted = false end
 end
-local _, titles = EventList.Layout(list)
+local _, tabs = EventList.Layout(list)
 local choose = chooseUi()
 LISTENERS = {}
 choose:OnOpen(OPENED.data)
 local page = choose.gcgEventPage
+-- the tab buttons: their listeners follow the tiles; the page opens on story events, a tap shows battle events
+local firstTab = page.tab
+LISTENERS[#list + 2]()
+local tappedTab = page.tab
 local before = #ENTERED
 MESSAGES = 0
 LISTENERS[firstLocked]()
@@ -384,10 +394,13 @@ local storyDialogs = #DIALOGS - dialogsBefore
 CLEARED = 1612
 choose:OnOpen(OPENED.data)
 local redrawn = choose.gcgEventPage ~= page
+local keptTab = choose.gcgEventPage.tab
 local nowOpen = not EventList.Locked(list[firstLocked])
 return #list, lockedCount, sorted, MATERIALS, lockedMessage, lockedEntered, directEntered, cancelled, confirmed,
   dialog, redrawn, nowOpen, list[firstLocked].Kind .. ':' .. tostring(list[firstLocked].Key), plainEntered,
-  plainDialogs, storyDialogs, #titles, titles[1] and titles[1].text or ''
+  plainDialogs, storyDialogs, #tabs, tabs[1] and tabs[1].title or '',
+  tostring(firstTab) .. ',' .. tostring(tappedTab) .. ',' .. tostring(keptTab),
+  EventList.TabText(tabs[2]), (tabs[1] and tabs[1].count or 0) + (tabs[2] and tabs[2].count or 0)
 '''
 
 
@@ -403,7 +416,7 @@ def replay_gates(fight, choose, rows):
 def check_gates(fight, choose, rows):
     (count, locked, sorted_, materials, message, locked_entered, direct_entered, cancelled, confirmed, dialog,
      redrawn, now_open, first_locked, plain_entered, plain_dialogs, story_dialogs, sections,
-     first_title) = replay_gates(fight, choose, rows)
+     first_title, tab_steps, battle_text, tab_total) = replay_gates(fight, choose, rows)
     ranks = gate_ranks()
     tower_ids = {r[0] for r in rows if r[1] in g_classes()}
     # every page entry has a gate, every gate is a real main-story stage (chapters 1-3: 6 stages, 4-16: 12)
@@ -419,6 +432,9 @@ def check_gates(fight, choose, rows):
     assert locked == want_locked and locked > 0, (locked, want_locked)
     assert sorted_ is True, 'in each section every open entry comes before the locked ones'
     assert sections == 2 and first_title == 'Story events', (sections, first_title)
+    # tabs: story first, a tap on the battle tab shows it, a redraw keeps it; every entry is in one tab
+    assert tab_steps == '1,2,2', tab_steps
+    assert battle_text.startswith('Battle events') and tab_total == count, (battle_text, tab_total, count)
     assert materials == locked, ('one grey material per locked tile', materials, locked)
     gate = ranks[first_locked]
     assert message == 'Unlocked after clearing Chapter %d stage %d' % (gate // 100, gate % 100), message
@@ -429,7 +445,7 @@ def check_gates(fight, choose, rows):
     assert dialog.startswith('Start "') and 'opening story' in dialog, dialog
     assert redrawn is True and now_open is True, (redrawn, now_open)
     return {'entries': count, 'lockedAt5_12': locked, 'firstLocked': first_locked, 'lockText': message,
-            'sections': sections, 'plainTapEntersAtOnce': True, 'askOnlyBeforeOpeningStory': True,
+            'sections': sections, 'tabs': tab_steps, 'plainTapEntersAtOnce': True, 'askOnlyBeforeOpeningStory': True,
             'cancelEntersNothing': True, 'redrawAfterClear': True}
 
 
@@ -958,6 +974,8 @@ def run_bundle(built, stock_bundle, rows, setting=None):
         result.update(run_shops(patched['UI_FightMode.lua'], patched, texts, rows))
         page_texts = {key: table_text(setting, path) for key, path in PAGE_TABLES.items()}
         result.update(run_pages(patched['UI_FightMode.lua'], patched, page_texts, rows))
+        import test_event_completion
+        result['completion'] = test_event_completion.run_bundle(built, setting, patched['UI_FightMode.lua'])
     return result
 
 
