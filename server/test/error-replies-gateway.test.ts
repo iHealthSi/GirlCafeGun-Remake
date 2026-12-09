@@ -364,6 +364,71 @@ describe("gateway error replies", () => {
     expect(calls(ok).at(-1)?.parameters).toEqual({ nId: pool.id });
   });
 
+  it("renames a team over LuaCall 24, pushes the team with its new title, and keeps it on a team save", async () => {
+    // ui_formation.lua OnBtnClickRename sends { Id, Name }; OnChangeNameEnd reads
+    // tbParam.nError and then shows Game.EquipManager.GetEquipSolution(id).Name,
+    // which comes from the team's FormationInfo title (pf 1033 field 3).
+    const f = await fixture();
+    const isRenameReply = isCall("LuaCall", { sCmd: 24 });
+    const packets = await f.call(
+      "LuaCall",
+      { sCmd: 24, tbParam: { Id: 1, Name: "  Night Shift  " } },
+      isRenameReply,
+    );
+    const updateIndex = packets.findIndex(
+      (packet) => packet.command === COMMAND.FORMATION_UPDATE_NTF,
+    );
+    expect(updateIndex).toBeGreaterThanOrEqual(0);
+    expect(updateIndex).toBeLessThan(packets.length - 1);
+    const info = decodeFields(packets[updateIndex]!.payload).find(
+      ({ fieldNumber }) => fieldNumber === 1,
+    )!.value as Buffer;
+    expect(firstString(decodeFields(info), 3)).toBe("Night Shift");
+    expect(calls(packets).at(-1)?.parameters).toEqual({
+      sCmd: 24,
+      tbParam: { nError: 0, Id: 1, Name: "Night Shift" },
+    });
+    expect(f.players.get(account)!.formations.find(({ id }) => id === 1)!.title).toBe(
+      "Night Shift",
+    );
+
+    await f.call(
+      "LuaCall",
+      { sCmd: 21, tbParam: { Id: 1, Info: formationInfo(f.players.get(account), 1) } },
+      isCall("LuaCall", { sCmd: 21 }),
+    );
+    expect(f.players.get(account)!.formations.find(({ id }) => id === 1)!.title).toBe(
+      "Night Shift",
+    );
+  });
+
+  it("refuses a LuaCall 24 rename of an unknown team or with a bad name with nError 29999", async () => {
+    const f = await fixture();
+    const before = structuredClone(f.players.get(account)!.formations);
+    for (const tbParam of [
+      { Id: 99, Name: "Ghost" },
+      { Id: 1, Name: "   " },
+      { Id: 1, Name: 42 },
+      { Id: 1, Name: "x".repeat(25) },
+      { Id: "one", Name: "Alpha" },
+      null,
+    ]) {
+      const packets = await f.call(
+        "LuaCall",
+        { sCmd: 24, tbParam },
+        isCall("LuaCall", { sCmd: 24 }),
+      );
+      expect(calls(packets).at(-1)?.parameters).toEqual({
+        sCmd: 24,
+        tbParam: { nError: 29999 },
+      });
+      expect(
+        packets.some(({ command }) => command === COMMAND.FORMATION_UPDATE_NTF),
+      ).toBe(false);
+    }
+    expect(f.players.get(account)!.formations).toEqual(before);
+  });
+
   it.each([
     [COMMAND.PVP_APPLY_CREATE_TEAM_REQ, COMMAND.PVP_APPLY_CREATE_TEAM_RSP],
     [COMMAND.PVP_APPLY_BEGIN_MATCH_REQ, COMMAND.PVP_APPLY_BEGIN_MATCH_RSP],
