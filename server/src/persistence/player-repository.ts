@@ -53,6 +53,12 @@ import {
   cardMaximumLevel,
 } from "../game-data/card-break-data.js";
 import {
+  CardRefitCatalog,
+  CardRefitError,
+  raiseCardSync,
+  refitCollectionTask,
+} from "../game-data/card-refit-data.js";
+import {
   applyCardSkillPoints,
   cardSkillFeedPoints,
   cardSkillPointsRemaining,
@@ -753,6 +759,10 @@ export interface InventoryEntryState {
   enhanceExp: number;
   breakLevel: number;
   lockOn: number;
+  /** Character cards: sync rate in 1/1000 % (card-refit-data.ts). */
+  syncRate?: number;
+  /** Character cards: refit steps done (LuaCall 8). */
+  refitNum?: number;
   cardSkillLevels?: [number, number, number, number];
   runeSkills?: number[];
   runePendingSkills?: number[];
@@ -1385,6 +1395,8 @@ export interface CardBreakResult {
   coinCost: number;
   updatedMoney: MoneyState[];
 }
+
+export type CardRefitResult = CardBreakResult;
 
 export interface ItemLockResult {
   player: Player;
@@ -12940,6 +12952,115 @@ export class PlayerRepository {
     return result;
   }
 
+  /**
+   * LuaCall 8 Card_Refit: refit step `step` of a card, with the checks of
+   * UI_CardMain:RefreshRefitInfo (card-refit-data.ts). A refusal changes nothing.
+   */
+  async refitCard(
+    account: string,
+    guid: number,
+    step: number,
+    now = Date.now(),
+  ): Promise<CardRefitResult> {
+    let result: CardRefitResult | undefined;
+    await this.#store.update((state) => {
+      const player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      reconcileInventoryLockState(player);
+      const card = player.inventory.find(
+        (entry) => entry.guid === guid && entry.count > 0 && isCharacterCard(entry),
+      );
+      if (!card) throw new CardRefitError("card_not_owned", guid);
+      const row = CardRefitCatalog.loadDefault().row(card, Math.floor(now / 1_000));
+      if (!row) throw new CardRefitError("not_refittable", guid);
+      const done = card.refitNum ?? 0;
+      const stage = row.steps[done];
+      if (!stage) throw new CardRefitError("maximum_refit", guid);
+      if (step !== done + 1) throw new CardRefitError("wrong_step", guid);
+      if ((card.syncRate ?? 0) < stage.requiredSync) {
+        throw new CardRefitError("insufficient_sync", guid);
+      }
+      if (stage.missionId > 0) {
+        // The client checks the stored task value; bring it up to date first.
+        const config = ActivityAchievementCatalog.loadDefault().achievement(
+          ACTIVITY_ACHIEVEMENT_TASK_GROUP,
+          stage.missionId,
+        );
+        const value = config
+          ? projectAchievementProgress(player, config, playerAchievementSources(player))
+          : 0;
+        if (!config || achievementProgress(value) < requiredAchievementCount(config)) {
+          throw new CardRefitError("mission_not_done", guid);
+        }
+      }
+      const consumedGuids = new Set<number>();
+      for (const need of stage.items) {
+        let remaining = need.count;
+        for (const item of player.inventory) {
+          if (remaining === 0) break;
+          if (
+            item.count <= 0 ||
+            item.lockOn === 1 ||
+            item.genre !== need.genre ||
+            item.detail !== need.detail ||
+            item.particular !== need.particular ||
+            item.templateLevel !== need.templateLevel
+          ) {
+            continue;
+          }
+          const taken = Math.min(item.count, remaining);
+          item.count -= taken;
+          remaining -= taken;
+          consumedGuids.add(item.guid);
+        }
+        if (remaining > 0) throw new CardRefitError("insufficient_items", guid);
+      }
+      const money = player.money.find((entry) => entry.id === stage.currencyId);
+      if (stage.currencyCount > 0) {
+        if (!money || money.count < stage.currencyCount) {
+          throw new CardRefitError("insufficient_money", guid);
+        }
+        money.count -= stage.currencyCount;
+      }
+      card.refitNum = stage.step;
+      if (stage.step === row.steps.length) {
+        // CardCommon:HasRefitMax: the album keeps the refitted art.
+        const mark = refitCollectionTask(card);
+        if (mark) {
+          player.taskValues[mark.taskId] =
+            (player.taskValues[mark.taskId] ?? 0) | mark.mask;
+        }
+      }
+      // Card refits (type 171).
+      const refitEvents: DomainEvent[] = [
+        { type: "mission.counted", counts: { "171": 1 } },
+      ];
+      if (reconcileMaximumFightPower(player)) {
+        refitEvents.push({ type: "fight_power.changed", value: player.fightPower });
+      }
+      this.#activities.dispatch(player, refitEvents);
+      const snapshot = structuredClone(player);
+      result = {
+        player: snapshot,
+        card: snapshot.inventory.find((entry) => entry.guid === guid)!,
+        consumedItems: snapshot.inventory.filter((entry) =>
+          consumedGuids.has(entry.guid),
+        ),
+        coinCost: stage.currencyCount,
+        updatedMoney: snapshot.money.filter((entry) => entry.id === stage.currencyId),
+      };
+    });
+    if (!result) throw new CardRefitError("not_committed", guid);
+    this.#logger.info("player.card.refit", {
+      account,
+      guid,
+      refitNum: result.card.refitNum,
+      syncRate: result.card.syncRate ?? 0,
+      coinCost: result.coinCost,
+    });
+    return result;
+  }
+
   async enhanceWeapon(
     account: string,
     guid: number,
@@ -14117,6 +14238,11 @@ export class PlayerRepository {
         experienceUpdates.push(applyPlayerExperience(player, level.masterExp));
       }
       updatedMoneyIds.add(MONEY_VIGOUR);
+      // The team's refit cards gain sync from the vigour the clears cost.
+      const syncedGuids = promiseFight
+        ? raiseCardSync(player.inventory, promiseFight.cardGuids, energyCost)
+        : [];
+      for (const guid of syncedGuids) updatedItemGuids.add(guid);
       const firstUpdate = experienceUpdates[0]!;
       const lastUpdate = experienceUpdates.at(-1)!;
       const runExperience: PlayerExperienceUpdate = {
@@ -14201,16 +14327,33 @@ export class PlayerRepository {
       const bountyGirlIds = promiseFight
         ? cardGirlIds(player, promiseFight.cardGuids)
         : undefined;
+      const bountyCards = promiseFight
+        ? player.inventory
+            .filter(
+              (card) =>
+                promiseFight.cardGuids.includes(card.guid) && isCharacterCard(card),
+            )
+            .map(({ genre, detail, particular, templateLevel, refitNum }) => ({
+              genre,
+              detail,
+              particular,
+              templateLevel,
+              refitNum: refitNum ?? 0,
+            }))
+        : undefined;
       const bountyEvents: DomainEvent[] = Array.from({ length: runs }, () => ({
         type: "bounty.cleared" as const,
         activityId: level.activityId,
         difficulty: level.difficulty,
         ...(bountyGirlIds ? { girlIds: bountyGirlIds } : {}),
+        ...(bountyCards ? { cards: bountyCards } : {}),
       }));
       if (energyCost > 0)
         bountyEvents.push({ type: "vigour.spent", amount: energyCost });
       if (experienceUpdate.levelsGained > 0)
         bountyEvents.push({ type: "player.level_changed", level: player.level });
+      if (syncedGuids.length > 0 && reconcileMaximumFightPower(player))
+        bountyEvents.push({ type: "fight_power.changed", value: player.fightPower });
       this.#activities.dispatch(player, bountyEvents);
       const girlReconciliation = reconcileGirlAppearanceState(player, updatedItemGuids);
       for (const girlId of girlReconciliation.updatedGirlIds) {
@@ -14670,6 +14813,7 @@ export class PlayerRepository {
         player.levels.push({ id: levelId, star: (1 << 3) | starMask });
       }
       reconcileChapterStarTaskValues(player);
+      let syncedGuids: number[] = [];
       if (starMask > 0) {
         if (promiseFight)
           promiseFightProgress(
@@ -14694,6 +14838,14 @@ export class PlayerRepository {
         ]);
         incrementDailyMissionProgress(player, 101);
         girlMissionFightProgress(player, promiseFight, now);
+        // The team's refit cards gain sync from the vigour the win cost.
+        if (promiseFight)
+          syncedGuids = raiseCardSync(
+            player.inventory,
+            promiseFight.cardGuids,
+            energyCost,
+          );
+        for (const guid of syncedGuids) updatedItemGuids.add(guid);
       }
       experienceUpdate = applyPlayerExperience(player, masterExp);
       reconcileVigourRecovery(player, MONEY_VIGOUR, now);
@@ -14705,6 +14857,11 @@ export class PlayerRepository {
         settlementEvents.push({ type: "vigour.spent", amount: energyCost });
       if (experienceUpdate.levelsGained > 0)
         settlementEvents.push({ type: "player.level_changed", level: player.level });
+      if (syncedGuids.length > 0 && reconcileMaximumFightPower(player))
+        settlementEvents.push({
+          type: "fight_power.changed",
+          value: player.fightPower,
+        });
       if (settlementEvents.length > 0)
         this.#activities.dispatch(player, settlementEvents);
 

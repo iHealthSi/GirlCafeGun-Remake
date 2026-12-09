@@ -88,6 +88,14 @@ export interface BountyClearedEvent {
   activityId: number;
   difficulty: number;
   girlIds?: readonly number[];
+  /** The team's main cards as the fight began (type 173 reads the refit step). */
+  cards?: readonly {
+    genre: number;
+    detail: number;
+    particular: number;
+    templateLevel: number;
+    refitNum: number;
+  }[];
 }
 
 export interface CoffeeSoldEvent {

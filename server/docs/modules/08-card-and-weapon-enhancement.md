@@ -162,6 +162,31 @@ Tables: `resources/card/charactercard.txt` (13 columns of the 0.1.3
 `CharacterCard` table) and `charactercardbreak.txt`; see `provenance.json`.
 Coverage: `card-awaken-break-data`, `-persistence` and `-gateway` tests.
 
+## Card refit / Sync (2026-12-09)
+
+`LuaCall 8` (`Card_Refit`, `{guid, refitNum}`; the English client calls it
+"Sync") does step `refitNum` = `refitNum` of the card + 1 of a card listed in
+`resources/card/cardrefit.txt` (16 cards, 4 steps each; the steps end at the
+first empty `RefitItem<n>` of `cardrefitcost.txt`). It needs the card's sync
+rate (`syncRate`, 1/1000 %) at `RefitSync<step>`, the gate mission
+`MissionId<step>` done (task group 18), the step's items and currency. It
+pushes the card (ItemInfo 18 `syncrate`, 19 `refitnum`), the used stacks and
+the money, the task values, then answers `{ok = true}`. A refusal gets no
+reply (the client has no failure branch). After the last step it sets the
+album bit of `CardCommon:HasRefitMax` (task group 71, 94 for link girls).
+
+A won chapter or bounty fight adds `Power spent x Vigour2Sync` to the sync
+rate of each Main card that has a refit row, up to 100,000 (100%). The gate
+missions keep their stored progress through `cardRefitGateActivity` (types 1,
+135, 172 from the save; 173 bounty clears with the card, 174 trainings and 175
+head pats counted, the last two only after the previous mission). Team power
+adds `55 * refitNum + 25 * sync state` per Main card.
+
+Ported from SssjServer `CardFeature.OnRefit`, `CardRefitCollection` and
+`CardSynchronization` (MIT, (c) 2025 luoxiadesu). Code:
+`game-data/card-refit-data.ts`, `PlayerRepository.refitCard`. Coverage:
+`card-refit.test.ts`, `error-replies-gateway.test.ts`.
+
 ## 验证
 
 - `test/card-enhancement-data.test.ts`：请求、材料顺序、经验跨级；
@@ -178,7 +203,8 @@ Coverage: `card-awaken-break-data`, `-persistence` and `-gateway` tests.
 ## 已知缺口
 
 - 角色卡等级上限按突破表（40/50/60/70），不按玩家等级；
-- Card refit (LuaCall 8) is not implemented; card awakening and Break are (see above).
+- Card refit (LuaCall 8) gains sync rate only from won chapter and bounty fights
+  that cost Power (see above); other modes add none.
 - Weapon reset is not implemented; normal breakthrough and linked passive-skill increments are implemented.
 - 武器重铸技能（`skillinfo` skilltype 4）未实现；
 - 普通物品、物资、符文、武器模块和武器零件的出售/分解仍未实现；

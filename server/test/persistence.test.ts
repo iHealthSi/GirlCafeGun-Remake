@@ -129,6 +129,14 @@ it("persists player and task changes atomically", async () => {
       ...Object.fromEntries(
         [10, 11, 12, 45, 46, 47, 48, 95, 100].map((id) => [String((18 << 16) | id), 2]),
       ),
+      // Card Sync gate missions (card-refit-data.ts) at progress 1: commander
+      // level (type 1) and the affection (135) of each starting girl.
+      ...Object.fromEntries(
+        [
+          2291, 2294, 2298, 2301, 2332, 2344, 2351, 2352, 2364, 2382, 2394, 2412, 2424,
+          2432, 2441, 2444,
+        ].map((id) => [String((18 << 16) | id), 2]),
+      ),
       // Achievement panel rows (task group 6) a new player already has progress 1
       // on: commander level (type 1), best affection (37), cafe level (79), and
       // the affection (135) and best card level (83) of each starting girl.

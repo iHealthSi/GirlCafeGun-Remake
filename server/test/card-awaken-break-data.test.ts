@@ -57,6 +57,8 @@ describe("card resources", () => {
       >;
     };
     expect(Object.keys(provenance.files).sort()).toEqual([
+      "cardrefit.txt",
+      "cardrefitcost.txt",
       "charactercard.txt",
       "charactercardbreak.txt",
     ]);
