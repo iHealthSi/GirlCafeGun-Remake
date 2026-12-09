@@ -682,6 +682,7 @@ assert(CoopSolo.run.revived == nil and TM[3].playerController.IsDead == false, '
 -- The last one falls, but the HP does not take: the revive stays unused.
 setHp = false
 TM[3].playerController.SetCurrHitPoint = function() end
+TM[3].playerController.isDieing = true
 fall(3)
 assert(CoopSolo.run.revived == nil and TM[3].playerController.IsDead == true, 'revive not used up')
 local _, bad = sent('revive')
@@ -689,14 +690,17 @@ assert(bad and bad.sResult == 'hp not set', 'failed revive reported')
 -- Now it takes: half of 1000 HP, alive again, counted, reported, one stack of invincibility after the finish.
 setHp = true
 TM[3].playerController.SetCurrHitPoint = function(self, n) self.CurrHitPoint = n end
-TF.leader = TM[3]
+-- Nobody lives: the stock OnGirlDeath made girl 1 (members[0], dead since the start) the leader. The girl who fell
+-- just now (isDieing) is the one who stands up and she leads again (Alex 2026-12-09: girl 1 stood up stuck).
+TF.leader = TM[1]
 TF.AliveGirlCount = 0
 CoopSolo.OnGirlDeath()
 assert(CoopSolo.run.revived == true, 'revive used')
+assert(TM[1].playerController.IsDead == true and TF.leader == TM[3] and CoopSolo.tag.active == 3, 'the girl who fell just now stands up and leads')
 assert(TM[3].playerController.IsDead == false and TM[3].playerController.CurrHitPoint == 500, 'half HP back')
 assert(TF.AliveGirlCount == 1, 'counted alive')
 local _, rv = sent('revive')
-assert(rv.sResult == 'revived' and rv.nHp == 500 and rv.nMax == 1000 and rv.nGirl == 2, 'revive reported')
+assert(rv.sResult == 'revived' and rv.nHp == 500 and rv.nMax == 1000 and rv.nGirl == 2 and rv.sPick == 'dieing', 'revive reported')
 tick()
 local nFin, fin = sent('revive finish')
 assert(nFin == 1 and fin.bAlive == true and fin.nHp == 500, 'finish reported')

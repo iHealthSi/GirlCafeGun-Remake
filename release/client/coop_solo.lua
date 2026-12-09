@@ -1423,6 +1423,7 @@ local function ReviveFinish(team, g, d)
 	t.bCam = pcall(function() Game.GameMode.instance.fightCamera.playerTrans = m.transform end);
 	t.bLead = pcall(function() if team.leader ~= m then team.leader = m end end);
 	t.bScale = pcall(function() Game.Timer.SetTimeScale(1, 1, 0) end);
+	t.bScale2 = pcall(function() U3D.Time.timeScale = 1 end);
 	t.nHp = CurrHp(m);
 	t.bAlive = not IsDead(m);
 	ReviveReport(t);
@@ -1446,13 +1447,26 @@ function CoopSolo.OnGirlDeath()
 		for _, g in ipairs(girls) do
 			if not IsDead(g.m) then return end
 		end
-		-- The girl who fell last is the leader (OnGirlDeath keeps the last one as leader).
-		local g = girls[1];
-		for _, x in ipairs(girls) do if x.m == team.leader then g = x end end
+		-- The girl who fell just now: her die animation runs (SchoolPlayerController.isDieing). Not the leader:
+		-- when nobody lives, the stock OnGirlDeath makes members[0] the leader, a girl who fell long before
+		-- (Alex 2026-12-09, release 112: the revive stood up girl 1, hidden since her death, and she stood stuck).
+		pcall(function() xlua.private_accessible(CS.Game.SchoolPlayerController) end);
+		local g, sPick = nil, nil;
+		for _, x in ipairs(girls) do
+			local okD, dying = pcall(function() return x.m.playerController.isDieing end);
+			if okD and dying == true and not g then g = x; sPick = 'dieing' end
+		end
+		local tag = CoopSolo.tag;
+		if not g and tag and tag.girls[tag.active] then g = tag.girls[tag.active]; sPick = 'active' end
+		if not g then
+			g = girls[1];
+			sPick = 'leader';
+			for _, x in ipairs(girls) do if x.m == team.leader then g = x end end
+		end
 		local m = g.m;
 		local pc = m.playerController;
 		local d = DamageOf(g);
-		local t = { sStep = 'revive', nGirl = g.idx, nAlive = team.AliveGirlCount };
+		local t = { sStep = 'revive', nGirl = g.idx, nAlive = team.AliveGirlCount, sPick = sPick };
 		Probe(t, 'nMax', function() return d.MaxHitPoint end);
 		local nMax = type(t.nMax) == 'number' and t.nMax or nil;
 		if not nMax then
@@ -1478,8 +1492,12 @@ function CoopSolo.OnGirlDeath()
 			return
 		end
 		run.revived = true;
+		-- She leads: the stock die check reads the leader's IsDead (OnGirlDeath had moved the lead to members[0]).
+		t.bLeader = pcall(function() team.leader = m end);
+		if tag then
+			for k, x in ipairs(tag.girls) do if x.m == m then tag.active = k end end
+		end
 		-- CheckDieComplete only runs while isDieing is set; DealDie set it. Off, so the die check leaves her alone.
-		pcall(function() xlua.private_accessible(CS.Game.SchoolPlayerController) end);
 		t.bDieing = pcall(function() pc.isDieing = false end);
 		t.bDealt = pcall(function() pc.isDealDead = false end);
 		-- TeamFighting.OnGirlRevive (0x1a29dfc) counts her alive again; by hand when it does not.
