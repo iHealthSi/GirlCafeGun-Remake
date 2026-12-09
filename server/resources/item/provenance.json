@@ -25,6 +25,22 @@
         "headerRows": 3,
         "lineEndings": "LF"
       }
+    },
+    "sellprice.txt": {
+      "source": "setting.u: MonoBehaviour ItemList (ItemBaseInfo rows)",
+      "sha256": "800cbbca5f15e527a3a2e80b617eb721fefe69fc0e0d46315b229e59469a3d95",
+      "bytes": 10790,
+      "projection": {
+        "sourceFormat": "binary-row-selection",
+        "sourceRows": 2431,
+        "filter": {
+          "column": "SellingPrice",
+          "greaterThan": 0
+        },
+        "columns": ["Genre", "Detail", "Particular", "Level", "SellingPrice"],
+        "headerRows": 3,
+        "lineEndings": "LF"
+      }
     }
   }
 }

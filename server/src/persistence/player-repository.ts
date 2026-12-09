@@ -74,7 +74,19 @@ import {
   mutateRune,
   parseRuneRequest,
   reconcileRuneSkills,
+  runeProgressionCatalog,
 } from "../game-data/rune-progression-data.js";
+import {
+  BagSellError,
+  itemSellPriceCatalog,
+  LUA_COMMAND_ITEM_SELL_ITEM,
+  LUA_COMMAND_ITEM_SELL_STUFF,
+  MONEY_RECYCLE_STUFF,
+  RECYCLE_STUFF_ITEM,
+  runeSellReward,
+  stuffSellReward,
+  type BagSellRequest,
+} from "../game-data/bag-sell-data.js";
 import {
   WeaponBreakthroughCatalog,
   WeaponBreakthroughError,
@@ -871,6 +883,15 @@ export interface CharacterCardDecompositionResult {
 export interface WeaponDecompositionResult {
   player: Player;
   removedWeapons: InventoryItemState[];
+  updatedItems: InventoryItemState[];
+  updatedMoney: MoneyState[];
+  itemList: Gdpln[];
+  gold: number;
+}
+
+export interface BagSellResult {
+  player: Player;
+  removedItems: InventoryItemState[];
   updatedItems: InventoryItemState[];
   updatedMoney: MoneyState[];
   itemList: Gdpln[];
@@ -6224,6 +6245,164 @@ export class PlayerRepository {
     return {
       player: snapshot,
       removedWeapons: structuredClone(removedWeapons),
+      updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
+      updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
+      itemList,
+      gold,
+    };
+  }
+
+  /**
+   * Warehouse break-down: LuaCall 25 (by template), 26 (Stuff tab, by guid)
+   * and 32 (modules). One bad entry rejects the whole request, as weapon and
+   * card decomposition do; nothing changes then.
+   */
+  async sellBagItems(account: string, request: BagSellRequest): Promise<BagSellResult> {
+    let player: Player | undefined;
+    let removedItems: InventoryItemState[] = [];
+    let gold = 0;
+    let recycleStuff = 0;
+    const returned = new Map<string, Gdpln>();
+    const updatedItemGuids = new Set<number>();
+    const updatedMoneyIds = new Set<number>();
+    const addReturned = ([genre, detail, particular, level, count]: Gdpln) => {
+      const key = [genre, detail, particular, level].join(":");
+      const entry = returned.get(key);
+      if (entry) entry[4] += count;
+      else returned.set(key, [genre, detail, particular, level, count]);
+    };
+
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const owner = player;
+      reconcileInventoryLockState(owner);
+      const takes: [InventoryItemState, number][] = [];
+
+      if (request.command === LUA_COMMAND_ITEM_SELL_ITEM) {
+        const prices = itemSellPriceCatalog();
+        for (const { gdpl, count } of request.items) {
+          const price = prices.price(gdpl);
+          if (price === undefined || INSTANCE_GENRES.has(gdpl[0])) {
+            throw new BagSellError("not_sellable", 0);
+          }
+          const stacks = owner.inventory
+            .filter(
+              (item) =>
+                item.count > 0 &&
+                item.genre === gdpl[0] &&
+                item.detail === gdpl[1] &&
+                item.particular === gdpl[2] &&
+                item.templateLevel === gdpl[3],
+            )
+            .sort((a, b) => a.createTime - b.createTime || a.guid - b.guid);
+          const unlocked = stacks.filter((item) => item.lockOn !== 1);
+          let left = count;
+          for (const stack of unlocked) {
+            if (left === 0) break;
+            const used = Math.min(left, stack.count);
+            takes.push([stack, used]);
+            left -= used;
+          }
+          if (left > 0) {
+            throw new BagSellError(
+              stacks.length === 0
+                ? "item_not_owned"
+                : unlocked.length < stacks.length
+                  ? "item_locked"
+                  : "not_enough",
+              stacks[0]?.guid ?? 0,
+            );
+          }
+          gold += price * count;
+        }
+      } else if (request.command === LUA_COMMAND_ITEM_SELL_STUFF) {
+        for (const { guid, count } of request.items) {
+          const item = owner.inventory.find(
+            (candidate) => candidate.guid === guid && candidate.count > 0,
+          );
+          if (!item) throw new BagSellError("item_not_owned", guid);
+          if (isInventoryInstance(item)) throw new BagSellError("not_sellable", guid);
+          if (item.lockOn === 1) throw new BagSellError("item_locked", guid);
+          const reward = stuffSellReward([
+            item.genre,
+            item.detail,
+            item.particular,
+            item.templateLevel,
+          ]);
+          if (!reward) throw new BagSellError("not_sellable", guid);
+          if (item.count < count) throw new BagSellError("not_enough", guid);
+          gold += reward.gold * count;
+          recycleStuff += reward.recycleStuff * count;
+          takes.push([item, count]);
+        }
+      } else {
+        const catalog = runeProgressionCatalog();
+        const equipped = new Set(
+          owner.formations.flatMap(({ fightCards }) =>
+            fightCards.flatMap(({ runeItemGuids }) => runeItemGuids),
+          ),
+        );
+        const runes: InventoryItemState[] = [];
+        for (const guid of request.guids) {
+          const rune = owner.inventory.find(
+            (candidate) =>
+              candidate.guid === guid &&
+              candidate.count > 0 &&
+              candidate.genre === RUNE_GENRE,
+          );
+          if (!rune) throw new BagSellError("item_not_owned", guid);
+          if (rune.lockOn === 1) throw new BagSellError("item_locked", guid);
+          if (equipped.has(guid)) throw new BagSellError("item_equipped", guid);
+          const template = catalog.template(rune);
+          const reward =
+            template &&
+            runeSellReward(
+              template.rarity,
+              rune.enhanceLevel,
+              rune.breakLevel,
+              (level) => catalog.data.costs[level]?.[template.rarity - 1],
+            );
+          if (!reward) throw new BagSellError("not_sellable", guid);
+          gold += reward.gold;
+          reward.items.forEach(addReturned);
+          runes.push(rune);
+        }
+        const removedGuids = new Set(request.guids);
+        removedItems = runes.map((rune) => ({ ...rune, count: 0 }));
+        owner.inventory = owner.inventory.filter(({ guid }) => !removedGuids.has(guid));
+      }
+
+      for (const [item, count] of takes) {
+        item.count -= count;
+        updatedItemGuids.add(item.guid);
+      }
+      grantAwards(
+        owner,
+        [[15, 1, 1, 1, gold], ...returned.values()],
+        updatedItemGuids,
+        updatedMoneyIds,
+      );
+      if (recycleStuff > 0) {
+        // 15-38 has no wallet rule in awardMoneyId; pay money 22 directly.
+        addMoney(owner, MONEY_RECYCLE_STUFF, recycleStuff, updatedMoneyIds);
+        addReturned([...RECYCLE_STUFF_ITEM, recycleStuff]);
+      }
+    });
+    if (!player) throw new Error(`Failed to sell bag items: ${account}`);
+
+    const snapshot = structuredClone(player);
+    const itemList = [...returned.values()];
+    this.#logger.info("player.bag.sold", {
+      account,
+      command: request.command,
+      request,
+      gold,
+      itemList,
+    });
+    return {
+      player: snapshot,
+      removedItems: structuredClone(removedItems),
       updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
       updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
       itemList,

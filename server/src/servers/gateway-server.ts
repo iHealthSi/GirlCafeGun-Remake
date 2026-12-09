@@ -53,6 +53,13 @@ import {
 import { parseWeaponEnhancementRequest } from "../game-data/weapon-enhancement-data.js";
 import { RUNE_SLOT_COUNT } from "../game-data/rune-data.js";
 import { RuneOperationError } from "../game-data/rune-progression-data.js";
+import {
+  BAG_SELL_COMMANDS,
+  BagSellError,
+  bagSellErrorReply,
+  bagSellReply,
+  parseBagSellRequest,
+} from "../game-data/bag-sell-data.js";
 import { cardRarityOf } from "../game-data/custom-card-data.js";
 import { RotationSelectorError } from "../game-data/rotation-selector-data.js";
 import {
@@ -3299,6 +3306,63 @@ export function createGatewayServer({
             logger.info("promise.rejected", {
               account: context.account,
               command: luaCommand,
+              reason: error.reason,
+            });
+          }
+          return;
+        }
+        if (luaCommand !== null && BAG_SELL_COMMANDS.has(luaCommand)) {
+          const replyBagSell = (tbParam: unknown) =>
+            send(
+              COMMAND.NTF_S2C_CALL,
+              0,
+              makeServerLuaCall("LuaCall", { sCmd: luaCommand, tbParam }),
+            );
+          const request = parseBagSellRequest(luaCommand, call?.parameters);
+          if (!request) {
+            replyBagSell(
+              bagSellErrorReply(luaCommand, new BagSellError("invalid_request", 0)),
+            );
+            logger.warn("bag.sell.invalid_request", {
+              peer,
+              account: context.account,
+              command: luaCommand,
+              parameters: call?.parameters,
+            });
+            return;
+          }
+          try {
+            const result = await players.sellBagItems(context.account, request);
+            context.player = result.player;
+            const updatedItems = [...result.removedItems, ...result.updatedItems];
+            if (updatedItems.length > 0) {
+              send(
+                COMMAND.ITEM_UPDATE_NTF,
+                0,
+                makeItemUpdateNotification(updatedItems),
+              );
+            }
+            for (const money of result.updatedMoney) {
+              send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
+            }
+            replyBagSell(bagSellReply(luaCommand, result.gold, result.itemList));
+            logger.info("lua.callback", {
+              peer,
+              account: context.account,
+              method: "LuaCall",
+              command: luaCommand,
+              feature: "bag.sell",
+              gold: result.gold,
+              itemList: result.itemList,
+            });
+          } catch (error) {
+            if (!(error instanceof BagSellError)) throw error;
+            replyBagSell(bagSellErrorReply(luaCommand, error));
+            logger.warn("bag.sell.rejected", {
+              peer,
+              account: context.account,
+              command: luaCommand,
+              guid: error.guid,
               reason: error.reason,
             });
           }
