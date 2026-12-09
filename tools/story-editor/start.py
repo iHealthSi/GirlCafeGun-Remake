@@ -31,6 +31,8 @@ VENV = WORK / "venv"
 CONFIG = WORK / "config.json"
 CORE = WORK / "vendor" / "live2dcubismcore.min.js"
 CORE_URL = "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js"
+# sha256 of the Cubism Core files we checked (the page runs it): a changed file at that address is not written
+CORE_SHA256 = {"25ae938cb4fe282ce189b357bcc97e603d1e1f7ec78bf04150d401c23cdc792f"}   # Cubism Core 2026-12-09
 MARKER_FILES = ("setting.u", "lang.u")
 VGM_DIR = WORK / "vendor" / "vgmstream"
 VGM_RELEASE = "r2168"           # pinned: a later release is new code (sha256 of each zip from the release page)
@@ -129,7 +131,13 @@ def offer_live2d(cfg):
     try:
         CORE.parent.mkdir(parents=True, exist_ok=True)
         with urllib.request.urlopen(CORE_URL, timeout=60) as resp:
-            CORE.write_bytes(resp.read())
+            raw = resp.read(16 * 1024 * 1024)
+        got = hashlib.sha256(raw).hexdigest()
+        if got not in CORE_SHA256:
+            say("Download refused: its sha256 is %s, not a Cubism Core this editor knows. Nothing was written. "
+                "If Live2D released a new Core, check it and put the file there by hand: %s" % (got, CORE))
+            return
+        CORE.write_bytes(raw)
         say("Live2D runtime saved.")
     except Exception as exc:  # network errors vary
         say("Download failed (%s). Put the file there by hand: %s" % (exc, CORE))
@@ -246,13 +254,24 @@ def main():
     if "--export" not in args:
         args = offer_gcg1(cfg, args)
 
-    say("Starting. Page: http://127.0.0.1:4310 (Ctrl+C stops it).")
+    say("Starting. Page: http://127.0.0.1:%s (Ctrl+C stops it)." % page_port(args))
     env = dict(os.environ, PYTHONUTF8="1")
     try:
         rc = run([py, "-X", "utf8", HERE / "story_editor.py"] + args, env=env).returncode
     except KeyboardInterrupt:
         rc = 0
     sys.exit(rc)
+
+
+def page_port(args):
+    """The port story_editor.py will use: --port N or --port=N, else $PORT, else 4310."""
+    port = os.environ.get("PORT") or "4310"
+    for i, a in enumerate(args):
+        if a == "--port" and i + 1 < len(args):
+            port = args[i + 1]
+        elif a.startswith("--port="):
+            port = a.split("=", 1)[1]
+    return port
 
 
 if __name__ == "__main__":

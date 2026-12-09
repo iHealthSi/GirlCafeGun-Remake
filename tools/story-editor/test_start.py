@@ -96,6 +96,47 @@ class Download(unittest.TestCase):
         start.offer_vgmstream({})
 
 
+class Live2dCore(Download):
+    """The Cubism Core runs in the editor page: only a file with a known sha256 is written."""
+    def setUp(self):
+        super().setUp()
+        self.saved_core = (start.CORE, set(start.CORE_SHA256))
+        start.CORE = start.WORK / "vendor" / "live2dcubismcore.min.js"
+
+    def tearDown(self):
+        start.CORE, sha = self.saved_core
+        start.CORE_SHA256.clear()
+        start.CORE_SHA256.update(sha)
+        super().tearDown()
+
+    def test_unknown_core_writes_nothing(self):
+        self.serve(b"/* not the core */")
+        start.offer_live2d({})
+        self.assertEqual(self.urls, [start.CORE_URL])
+        self.assertFalse(start.CORE.exists())
+
+    def test_known_core_saved(self):
+        raw = b"/* Live2D Cubism Core */"
+        start.CORE_SHA256.add(hashlib.sha256(raw).hexdigest())
+        self.serve(raw)
+        start.offer_live2d({})
+        self.assertEqual(start.CORE.read_bytes(), raw)
+
+
+class PagePort(unittest.TestCase):
+    def test_port_from_args(self):
+        self.assertEqual(start.page_port(["--port", "4311"]), "4311")
+        self.assertEqual(start.page_port(["--rebuild", "--port=4400"]), "4400")
+
+    def test_default_port(self):
+        old = os.environ.pop("PORT", None)
+        try:
+            self.assertEqual(start.page_port(["--open"]), "4310")
+        finally:
+            if old is not None:
+                os.environ["PORT"] = old
+
+
 class Gcg1(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
