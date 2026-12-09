@@ -20,7 +20,11 @@ def icon_with_caption():
     return im
 
 
+needs_font = unittest.skipUnless(os.path.isfile(ua.FONT), "no font %s: set GCG_FONT_PATH to a .ttf" % ua.FONT)
+
+
 class Redraw(unittest.TestCase):
+    @needs_font
     def test_glyphs_box_only(self):
         im = icon_with_caption()
         out = ua.redraw(im, "Ab", {"box": (0, 36, 60, 60)})
@@ -28,6 +32,7 @@ class Redraw(unittest.TestCase):
         self.assertTrue((a[:36] == b[:36]).all(), "pixels above the box changed")
         self.assertFalse((a[36:] == b[36:]).all(), "nothing drawn")
 
+    @needs_font
     def test_all_clears_words(self):
         im = Image.new("RGBA", (80, 30), (0, 0, 0, 0))
         ImageDraw.Draw(im).rectangle((5, 5, 75, 25), fill=(250, 200, 40, 255))
@@ -36,6 +41,7 @@ class Redraw(unittest.TestCase):
         self.assertGreater((a[..., 3] == 0).sum(), (np.array(im)[..., 3] == 0).sum(), "old words not cleared")
         self.assertGreater((a[..., 3] > 200).sum(), 30, "new word not drawn")
 
+    @needs_font
     def test_bottom_and_tab_boxes(self):
         im = icon_with_caption()
         out = ua.redraw(im, "Ab", {"bottom": 0.4})

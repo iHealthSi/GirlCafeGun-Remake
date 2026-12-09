@@ -13,7 +13,10 @@ def lua_runtime():
     try:
         import lupa.luajit21 as lupa
     except ImportError:
-        import lupa
+        try:
+            import lupa
+        except ImportError:
+            raise unittest.SkipTest("lupa not installed (tools/gcg1/requirements.txt)")
     return lupa.LuaRuntime(unpack_returned_tuples=True)
 
 

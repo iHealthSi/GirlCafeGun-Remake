@@ -327,6 +327,8 @@ def sign(a, unsigned, out):
 
 
 def cmd_patch(a):
+    if getattr(a, "font", None):
+        gua.FONT = a.font
     t0 = time.time()
     parts = [p for p in PARTS if p not in (a.skip or [])]
     data = g.load_json(a.text)

@@ -25,7 +25,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 SHARED = "assets/bin/Data/00000000000000000000000000000000"
-FONT = r"C:\Windows\Fonts\bahnschrift.ttf"
+# Bahnschrift ships with Windows 10 and later; elsewhere give a .ttf with patch --font or GCG_FONT_PATH
+FONT = os.environ.get("GCG_FONT_PATH") or r"C:\Windows\Fonts\bahnschrift.ttf"
 STYLES = ("Bold", "Bold SemiCondensed", "Bold Condensed")
 SS = 4
 # the flat grey tile labels (dark text, no outline) and the gold labels of the home icons
@@ -229,7 +230,13 @@ LABELS = [
 
 
 # ------------------------------------------------------------------ drawing
+def _need_font():
+    if not os.path.isfile(FONT):
+        raise FileNotFoundError("no font %s: give a .ttf with patch --font or GCG_FONT_PATH" % FONT)
+
+
 def _font(size, style):
+    _need_font()
     f = ImageFont.truetype(FONT, size)
     try:
         f.set_variation_by_name(style)
@@ -429,8 +436,7 @@ def _rect_box(rect, tex_h):
 def patch(z, new, st, preview_dir=None):
     """z: the source APK (ZipFile); new: {member: bytes} already patched (read on top of them). -> {member: bytes}"""
     import UnityPy
-    if not os.path.isfile(FONT):
-        raise FileNotFoundError("no font " + FONT)
+    _need_font()
     index = _sprite_index(z, [n for w, n, _, _ in LABELS if n])
     jobs = {}                                       # member -> {texture path id: [(box, text, opt, name)]}
     shared_file = SHARED.rsplit("/", 1)[1]

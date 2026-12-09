@@ -11,7 +11,8 @@ pictures, music and Live2D characters. Without the APK the editor hides everythi
 
 ## Commands
 
-`python tools/gcg1/gcg1.py <command> --help` shows every option.
+`python tools/gcg1/gcg1.py <command> --help` shows every option. Packages: `python -m pip install -r tools/gcg1/requirements.txt`.
+The button and label pictures use Windows' Bahnschrift font; on another system give a `.ttf` with `patch --font` or `GCG_FONT_PATH`.
 
 | Command | What it does |
 |---|---|

@@ -987,6 +987,8 @@ def main():
     pa.add_argument("--work", default=os.path.join(d, "apk"))
     pa.add_argument("--skip", nargs="*", choices=["tables", "lua", "cs", "server", "ui", "art"],
                     help="parts to leave as they are (server = the gold at login of the mod's LocalServer.dll)")
+    pa.add_argument("--font", default=None, help="TrueType font of the button and label pictures "
+                                                 "(default: GCG_FONT_PATH, else Windows Bahnschrift)")
     pa.add_argument("--no-sign", action="store_true")
     pa.add_argument("--keystore", default=os.path.join(key, "gcg1.p12"))
     pa.add_argument("--ks-pass", default=os.path.join(key, "password.txt"), help="file with the keystore password")
