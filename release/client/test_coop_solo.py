@@ -638,9 +638,9 @@ tick()
 return waiting, started, SK.banned[102] == true and SK.banned[103] == true and not SK.banned[101]
 '''
 
-# Alex 2026-12-08: one free revive per solo run. The last girl who falls (OnNotifyGirlDeath, inside DealDie, before
-# the stock fail check reads the leader's IsDead) gets half her max HP back and counts alive again; a second fall is
-# the loss; a revive that does not take (HP stays 0) is not used up; the clear tells the server (nRevive in 9602).
+# Alex 2026-12-08: one free revive per solo run; 2026-12-09: it asks first (the fight paused), the whole team
+# stands up, each girl gets the stock end of a revive (TeamMember.CheckReviveOver) and the girl on the field comes in
+# as after a swap. Give up (or a revive that does not take) leaves the die check its girl: the run ends as before.
 REVIVE = r'''
 local m = Map.class
 m:OnLoading({})
@@ -649,6 +649,27 @@ local function tick()
   local fns = log.timerFns
   log.timerFns = {}
   for _, fn in ipairs(fns) do fn() end
+end
+-- The question (Game.MessageBox.Dialog title, text, left, leftFn, right, rightFn), the pause, the stock end.
+DLG = nil
+local nAsk = 0
+Game.MessageBox.Dialog = function(title, text, sNo, fnNo, sYes, fnYes)
+  nAsk = nAsk + 1
+  DLG = { title = title, text = text, sNo = sNo, no = fnNo, sYes = sYes, yes = fnYes }
+end
+SCALE = 1
+rawset(CS.Game, 'Timer', { SetTimeScale = function(n) SCALE = n end })
+rawset(CS.Game, 'GameMode', {})
+local ENDS = {}
+rawset(Game.GameMode.instance, 'GameEnd', function(_, n) ENDS[#ENDS + 1] = n end)
+local REVIVED = {}
+TF.OnGirlRevive = function(self, x) REVIVED[#REVIVED + 1] = x end
+for i = 1, 3 do
+  local pc = TM[i].playerController
+  pc.ReviveEnd = function() pc.reviveEnds = (pc.reviveEnds or 0) + 1 end
+  pc.characterController = { enabled = false }
+  pc.navAgent = { enabled = true }
+  TM[i].MoveTo = function(self, pos) self.movedTo = pos end
 end
 local setHp = true
 for i = 1, 3 do
@@ -664,6 +685,8 @@ end
 local function fall(i)
   TM[i].playerController.CurrHitPoint = 0
   TM[i].playerController.IsDead = true
+  TM[i].playerController.isDieing = true
+  TM[i].playerController.navAgent.enabled = false
   TF:OnGirlDeath(TM[i])
   CoopSolo.OnGirlDeath()
 end
@@ -674,46 +697,89 @@ local function sent(step)
   end
   return n, last
 end
+local function again()
+  CoopSolo.run.reviveAsked = nil
+  CoopSolo.run.failed = nil
+  TF.leader = TM[1]
+  TM[3].playerController.isDieing = true
+  CoopSolo.OnGirlDeath()
+end
 assert(CoopSolo.run ~= nil and CoopSolo.run.revived == nil)
--- Girls 1 and 2 fall while girl 3 stands: no revive.
+CoopSolo.BossStart()
+assert(CoopSolo.run.nav and CoopSolo.run.nav[1] == true, 'navAgent state of the fight start kept')
+-- Girls 1 and 2 fall while girl 3 stands: no question.
 fall(1)
 fall(2)
-assert(CoopSolo.run.revived == nil and TM[3].playerController.IsDead == false, 'not the last girl')
--- The last one falls, but the HP does not take: the revive stays unused.
+TM[1].playerController.isDieing = false
+TM[2].playerController.isDieing = false
+TM[1].gameObject.SetActive = function(self, b) TM[1].objOn = b end
+TM[1].shown = false
+assert(nAsk == 0 and CoopSolo.run.revived == nil, 'not the last girl')
+-- The last one falls: the fight stops and asks; nothing is revived yet and the die check is held.
+fall(3)
+assert(nAsk == 1 and DLG.sYes == 'Revive' and DLG.sNo == 'Give up' and DLG.text:find('whole team'), 'asked')
+assert(SCALE == 0 and CS.Game.GameMode.isPause == true, 'fight paused')
+assert(TM[3].playerController.isDieing == false and TM[3].playerController.IsDead == true, 'held, not revived')
+local nAskSent, ask = sent('revive ask')
+assert(nAskSent == 1 and ask.nGirl == 2 and ask.sPick == 'dieing' and ask.bAsk == true, 'ask reported')
+-- Give up: the fight goes on, the die check gets its girl back, the run ends; the revive is not used.
+local leaderWas = TF.leader
+DLG.no()
+assert(SCALE == 1 and CS.Game.GameMode.isPause == false, 'unpaused')
+assert(TM[3].playerController.isDieing == true and TF.leader == leaderWas and CoopSolo.run.revived == nil, 'given up')
+assert(sent('revive declined') == 1, 'give up reported')
+CoopSolo.OnGirlDeath()
+assert(nAsk == 1, 'asked once per run')
+log.timerFns = { log.timerFns[#log.timerFns] }
+tick()
+assert(#ENDS == 1 and ENDS[1] == 3, 'the run ends when the die check does not')
+-- Revive, but the HP does not take: not used up, the run ends as before.
+again()
+assert(nAsk == 2)
 setHp = false
 TM[3].playerController.SetCurrHitPoint = function() end
-TM[3].playerController.isDieing = true
-fall(3)
+DLG.yes()
 assert(CoopSolo.run.revived == nil and TM[3].playerController.IsDead == true, 'revive not used up')
 local _, bad = sent('revive')
 assert(bad and bad.sResult == 'hp not set', 'failed revive reported')
--- Now it takes: half of 1000 HP, alive again, counted, reported, one stack of invincibility after the finish.
+assert(TM[3].playerController.isDieing == true and sent('revive declined') == 2, 'failed revive ends the run')
+log.timerFns = {}
+-- Now it takes: the whole team stands up with half of 1000 HP, the girl who fell last leads.
 setHp = true
 TM[3].playerController.SetCurrHitPoint = function(self, n) self.CurrHitPoint = n end
--- Nobody lives: the stock OnGirlDeath made girl 1 (members[0], dead since the start) the leader. The girl who fell
--- just now (isDieing) is the one who stands up and she leads again (Alex 2026-12-09: girl 1 stood up stuck).
-TF.leader = TM[1]
 TF.AliveGirlCount = 0
-CoopSolo.OnGirlDeath()
+again()
+assert(nAsk == 3)
+DLG.yes()
 assert(CoopSolo.run.revived == true, 'revive used')
-assert(TM[1].playerController.IsDead == true and TF.leader == TM[3] and CoopSolo.tag.active == 3, 'the girl who fell just now stands up and leads')
-assert(TM[3].playerController.IsDead == false and TM[3].playerController.CurrHitPoint == 500, 'half HP back')
-assert(TF.AliveGirlCount == 1, 'counted alive')
+for i = 1, 3 do
+  assert(TM[i].playerController.IsDead == false and TM[i].playerController.CurrHitPoint == 500, 'girl ' .. i .. ' back')
+  assert(TM[i].playerController.isDieing == false and TM[i].playerController.isDealDead == false, 'dead flags off')
+end
+assert(TF.leader == TM[3] and CoopSolo.tag.active == 3, 'the girl who fell last leads')
+assert(TF.AliveGirlCount == 3 and #REVIVED == 3, 'counted alive')
+assert(TM[1].objOn == true, 'a girl hidden at her death is switched on')
 local _, rv = sent('revive')
-assert(rv.sResult == 'revived' and rv.nHp == 500 and rv.nMax == 1000 and rv.nGirl == 2 and rv.sPick == 'dieing', 'revive reported')
+assert(rv.sResult == 'revived' and rv.nHp == 500 and rv.nMax == 1000 and rv.nGirl == 2 and rv.nBack == 3, 'revive reported')
+assert(sent('revive girl') == 2, 'each other girl reported')
 tick()
-local nFin, fin = sent('revive finish')
-assert(nFin == 1 and fin.bAlive == true and fin.nHp == 500, 'finish reported')
+local nFin = sent('revive finish')
+assert(nFin == 3, 'finish of each girl')
+for i = 1, 3 do
+  local pc = TM[i].playerController
+  assert(pc.reviveEnds == 1 and pc.characterController.enabled == true and pc.navAgent.enabled == true, 'stock end ' .. i)
+end
+local _, arr = sent('revive arrive')
+assert(arr and arr.bOk == true and arr.bLeader == true, 'she comes in as after a swap')
+assert(TF.leader == TM[3] and CoopSolo.tag.active == 3 and TM[3].shown == true, 'on the field')
 assert(DMG[3].nInvincible == 1, 'short guard on')
 tick()
 assert(DMG[3].nInvincible == 0, 'guard off')
--- She falls again: the run is lost as before (no second revive).
-TM[3].playerController.CurrHitPoint = 0
-TM[3].playerController.IsDead = true
+-- She falls again with the team down: the run is lost as before (no second question).
+for i = 1, 3 do TM[i].playerController.CurrHitPoint = 0; TM[i].playerController.IsDead = true end
 TF.AliveGirlCount = 0
 CoopSolo.OnGirlDeath()
-assert(TM[3].playerController.IsDead == true and TF.AliveGirlCount == 0, 'one revive only')
-assert(sent('revive') == 2, 'no second revive attempt reported')
+assert(nAsk == 3 and TM[3].playerController.IsDead == true, 'one revive only')
 -- The clear tells the server.
 CoopSolo.OnStagePass(m)
 local pass = nil
@@ -722,9 +788,8 @@ assert(pass and pass.nRevive == 1, 'clear carries nRevive')
 -- Outside a solo run the hook does nothing.
 m:OnLeave({})
 assert(CoopSolo.run == nil)
-TM[1].playerController.IsDead = true
 CoopSolo.OnGirlDeath()
-assert(TM[1].playerController.IsDead == true, 'no revive outside a solo run')
+assert(nAsk == 3, 'no question outside a solo run')
 return true
 '''
 
@@ -1155,7 +1220,7 @@ def replay_tag(pvp_client, online, no_func):
 
 
 def replay_revive(pvp_client, online):
-    """One free revive per solo run, only for the last girl, reported, passed on with the clear."""
+    """One free revive per solo run: asked first, the whole team back, reported, passed on with the clear."""
     return team_runtime(pvp_client, online).execute(REVIVE)
 
 
