@@ -1,6 +1,7 @@
 """Exact byte reconstruction, malformed span and signature tests."""
 import copy, hashlib, json, os, sys, tempfile, unittest, zipfile
 from pathlib import Path
+from unittest import mock
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 import make_update as delta
 import release_crypto as crypto
@@ -40,9 +41,19 @@ class DeltaTests(unittest.TestCase):
             with self.assertRaises(ValueError):delta.resource(path)
         for path in ('setting.u','version.data','npc/neptune.u','Raw/op.mp4','AutoAudio/Android/English(US)/Voice.bnk'):self.assertEqual(delta.resource(path),path)
     def test_release_signature_tamper(self):
-        crypto.prepare();data=self.root/'manifest.json';sig=self.root/'manifest.sig'
-        data.write_bytes(b'{"kind":"delta"}\n');crypto.sign(data,sig);crypto.verify(data,sig)
-        data.write_bytes(b'{"kind":"full"}\n')
-        with self.assertRaises(RuntimeError):crypto.verify(data,sig)
+        try:crypto.java_tool('javac');crypto.java_tool('keytool')
+        except RuntimeError:self.skipTest('needs a JDK (javac, keytool); set GCG_JAVA')
+        # a throwaway key in the temp folder: prepare() must not create or replace the real release key or
+        # the tracked public key
+        rel=self.root/'release';(rel/'reports').mkdir(parents=True)
+        key=dict(RELEASE=rel,PRIVATE=rel/'private/signing',KEYSTORE=rel/'private/signing/release.p12',
+                 PASSWORD=rel/'private/signing/password.txt',PUBLIC=rel/'android/assets/gcg-release/publickey.der')
+        with mock.patch.multiple(crypto,**key):
+            crypto.prepare();data=self.root/'manifest.json';sig=self.root/'manifest.sig'
+            data.write_bytes(b'{"kind":"delta"}\n')
+            crypto.sign(data,sig,keystore=key['KEYSTORE'],password=key['PASSWORD'])
+            crypto.verify(data,sig,public=key['PUBLIC'])
+            data.write_bytes(b'{"kind":"full"}\n')
+            with self.assertRaises(RuntimeError):crypto.verify(data,sig,public=key['PUBLIC'])
 
 if __name__=='__main__':unittest.main()
