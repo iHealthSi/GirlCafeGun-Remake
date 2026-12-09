@@ -61,6 +61,11 @@
       "source": "setting.u:assets/_game/settinggen/normalactivity/weaponmcgacha.txt",
       "sha256": "8c2de9213734ef590c9612bcbe4b98082218b4c55125dc5a5bab9e8262585ac7",
       "bytes": 2220
+    },
+    "cyclegiftlist.txt": {
+      "source": "setting.u: TextAsset assets/_game/settinggen/normalactivity/cyclegiftlist.txt, byte-exact",
+      "sha256": "725009bb514e06b4bdddc6e601c8f33d7a5bf10abf9294dcebede451532d6c7b",
+      "bytes": 1582
     }
   }
 }

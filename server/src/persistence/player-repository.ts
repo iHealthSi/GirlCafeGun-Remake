@@ -344,6 +344,9 @@ import {
   FREE_GIFT_PACK_AWARD,
   FREE_GIFT_PACK_DAILY_LIMIT,
   FREE_GIFT_PACK_ID,
+  FreeIBItemCatalog,
+  isPaidEarthCoinItem,
+  makeIBItemMonthTaskId,
   makeIBItemTaskId,
   makeIBShopTaskId,
   makeMonthCardTaskId,
@@ -660,7 +663,6 @@ import {
   makeMailbox,
   reconcileDailyPullMail,
   reconcileWelcomeMail,
-  reconcileYenAllowanceMail,
   type MailAction,
   type MailboxState,
 } from "../game-data/mail-data.js";
@@ -687,15 +689,16 @@ import {
   type MomentsState,
 } from "../game-data/moments-data.js";
 import {
-  IB_SHOP_ERROR_NOT_ENOUGH_YEN,
-  IB_SHOP_ERROR_PACK_OFFLINE,
-  MONEY_YEN,
-  YEN_COIN_PACKS,
-  YEN_ITEM_DETAIL,
-  YenPackCatalog,
-  type YenCoinPack,
-  type YenPack,
-} from "../game-data/yen-shop-data.js";
+  GiftPackCatalog,
+  mergeGiftAwards,
+  type GiftPack,
+} from "../game-data/gift-pack-data.js";
+import {
+  CycleGiftCatalog,
+  CYCLE_GIFT_ACTIVE,
+  cycleGiftDayNumber,
+  makeCycleGiftTaskId,
+} from "../game-data/cycle-gift-data.js";
 import {
   markRikiCodex,
   reconcileRikiCodex,
@@ -1216,8 +1219,14 @@ export interface GirlViewStoryResult {
 
 export interface IBShopState {
   operationalDate: string;
-  /** ¥ packs: the day, week or month that each pack's purchase count belongs to. */
+  /** Gift packs: the day, week or month that each pack's purchase count belongs to. */
+  packPeriods?: Record<string, string>;
+  /** Old name of packPeriods (retired currency build); read once at login, then removed. */
   yenPeriods?: Record<string, string>;
+  /** Active cycle gifts by cycle id: the day number of the purchase and the days mailed. */
+  cycles?: Record<string, { start: number; sent: number }>;
+  /** Currency packs (PurchaseIB Type 0): the game month "yyyy-MM" of the last free claim, by row id. */
+  monthlyItems?: Record<string, string>;
 }
 
 export interface ShopShelfEntry {
@@ -1344,7 +1353,6 @@ export class IBShopError extends Error {
       | "limit_reached"
       | "month_card_active"
       | "insufficient_diamonds"
-      | "not_enough_yen"
       | "pack_offline"
       | "level_too_low",
     readonly clientError: number = IB_SHOP_CLIENT_ERRORS[reason],
@@ -1360,29 +1368,30 @@ const IB_SHOP_CLIENT_ERRORS = {
   month_card_active: 20021,
   insufficient_diamonds: 20013,
   level_too_low: 20079,
-  not_enough_yen: IB_SHOP_ERROR_NOT_ENOUGH_YEN,
-  pack_offline: IB_SHOP_ERROR_PACK_OFFLINE,
+  // Stock text "IB item error": the pack cannot be granted by this server.
+  pack_offline: 20074,
 } as const;
 
-export interface YenPackResult {
+export interface GiftPackResult {
   player: Player;
-  pack: YenPack;
+  pack: GiftPack;
   contents: BaseAward[];
   updatedMoney: MoneyState[];
   updatedItems: InventoryEntryState[];
   purchaseCount: number;
-  yen: number;
 }
 
-export interface YenCoinPackResult {
+export interface FreeIBItemResult {
   player: Player;
-  pack: YenCoinPack;
-  /** Paid plus bonus Earth Coins this purchase gave. */
-  earthCoins: number;
-  bonus: number;
+  itemId: number;
+  /** What the reply lists: the main award and the bonus, equal items added up. */
+  awards: BaseAward[];
   updatedMoney: MoneyState[];
+  updatedItems: InventoryEntryState[];
+  /** Lifetime purchases of the row (task 42/Id), this one included. */
   purchaseCount: number;
-  yen: number;
+  /** Game month of the claim, yyyyMM (task 42/(1000 + Id)). */
+  month: number;
 }
 
 export interface CardEnhancementResult {
@@ -2584,11 +2593,9 @@ function awardMoneyId(genre: number, detail: number): number | null {
             ? MONEY_CARD_DECOMPOSITION_TOKEN
             : genre === 15 && detail === 20
               ? MONEY_WEAPON_DECOMPOSITION_TOKEN
-              : genre === 15 && detail === YEN_ITEM_DETAIL
-                ? MONEY_YEN
-                : genre === 15 && detail === CLUB_COIN_ITEM_DETAIL
-                  ? MONEY_CLUB_COIN
-                  : null;
+              : genre === 15 && detail === CLUB_COIN_ITEM_DETAIL
+                ? MONEY_CLUB_COIN
+                : null;
 }
 
 /**
@@ -2739,8 +2746,8 @@ function grantAwards(
   }
 }
 
-/** The period a ¥ pack's purchase count belongs to; null when it never resets. */
-function yenPackPeriod(pack: YenPack, now: number): string | null {
+/** The period a gift pack's purchase count belongs to; null when it never resets. */
+function giftPackPeriod(pack: GiftPack, now: number): string | null {
   switch (pack.limitType) {
     case 1:
       return shopOperationalDate(now);
@@ -2754,22 +2761,95 @@ function yenPackPeriod(pack: YenPack, now: number): string | null {
 }
 
 /**
- * Starts a new purchase count for each ¥ pack whose day, week or month has
+ * Starts a new purchase count for each gift pack whose day, week or month has
  * passed. The client checks the count before it sends a purchase
  * (IBLogic:DoBuyBox), so the reset cannot wait for one.
  */
-function reconcileYenPackLimits(player: Player, now: number): void {
-  const periods = player.ibShop?.yenPeriods;
-  // No ¥ purchase yet: do not load the pack tables at login.
+function reconcileGiftPackLimits(player: Player, now: number): void {
+  const periods = player.ibShop?.packPeriods;
+  // No pack bought yet: do not load the pack tables at login.
   if (!periods || Object.keys(periods).length === 0) return;
-  const catalog = YenPackCatalog.loadDefault();
+  const catalog = GiftPackCatalog.loadDefault();
   for (const [id, stored] of Object.entries(periods)) {
     const pack = catalog.pack(Number(id));
     if (!pack) continue;
-    const period = yenPackPeriod(pack, now);
+    const period = giftPackPeriod(pack, now);
     if (period === null || period === stored) continue;
     periods[id] = period;
     player.taskValues[String(makeIBShopTaskId(pack.id))] = 0;
+  }
+}
+
+/**
+ * The yen wallet of the retired currency build is gone: the client has no
+ * MoneyDef 95 and no ItemList 15-200-1-1 any more, so a save that still holds
+ * them would show a broken row or an item that opens nothing. Takes the wallet
+ * out of the money list, drops unclaimed 15-200-1-1 mail attachments (a mail that
+ * held nothing else goes too) and renames the old ibShop.yenPeriods field to
+ * packPeriods. deliveredCampaigns entries stay: they only stop a mail coming back.
+ */
+const RETIRED_YEN_MONEY_ID = 95;
+const RETIRED_YEN_ITEM: readonly number[] = [15, 200, 1, 1];
+const isRetiredYenAttachment = (award: readonly number[]): boolean =>
+  RETIRED_YEN_ITEM.every((value, index) => award[index] === value);
+function removeRetiredYen(player: Player): void {
+  if (player.money.some(({ id }) => id === RETIRED_YEN_MONEY_ID))
+    player.money = player.money.filter(({ id }) => id !== RETIRED_YEN_MONEY_ID);
+  const messages = player.mail?.messages;
+  if (messages?.some((message) => message.attachments.some(isRetiredYenAttachment))) {
+    player.mail!.messages = messages.filter((message) => {
+      const kept = message.attachments.filter(
+        (award) => !isRetiredYenAttachment(award),
+      );
+      if (kept.length === message.attachments.length) return true;
+      message.attachments = kept;
+      return kept.length > 0;
+    });
+  }
+  const ibShop = player.ibShop;
+  if (ibShop?.yenPeriods) {
+    ibShop.packPeriods = { ...ibShop.yenPeriods, ...ibShop.packPeriods };
+    delete ibShop.yenPeriods;
+  }
+}
+
+/**
+ * Mails the due days of every active cycle gift (cycle-gift-data.ts): one mail
+ * per day with sent < Day <= days since the purchase. Then updates the saved
+ * days mailed and the client's task 89/cycleId, and drops a cycle after its last
+ * day. A second call on the same day changes nothing.
+ */
+function reconcileCycleGifts(player: Player, now: number): void {
+  const cycles = player.ibShop?.cycles;
+  if (!cycles || Object.keys(cycles).length === 0) return;
+  const catalog = CycleGiftCatalog.loadDefault();
+  const today = cycleGiftDayNumber(now);
+  for (const [key, state] of Object.entries(cycles)) {
+    const cycle = catalog.cycle(Number(key));
+    if (!cycle) {
+      delete cycles[key];
+      continue;
+    }
+    const elapsed = today - state.start;
+    for (const row of cycle.days) {
+      if (row.day <= state.sent || row.day > elapsed) continue;
+      const mailbox = (player.mail ??= makeMailbox());
+      mailbox.messages.unshift({
+        id: mailbox.nextId++,
+        operationalDate: dailySignUpOperationalDate(now),
+        receivedAt: Math.floor(now / 1000),
+        read: false,
+        title: `Cycle Gift: Day ${row.day}`,
+        sender: "Cafe Staff",
+        content: `Your daily reward from the cycle gift pack, day ${row.day}.`,
+        attachments: row.awards.map((award) => [...award] as BaseAward),
+      });
+      state.sent = row.day;
+    }
+    const active = state.sent < cycle.maxDay;
+    player.taskValues[String(makeCycleGiftTaskId(cycle.id))] =
+      state.sent | (active ? CYCLE_GIFT_ACTIVE : 0);
+    if (!active) delete cycles[key];
   }
 }
 
@@ -8485,14 +8565,14 @@ export class PlayerRepository {
       if (player) {
         if (this.#welcomeGifts) reconcileStarterCafe(player, now);
         reconcileEnergyActivity(player, now);
-        reconcileYenPackLimits(player, now);
+        removeRetiredYen(player);
+        reconcileGiftPackLimits(player, now);
+        reconcileCycleGifts(player, now);
         reconcileFreeGiftPack(player, now);
         reconcileDataDrill(player);
         reconcileVigourRecovery(player, MONEY_VIGOUR, now);
         if (this.#welcomeGifts) {
-          // The ¥ mail first, so that a new save shows the welcome mail on top.
-          reconcileYenAllowanceMail((player.mail ??= makeMailbox()), now);
-          reconcileWelcomeMail(player.mail, now);
+          reconcileWelcomeMail((player.mail ??= makeMailbox()), now);
         }
         reconcileCustomGirlOutfits(player);
         reconcileHeadpatCharges(player.taskValues, now);
@@ -8592,8 +8672,7 @@ export class PlayerRepository {
       reconcileHeadpatCharges(player.taskValues, now);
       state.players[safeAccount] = player;
       if (this.#welcomeGifts) {
-        reconcileYenAllowanceMail((player.mail ??= makeMailbox()), now);
-        reconcileWelcomeMail(player.mail, now, true);
+        reconcileWelcomeMail((player.mail ??= makeMailbox()), now, true);
       }
       this.#logger.info("player.created", { account: safeAccount, roleId });
     });
@@ -11376,16 +11455,17 @@ export class PlayerRepository {
   }
 
   /**
-   * Buys a gift pack of PurchaseIBShop that the original sold for real money
-   * (Currency -1) with ¥ (money 95): checks level, limit and balance first,
-   * then takes the price and grants the opened box (yen-shop-data.ts).
+   * Gives away a gift pack of PurchaseIBShop that the original sold for real
+   * money (Currency -1; gift-pack-data.ts): checks level and limit, then grants
+   * the opened box. A cycle gift pack grants its Day 0 award and starts the
+   * cycle (ibShop.cycles, task 89); it is refused while that cycle is active.
    */
-  async buyYenPack(
+  async buyGiftPack(
     account: string,
     packId: number,
     now = Date.now(),
-    catalog = YenPackCatalog.loadDefault(),
-  ): Promise<YenPackResult> {
+    catalog = GiftPackCatalog.loadDefault(),
+  ): Promise<GiftPackResult> {
     const pack = catalog.pack(packId);
     if (!pack) throw new IBShopError("unknown_item");
     if (!pack.contents) throw new IBShopError("pack_offline");
@@ -11399,11 +11479,11 @@ export class PlayerRepository {
       if (!player) throw new Error(`Unknown player account: ${account}`);
       if (player.level < pack.level) throw new IBShopError("level_too_low");
       const taskId = String(makeIBShopTaskId(pack.id));
-      const period = yenPackPeriod(pack, now);
+      const period = giftPackPeriod(pack, now);
       const ibShop = (player.ibShop ??= {
         operationalDate: bountyOperationalDate(now),
       });
-      const periods = (ibShop.yenPeriods ??= {});
+      const periods = (ibShop.packPeriods ??= {});
       if (period !== null && periods[pack.id] !== period) {
         periods[pack.id] = period;
         player.taskValues[taskId] = 0;
@@ -11411,10 +11491,14 @@ export class PlayerRepository {
       purchaseCount = player.taskValues[taskId] ?? 0;
       if (pack.limitType > 0 && pack.limitTimes > 0 && purchaseCount >= pack.limitTimes)
         throw new IBShopError("limit_reached");
-      const wallet = player.money.find(({ id }) => id === MONEY_YEN);
-      if (!wallet || wallet.count < pack.cost) throw new IBShopError("not_enough_yen");
-      wallet.count -= pack.cost;
-      updatedMoneyIds.add(MONEY_YEN);
+      const cycleTaskId =
+        pack.cycleId === undefined ? null : String(makeCycleGiftTaskId(pack.cycleId));
+      if (
+        pack.cycleId !== undefined &&
+        (ibShop.cycles?.[pack.cycleId] ||
+          (player.taskValues[cycleTaskId!] ?? 0) >= CYCLE_GIFT_ACTIVE)
+      )
+        throw new IBShopError("limit_reached");
       grantAwards(player, contents, updatedItemGuids, updatedMoneyIds);
       reconcileGirlAppearanceState(player, updatedItemGuids);
       // A pack of the "Ext. Setup" tab holds backyard exteriors (items 11-19-N-1): they unlock at once.
@@ -11422,19 +11506,24 @@ export class PlayerRepository {
         consumeItem: (gdpl, count) =>
           promiseConsume(player!, gdpl, count, updatedItemGuids),
       });
+      if (pack.cycleId !== undefined) {
+        (ibShop.cycles ??= {})[pack.cycleId] = {
+          start: cycleGiftDayNumber(now),
+          sent: 0,
+        };
+        player.taskValues[cycleTaskId!] = CYCLE_GIFT_ACTIVE;
+      }
       purchaseCount += 1;
       player.taskValues[taskId] = purchaseCount;
       incrementDailyMissionProgress(player, 108, 1, now);
     });
-    if (!player) throw new Error(`Failed to buy yen pack: ${account}`);
+    if (!player) throw new Error(`Failed to buy gift pack: ${account}`);
     const snapshot = structuredClone(player);
-    const yen = snapshot.money.find(({ id }) => id === MONEY_YEN)?.count ?? 0;
-    this.#logger.info("player.ib_shop.yen_pack_bought", {
+    this.#logger.info("player.ib_shop.gift_pack_bought", {
       account,
       packId: pack.id,
-      cost: pack.cost,
-      yen,
       purchaseCount,
+      ...(pack.cycleId === undefined ? {} : { cycleId: pack.cycleId }),
     });
     return {
       player: snapshot,
@@ -11443,7 +11532,6 @@ export class PlayerRepository {
       updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
       updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
       purchaseCount,
-      yen,
     };
   }
 
@@ -11497,68 +11585,70 @@ export class PlayerRepository {
   }
 
   /**
-   * Buys an Earth Coin Pool row (PurchaseIB.txt rows 2-7) with ¥ (money 95):
-   * paid Earth Coins (money 12) plus the first-purchase double or the later
-   * bonus as free Earth Coins (money 3); see YEN_COIN_PACKS.
+   * Gives away a currency pack of PurchaseIB.txt (Type 0: the Earth Coin rows
+   * and the hair clip rows; ib-shop-data.ts), once per game month. The bonus is
+   * the row's FirstCharge while the lifetime count (task 42/Id) is 0, else its
+   * NormalCharge. Task 42/(1000 + Id) holds the month of the last claim.
    */
-  async buyYenEarthCoins(
+  async buyFreeIBItem(
     account: string,
     itemId: number,
     now = Date.now(),
-  ): Promise<YenCoinPackResult> {
-    const pack = YEN_COIN_PACKS.get(itemId);
-    if (!pack) throw new IBShopError("unknown_item");
+  ): Promise<FreeIBItemResult> {
+    const item = FreeIBItemCatalog.loadDefault().item(itemId);
+    if (!item) throw new IBShopError("unknown_item");
+    const monthKey = shopOperationalDate(now).slice(0, 7);
+    const month = Number(monthKey.replace("-", ""));
     let player: Player | undefined;
     let purchaseCount = 0;
-    let bonus = 0;
+    let awards: BaseAward[] = [];
+    const updatedItemGuids = new Set<number>();
     const updatedMoneyIds = new Set<number>();
     await this.#store.update((state) => {
-      const current = state.players[account];
-      if (!current) throw new Error(`Unknown player account: ${account}`);
-      player = current;
-      const wallet = current.money.find(({ id }) => id === MONEY_YEN);
-      if (!wallet || wallet.count < pack.cost) throw new IBShopError("not_enough_yen");
-      const taskId = String(makeIBItemTaskId(pack.id));
-      purchaseCount = current.taskValues[taskId] ?? 0;
-      bonus = purchaseCount === 0 ? pack.firstBonus : pack.laterBonus;
-      wallet.count -= pack.cost;
-      updatedMoneyIds.add(MONEY_YEN);
-      const add = (id: number, count: number): void => {
-        if (count <= 0) return;
-        let money = current.money.find((entry) => entry.id === id);
-        if (!money) {
-          money = { id, count: 0 };
-          current.money.push(money);
-        }
-        money.count += count;
-        updatedMoneyIds.add(id);
-      };
-      add(MONEY_PAY_DIAMOND, pack.coins);
-      add(MONEY_DIAMOND, bonus);
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const ibShop = (player.ibShop ??= {
+        operationalDate: bountyOperationalDate(now),
+      });
+      const monthly = (ibShop.monthlyItems ??= {});
+      if (monthly[itemId] === monthKey) throw new IBShopError("limit_reached");
+      const taskId = String(makeIBItemTaskId(itemId));
+      purchaseCount = player.taskValues[taskId] ?? 0;
+      const bonus = purchaseCount === 0 ? item.firstBonus : item.normalBonus;
+      const earthCoins = isPaidEarthCoinItem(item.main);
+      // The Earth Coin rows pay paid Earth Coins (money 12); the reply lists them
+      // as one Earth Coin entry together with a free-coin bonus (15-2-1-1).
+      awards = mergeGiftAwards([
+        earthCoins ? [15, 2, 1, 1, item.main[4]] : item.main,
+        ...bonus,
+      ]);
+      if (earthCoins)
+        addMoney(player, MONEY_PAY_DIAMOND, item.main[4], updatedMoneyIds);
+      else grantAwards(player, [item.main], updatedItemGuids, updatedMoneyIds);
+      grantAwards(player, bonus, updatedItemGuids, updatedMoneyIds);
+      monthly[itemId] = monthKey;
       purchaseCount += 1;
-      current.taskValues[taskId] = purchaseCount;
-      incrementDailyMissionProgress(current, 108, 1, now);
+      player.taskValues[taskId] = purchaseCount;
+      player.taskValues[String(makeIBItemMonthTaskId(itemId))] = month;
+      incrementDailyMissionProgress(player, 108, 1, now);
     });
-    if (!player) throw new Error(`Failed to buy Earth Coins: ${account}`);
+    if (!player) throw new Error(`Failed to buy IB item: ${account}`);
     const snapshot = structuredClone(player);
-    const yen = snapshot.money.find(({ id }) => id === MONEY_YEN)?.count ?? 0;
-    this.#logger.info("player.ib_item.yen_earth_coins_bought", {
+    this.#logger.info("player.ib_item.free_bought", {
       account,
-      itemId: pack.id,
-      cost: pack.cost,
-      coins: pack.coins,
-      bonus,
-      yen,
+      itemId,
+      awards,
+      month,
       purchaseCount,
     });
     return {
       player: snapshot,
-      pack,
-      earthCoins: pack.coins + bonus,
-      bonus,
+      itemId,
+      awards,
       updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
+      updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
       purchaseCount,
-      yen,
+      month,
     };
   }
 

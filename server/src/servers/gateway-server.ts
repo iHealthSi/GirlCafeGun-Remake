@@ -219,6 +219,7 @@ import {
 import {
   FREE_GIFT_PACK_AWARD,
   FREE_GIFT_PACK_ID,
+  FreeIBItemCatalog,
   IB_SHOP_ERROR_UNKNOWN_ITEM,
   LUA_COMMAND_DO_RECHARGE,
   LUA_COMMAND_PAY_RESULT_SUCCESS,
@@ -251,7 +252,7 @@ import {
   parseDeleteHouseThemeRequest,
   isNativeFixedHouseObjectId,
 } from "../game-data/house-data.js";
-import { YEN_COIN_PACKS, YenPackCatalog } from "../game-data/yen-shop-data.js";
+import { GiftPackCatalog } from "../game-data/gift-pack-data.js";
 import type { Logger } from "../logger.js";
 import {
   AchievementAwardError,
@@ -7353,10 +7354,10 @@ export function createGatewayServer({
               }
             } else if (
               doRechargeCall.shopType === 2 &&
-              YEN_COIN_PACKS.has(doRechargeCall.id)
+              FreeIBItemCatalog.loadDefault().item(doRechargeCall.id) !== undefined
             ) {
               try {
-                const result = await players.buyYenEarthCoins(
+                const result = await players.buyFreeIBItem(
                   context.account,
                   doRechargeCall.id,
                 );
@@ -7364,23 +7365,30 @@ export function createGatewayServer({
                 for (const money of result.updatedMoney) {
                   send(COMMAND.MONEY_UPDATE_NTF, 0, makeMoneyUpdateNotification(money));
                 }
-                // The purchase count task hides the row's "Double" flag.
+                if (result.updatedItems.length > 0) {
+                  send(
+                    COMMAND.ITEM_UPDATE_NTF,
+                    0,
+                    makeItemUpdateNotification(result.updatedItems),
+                  );
+                }
+                // The lifetime count hides the row's "Double" flag; the month task
+                // (42/1000 + Id) shows "sold out" until the next game month.
                 sendTaskValues(0, result.player.taskValues);
                 // tbItem tells the patched IBLogic:ResponseTradeNo (Type 2) that
-                // the price was taken in yen: reward window, no payment SDK.
+                // the pack is free: reward window, no payment SDK.
                 sendRechargeCallback({
                   Type: 2,
                   Id: doRechargeCall.id,
                   Error: 0,
-                  tbItem: [[15, 2, 1, 1, result.earthCoins]],
+                  tbItem: result.awards,
                 });
-                logger.info("ib_item.yen_earth_coins.bought", {
+                logger.info("ib_item.free_pack.bought", {
                   peer,
                   account: context.account,
                   itemId: doRechargeCall.id,
-                  cost: result.pack.cost,
-                  earthCoins: result.earthCoins,
-                  yen: result.yen,
+                  awards: result.awards,
+                  month: result.month,
                   purchaseCount: result.purchaseCount,
                 });
               } catch (error) {
@@ -7390,7 +7398,7 @@ export function createGatewayServer({
                   Id: doRechargeCall.id,
                   Error: error.clientError,
                 });
-                logger.warn("ib_item.yen_earth_coins.rejected", {
+                logger.warn("ib_item.free_pack.rejected", {
                   peer,
                   account: context.account,
                   itemId: doRechargeCall.id,
@@ -7554,10 +7562,10 @@ export function createGatewayServer({
               }
             } else if (
               doRechargeCall.shopType === 1 &&
-              YenPackCatalog.loadDefault().pack(doRechargeCall.id) !== undefined
+              GiftPackCatalog.loadDefault().pack(doRechargeCall.id) !== undefined
             ) {
               try {
-                const result = await players.buyYenPack(
+                const result = await players.buyGiftPack(
                   context.account,
                   doRechargeCall.id,
                 );
@@ -7574,19 +7582,17 @@ export function createGatewayServer({
                 }
                 sendTaskValues(0, result.player.taskValues);
                 // tbItem tells the patched IBLogic:ResponseTradeNo that the pack
-                // is paid: it opens the reward window instead of the payment SDK.
+                // is free: it opens the reward window instead of the payment SDK.
                 sendRechargeCallback({
                   Type: 1,
                   Id: doRechargeCall.id,
                   Error: 0,
                   tbItem: result.contents,
                 });
-                logger.info("ib_shop.yen_pack.bought", {
+                logger.info("ib_shop.gift_pack.bought", {
                   peer,
                   account: context.account,
                   packId: doRechargeCall.id,
-                  cost: result.pack.cost,
-                  yen: result.yen,
                   purchaseCount: result.purchaseCount,
                 });
               } catch (error) {
@@ -7596,7 +7602,7 @@ export function createGatewayServer({
                   Id: doRechargeCall.id,
                   Error: error.clientError,
                 });
-                logger.warn("ib_shop.yen_pack.rejected", {
+                logger.warn("ib_shop.gift_pack.rejected", {
                   peer,
                   account: context.account,
                   packId: doRechargeCall.id,

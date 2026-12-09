@@ -46,14 +46,14 @@ export const LUA_COMMAND_RECRUIT_PLAN_AWARD = 386;
 export const LUA_COMMAND_RECRUIT_PLAN_BUY = 387;
 
 /** Earth Coins per CNY in the Earth Coin Pool (see the file comment). */
-export const EARTH_COINS_PER_YEN = 10;
+export const EARTH_COINS_PER_CNY = 10;
 
 /**
  * Plans on sale: PurchaseIBShop pack id -> its Cost in CNY. Pack 131 (新人招募计划,
  * the "Escort Plan" tab, activity 149) is the only plan pack without an
  * EndTime; the packs of activities 233, 244 and 268 (244, 258, 284) ended.
  */
-export const RECRUIT_PLAN_PACK_YEN: ReadonlyMap<number, number> = new Map([[131, 128]]);
+export const RECRUIT_PLAN_PACK_CNY: ReadonlyMap<number, number> = new Map([[131, 128]]);
 
 export type RecruitDayFlag = 0 | 1 | 2;
 
@@ -134,8 +134,8 @@ export class RecruitPlanCatalog {
         buyFlagTask = integer(row.BuyFlagTask, buyFlagTask);
         buyTimeTask = integer(row.BuyTimeTask, buyTimeTask);
       }
-      const yen = RECRUIT_PLAN_PACK_YEN.get(packId);
-      if (yen === undefined) continue;
+      const cny = RECRUIT_PLAN_PACK_CNY.get(packId);
+      if (cny === undefined) continue;
       const days = dayRows
         .map((row) => ({
           day: Number(row.Day),
@@ -156,7 +156,7 @@ export class RecruitPlanCatalog {
       const plan: RecruitPlan = {
         id,
         packId,
-        cost: yen * EARTH_COINS_PER_YEN,
+        cost: cny * EARTH_COINS_PER_CNY,
         buyFlagTask,
         buyTimeTask,
         awardFlagTask,
