@@ -656,13 +656,21 @@ function M.StoryNext(entry)
 end
 
 -- A tap on a tile: a locked event names its stage. An open one asks first only when the tap goes straight into
--- a story cutscene; a tap that opens the event's own screen enters at once.
+-- a story cutscene; a tap that opens the event's own screen enters at once. An event whose family shares one task
+-- record (M.RecordOf) first has the server put its own record in the stock keys, so the opening-story check and the
+-- event's screens read it.
 function M.Tap(entry)
 	local locked, chapter, stage = M.Locked(entry)
 	if locked then
 		Game.MessageBox.Simple(M.LockText(chapter, stage))
 		return
 	end
+	local family, eventId = M.RecordOf(entry)
+	if family and M.RequestRecords({ sFamily = family, nId = eventId }, function() M.TapOpen(entry) end) then return end
+	M.TapOpen(entry)
+end
+
+function M.TapOpen(entry)
 	if not M.StoryNext(entry) then
 		M.Enter(entry)
 		return
@@ -690,6 +698,65 @@ function M.FightModeTile(ui)
 	ui:UpdateMark(ui.BtnMission, 0, 0, 0, true)
 	ui.ImgMission.enabled = true
 	return true
+end
+
+-- Event records ------------------------------------------------------------------------------------------
+-- BuffTowerLogic (group 64: 5008, 5009, 5100 + LevelId, 5200 + ...) and CoopClientEvent (group 68: 5, 10 + LevelId)
+-- keep one record for all the events of their family, and those events number their stages from 1. The server keeps
+-- a record per event (server/src/game-data/event-records-data.ts). LuaCall 9606 { sFamily, nId } puts one event's
+-- record in the stock keys; every reply lists all records: tbRecords[family][eventId][taskKey] = value.
+M.RECORDS_CMD = 9606
+-- Hubs that run a Challenge (BuffTowerLogic) row of their own (challengeRow above).
+M.HUB_CHALLENGE = { music = 1, anniversary2 = 5, linkage = 7 }
+
+-- The record family and event id of an entry: 'buff' or 'coop' and the event, or nil.
+function M.RecordOf(entry)
+	if entry.Key == ALL and not M.HUB_CHALLENGE[entry.Kind] then return nil end
+	if entry.Kind == 'buff' or entry.Kind == 'coop' then
+		local id = tonumber(entry.Id)
+		if id and id > 0 then return entry.Kind, id end
+		return nil
+	end
+	local challenge = M.HUB_CHALLENGE[entry.Kind]
+	if challenge then return 'buff', challenge end
+	return nil
+end
+
+-- Sends LuaCall 9606; onReply runs once with the reply. False when the call cannot be sent (the caller goes on).
+function M.RequestRecords(params, onReply)
+	if not (LuaCall and LuaCall.CallServer and LuaCall.tbCMD) then return false end
+	if not M.recordsHooked then
+		M.recordsHooked = true
+		LuaCall.tbCMD[M.RECORDS_CMD] = function(_, tbParam)
+			if type(tbParam) == 'table' and type(tbParam.tbRecords) == 'table' then M.records = tbParam.tbRecords end
+			local waiting = M.recordWaiters or {}
+			M.recordWaiters = {}
+			for _, fn in ipairs(waiting) do
+				local ok, err = pcall(fn, tbParam)
+				if not ok then log('records reply: ' .. tostring(err)) end
+			end
+		end
+	end
+	M.recordWaiters = M.recordWaiters or {}
+	if onReply then M.recordWaiters[#M.recordWaiters + 1] = onReply end
+	local ok, err = pcall(LuaCall.CallServer, LuaCall, M.RECORDS_CMD, params or {})
+	if not ok then
+		log('records request: ' .. tostring(err))
+		if onReply then table.remove(M.recordWaiters) end
+		return false
+	end
+	return true
+end
+
+-- One event's record from the last reply ({} for an event with none), or nil before the first reply.
+function M.Record(family, eventId)
+	local all = type(M.records) == 'table' and M.records[family]
+	if type(all) ~= 'table' then return nil end
+	local rec = all[tostring(eventId)] or all[tonumber(eventId)]
+	return type(rec) == 'table' and rec or {}
+end
+local function recordValue(rec, key)
+	return tonumber(rec[tostring(key)] or rec[key]) or 0
 end
 
 -- Completion ---------------------------------------------------------------------------------------------
@@ -783,10 +850,13 @@ M.STAGES = {
 			return (tonumber(logic:GetLevelPass(levelId, diff)) or 0) > 0
 		end)
 	end,
+	-- The armed surveys and the Challenges count from the event's own record (M.Record), none before its reply.
 	coop = function(c, tb)
 		local event = CoopClientEvent
+		local rec = M.Record('coop', tb.Id)
+		if not rec then return end
 		for levelId, level in pairs(event.tbAllLevelConfig and event.tbAllLevelConfig[tb.Id] or {}) do
-			if isStage(level) then add(c, event:IsLevelPass(levelId) and true or false) end
+			if isStage(level) then add(c, recordValue(rec, (event.nTask_PassLevel or 10) + levelId) > 0) end
 		end
 	end,
 	music = function(c, tb)
@@ -822,8 +892,10 @@ M.STAGES = {
 	end,
 	buff = function(c, tb)
 		local logic = BuffTowerLogic
+		local rec = M.Record('buff', tb.Id)
+		if not rec then return end
 		diffStages(c, logic.tbChallengeLevelConfig and logic.tbChallengeLevelConfig[tb.Id], function(levelId, diff)
-			return logic:CheckLevelPass(levelId, diff) and true or false
+			return bit(recordValue(rec, (logic.nTask_LevelPass or 5100) + levelId), diff - 1) > 0
 		end)
 	end,
 	linkage = function(c, tb)
@@ -1241,6 +1313,11 @@ function M.ShowPage(ui, list)
 		if ui.gcgEventPage then M.RefreshNames(ui.gcgEventPage, shopId) end
 	end)
 	if not ok then log('shop requests failed: ' .. tostring(err)) end
+	-- Every event's own record (M.RequestRecords): the stage part of the Challenges and armed surveys.
+	local okRec, errRec = pcall(M.RequestRecords, {}, function()
+		if ui.gcgEventPage then M.RefreshNames(ui.gcgEventPage) end
+	end)
+	if not okRec then log('records request failed: ' .. tostring(errRec)) end
 	return true
 end
 
