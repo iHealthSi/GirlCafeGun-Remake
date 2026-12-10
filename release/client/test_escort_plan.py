@@ -263,7 +263,7 @@ def run_settings(source):
 def server_price():
     """The server twin's price (recruit-plan-data.ts) must equal the client table's."""
     source = (Path(__file__).resolve().parents[2] / 'server/src/game-data/recruit-plan-data.ts').read_text('utf8')
-    assert 'export const EARTH_COINS_PER_YEN = 10;' in source
+    assert 'export const EARTH_COINS_PER_CNY = 10;' in source  # renamed from EARTH_COINS_PER_YEN (gcg2#221)
     assert 'new Map([[131, 128]])' in source
     return g.YEN_COST * g.EARTH_COINS_PER_YEN == g.COST == 1280
 
