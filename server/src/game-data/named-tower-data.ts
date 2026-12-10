@@ -256,6 +256,13 @@ export const MUSIC_INTEREST_TEAM = 5000;
  */
 export const MUSIC_GAME_TASK = { group: 1, score: 3100, maxGameId: 200 } as const;
 /**
+ * LuaCall 9611 (our client recipe patch_music_unlock.py): the player started the Concert event once. The server
+ * keeps task 1/3302 = 1 for good, and the cafe music button (UI_NCafe) shows while it is set, with no time window
+ * (Alex, 2026-12-10). The stock client never uses 1/3302 (it uses 1/3100+id and 1/3301).
+ */
+export const LUA_COMMAND_CONCERT_STARTED = 9611;
+export const CONCERT_STARTED_TASK_ID = (MUSIC_GAME_TASK.group << 16) | 3302;
+/**
  * AnniversaryMainLogic: group 81, pass bit (event - 1) of 1010 + LevelId. GridActLogic (the same group): a
  * discovery level counts its clears at 3002 + event * 100 + LevelId, the star goals sit at 20000 + LevelId (points)
  * and 20000 + LevelId * 100 + GoalID (flags).
