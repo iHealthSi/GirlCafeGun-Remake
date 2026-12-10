@@ -534,6 +534,7 @@ const ICON_I='<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
 const TIPS={
  level:'Your account level. A higher level raises the Power cap and opens some stages and modes. Max 300.',
  exp:'Progress inside the current Manager level. When it reaches the number shown, you go up one level. A new level sets it back to 0.',
+ mode:'How paid packs work in this save: Free to play (none), Monthly budget (yen, \u00a51000 every month from the day you pick it) or Whale (Earth Coins). The game asks once; only this editor changes it. A new pick starts a new pay day.',
  prof:'The team strength shown on your profile. The game works it out again from your teams every time you log in and only ever raises it, so a lower number does not stay.',
  resources:'Everything you spend in the game. Each one has its own cap; the Max button fills it to that cap.',
  addres:'Event currencies you have never had. They only matter while their event shop is open.',
@@ -576,7 +577,7 @@ async function openSave(name){
     if(e.message.startsWith('NAMES:')){$('eBody').innerHTML=`<section class="card"><h2>One more step</h2><p class="lead">The editor needs the game's names for girls, cards and stages. Run this once in the project folder, then press Open again:</p><pre>${esc(e.message.split('\n').slice(1).join('\n').trim())}</pre></section>`;return}
     throw e}
   E.name=name;E.m=r.model;E.d=fresh(r.model);E.showLog=false;draw()}
-function fresh(m){return{level:m.player.level,exp:m.player.exp,prof:m.player.proficiency,
+function fresh(m){return{level:m.player.level,exp:m.player.exp,prof:m.player.proficiency,mode:m.player.progressMode,
   money:Object.fromEntries(m.money.map(x=>[x.id,x.count])),
   girls:Object.fromEntries(m.girls.map(g=>[g.id,{level:g.level,mood:g.mood}])),
   cards:Object.fromEntries(m.cards.map(c=>[c.guid,{level:c.level,brk:c.brk,skills:c.skills.slice()}])),
@@ -593,6 +594,7 @@ function changeList(){
   const pl={};if(d.level!==m.player.level){pl.level=d.level;lines.push(`Manager Lv. ${m.player.level} → ${d.level}`)}
   if(d.exp!==m.player.exp||pl.level){pl.exp=d.exp;if(d.exp!==m.player.exp)lines.push(`EXP ${fmt(m.player.exp)} → ${fmt(d.exp)}`)}
   if(d.prof!==m.player.proficiency){pl.proficiency=d.prof;lines.push(`Proficiency ${fmt(m.player.proficiency)} → ${fmt(d.prof)}`)}
+  if(d.mode!==m.player.progressMode){const lb=id=>(m.player.progressModes.find(x=>x.id===id)||{}).label||id;pl.progressMode=d.mode;lines.push(`Experience ${lb(m.player.progressMode)} → ${lb(d.mode)}`)}
   if(Object.keys(pl).length)ch.player=pl;
   const mo={};for(const x of m.money)if(d.money[x.id]!==x.count){mo[x.id]=d.money[x.id];lines.push(`${x.name} ${fmt(x.count)} → ${fmt(d.money[x.id])}`)}
   for(const id of Object.keys(d.money))if(!m.money.some(x=>x.id==id)){mo[id]=d.money[id];const a=m.moneyAddable.find(x=>x.id==id);lines.push(`${a?a.name:id}: new, ${fmt(d.money[id])}`)}
@@ -627,7 +629,8 @@ function secPlayer(){const p=E.m.player,d=E.d,need=p.expTable[d.level]||0;
   return `<section class="card" id="e-player"><h2>Player</h2><p class="lead">${esc(p.name)}</p>
   <div class="fields"><span>Manager Lv.${hint('level')}</span><span>${num('level',d.level,1,p.maxLevel,'sm',p.level)}<span class="of">of ${p.maxLevel}</span></span>
   <span>EXP${hint('exp')}</span><span>${num('exp',d.exp,0,Math.max(0,need-1),'',p.exp)}<span class="of">${need?`of ${fmt(need)} to the next level`:'max level'}</span></span>
-  <span>Proficiency${hint('prof')}</span><span>${num('prof',d.prof,0,99999999,'',p.proficiency)}</span></div></section>`}
+  <span>Proficiency${hint('prof')}</span><span>${num('prof',d.prof,0,99999999,'',p.proficiency)}</span>
+  <span>Experience${hint('mode')}</span><span><select data-f="mode" aria-label="Experience" class="${d.mode!==p.progressMode?'chg':''}">${p.progressModes.map(x=>`<option value="${x.id}"${x.id===d.mode?' selected':''}>${esc(x.label)}</option>`).join('')}</select>${p.progressSince?`<span class="of">since ${esc(p.progressSince)}</span>`:''}</span></div></section>`}
 function secMoney(){const m=E.m,d=E.d;
   const rows=[...m.money.map(x=>({...x,orig:x.count})),...Object.keys(d.money).filter(id=>!m.money.some(x=>x.id==id)).map(id=>({...m.moneyAddable.find(a=>a.id==id),orig:0}))];
   return `<section class="card" id="e-resources"><h2>Resources${hint('resources')}</h2><p class="lead">Amounts you have now. Event currencies only show when the save has some.</p>
@@ -678,7 +681,7 @@ function secOutfits(){const m=E.m,d=E.d,by=new Map();
    return c.owned?`<button class="own" disabled>${esc(c.name)} &middot; owned</button>`:`<button data-act="outfit" data-k="${c.key}" class="${added?'add':''}" aria-pressed="${added}">${esc(c.name)}${added?' &middot; added':''}</button>`}).join('')}</div>`).join('')}</section>`}
 function drawBar(){const b=$('eBar');if(!b)return;const {lines}=changeList();const bad=document.querySelectorAll('#eBody .badin').length;
   const counts={player:0,resources:0,girls:0,cards:0,story:0,outfits:0};
-  for(const l of lines){const k=/^(Manager|EXP|Proficiency)/.test(l)?'player':/Affection|Mood/.test(l)?'girls':/card/i.test(l)?'cards':/^Story/.test(l)?'story':/outfit/.test(l)?'outfits':'resources';counts[k]++}
+  for(const l of lines){const k=/^(Manager|EXP|Proficiency|Experience)/.test(l)?'player':/Affection|Mood/.test(l)?'girls':/card/i.test(l)?'cards':/^Story/.test(l)?'story':/outfit/.test(l)?'outfits':'resources';counts[k]++}
   document.querySelectorAll('.ed nav a').forEach(a=>{const n=counts[a.dataset.sec];a.querySelector('b').textContent=n?n:''});
   b.innerHTML=`<div class="row"><b>${lines.length?`${lines.length} change${lines.length>1?'s':''}`:'No changes yet'}</b>
    ${lines.length?`<button class="linkish" data-act="log">${E.showLog?'Hide':'Show'} list</button>`:''}${bad?`<span class="bad">${bad} value${bad>1?'s are':' is'} out of range</span>`:''}
@@ -690,6 +693,7 @@ function drawBar(){const b=$('eBar');if(!b)return;const {lines}=changeList();con
 function check(el){const v=Number(el.value),ok=el.value!==''&&Number.isInteger(v)&&v>=Number(el.min)&&v<=Number(el.max);el.classList.toggle('badin',!ok);return ok?v:null}
 $('eBody').addEventListener('input',ev=>{const el=ev.target,f=el.dataset.f;if(!f||!E.d)return;const d=E.d,m=E.m;
   if(f==='cardgirl'){E.cardGirl=el.value;return redraw('e-cards',secCards())}
+  if(f==='mode'){d.mode=el.value;return redraw('e-player',secPlayer())}
   if(f==='addgirl'){E.addGirl=el.value;return redraw('e-cards',secCards())}
   if(f.startsWith('st:')){setClear(Number(f.slice(3)),el.checked);redraw('e-story',secStory());return redraw('e-unlocks',secUnlocks())}
   if(f.startsWith('cs:')){const[,g,i]=f.split(':');d.cards[g].skills[i]=Number(el.value);el.classList.toggle('chg',d.cards[g].skills[i]!==cardByGuid(g).skills[i]);return drawBar()}

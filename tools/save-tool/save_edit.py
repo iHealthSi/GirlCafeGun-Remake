@@ -24,6 +24,16 @@ SKILL_SLOTS = ['Tactical', 'Passive 1', 'Passive 2', 'Resistance']  # card-skill
 MAIN_MONEY = [1, 2, 3, 7, 95, 10, 16, 11, 5, 6, 61]  # the resources the player sees on the main screens, in that order
 HIDDEN_MONEY = {4, 8, 9, 13, 17, 18, 22, 78}  # paid copies, cafe stats and ids with no own name: not edited here
 CLEAR = 15  # won once, all three stars
+# Progress modes (server progress-mode-data.ts): the save's player picks one once in the game; only this editor
+# changes it. '' = not picked (the game shows the picker at the next start).
+PROGRESS_MODES = {'': 'Not picked', 'f2p': 'Free to play', 'monthly': 'Monthly budget', 'whale': 'Whale'}
+PROGRESS_TASK_KEY = str((42 << 16) | 900)  # task 42/900: the mode code the client reads
+PROGRESS_CODES = {'': 0, 'f2p': 1, 'monthly': 2, 'whale': 3}
+
+
+def game_day(now):
+    """The server's game day: it starts at 04:00 UTC+8 (daily-sign-up-data.ts dailySignUpOperationalDate)."""
+    return time.strftime('%Y-%m-%d', time.gmtime(now + 4 * 3600))
 
 
 class EditError(Exception):
@@ -182,7 +192,10 @@ def model(state, names):
 
     return {
         'player': {'name': p.get('name'), 'level': level, 'maxLevel': lv['maxLevel'], 'exp': int(p.get('exp') or 0),
-                   'expTable': lv['expToNext'], 'proficiency': int(p.get('fightPower') or 0)},
+                   'expTable': lv['expToNext'], 'proficiency': int(p.get('fightPower') or 0),
+                   'progressMode': (p.get('progress') or {}).get('mode') or '',
+                   'progressSince': (p.get('progress') or {}).get('since') or '',
+                   'progressModes': [{'id': k, 'label': v} for k, v in PROGRESS_MODES.items()]},
         'money': money, 'moneyAddable': addable,
         'girls': girls, 'allGirls': [{'id': int(k), 'name': v['name']} for k, v in gnames.items()],
         'cards': cards, 'cardCatalog': catalog, 'skillSlots': SKILL_SLOTS, 'cardMaxSkill': names['cards']['cardSkillMaxLevel'],
@@ -231,6 +244,20 @@ def apply(state, changes, names):
         if n != p.get('fightPower'):
             log.append('Proficiency %s -> %s' % (p.get('fightPower'), n))
             p['fightPower'] = n
+
+    if 'progressMode' in pl:
+        mode = pl['progressMode'] or ''
+        if mode not in PROGRESS_MODES:
+            raise EditError('Experience: %r is not a mode' % mode)
+        old = (p.get('progress') or {}).get('mode') or ''
+        if mode != old:
+            log.append('Experience %s -> %s' % (PROGRESS_MODES.get(old, old), PROGRESS_MODES[mode]))
+            if mode:
+                # A new pick day: in Monthly budget the first \u00a51000 comes at the next login, then every month.
+                p['progress'] = {'mode': mode, 'since': game_day(now)}
+            else:
+                p.pop('progress', None)
+            p.setdefault('taskValues', {})[PROGRESS_TASK_KEY] = PROGRESS_CODES[mode]
 
     rows = {int(m['id']): m for m in p.setdefault('money', []) if isinstance(m, dict)}
     for mid, count in (changes.get('money') or {}).items():
