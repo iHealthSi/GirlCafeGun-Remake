@@ -413,6 +413,29 @@ describe("claims, exchange, music game and the chess board", () => {
     });
   });
 
+  it("keeps the scores of normal-difficulty songs (game ids from 101)", async () => {
+    // Phone server.log 2026-12-10 09:52: the cafe song sent { type: 2, gameId: 101, score: 5855, nCombo: 21 }
+    // and no score was kept. ui_musicselect.lua GetMusicConfigByDiff: normal ids = hard id + 100.
+    const { repository } = await fixture();
+    await repository.handleNamedTowerRequest(
+      account,
+      named(388, { type: 2, gameId: 101, score: 5855, nCombo: 21 }),
+    );
+    expect(task(current(repository), 1, 3201)).toBe(5855);
+    const rank = await repository.handleNamedTowerRequest(
+      account,
+      named(389, { isAll: true }),
+    );
+    const list = rank.response as unknown[];
+    expect(list).toHaveLength(101);
+    expect(list[100]).toEqual({ pos: 0, score: 5855 });
+    await repository.handleNamedTowerRequest(
+      account,
+      named(388, { type: 2, gameId: 201, score: 10, nCombo: 1 }),
+    );
+    expect(task(current(repository), 1, 3301)).toBe(0);
+  });
+
   it("plays a war chess map: start, move, round, boss attack and the pushed fight", async () => {
     const { repository } = await fixture();
     const chess = (body: Record<string, unknown>) =>

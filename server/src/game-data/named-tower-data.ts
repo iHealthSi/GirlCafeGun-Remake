@@ -249,7 +249,12 @@ export const MUSIC_TASK = {
 } as const;
 /** MusicActivityLogic.InterestTeamId: the formation of the interest levels (type 6). */
 export const MUSIC_INTEREST_TEAM = 5000;
-export const MUSIC_GAME_TASK = { group: 1, score: 3100, maxGameId: 100 } as const;
+/**
+ * Music game best scores: task group 1, key 3100 + game id (ui_gminimusic.lua). Hard songs use ids 1-100,
+ * normal songs the same id + 100 (ui_musicselect.lua GetMusicConfigByDiff), so ids run to 200. Key 3301 is
+ * the "second song played" flag (MusicActivityLogic.SetHasPlaySecondMusic) and stays out of range.
+ */
+export const MUSIC_GAME_TASK = { group: 1, score: 3100, maxGameId: 200 } as const;
 /**
  * AnniversaryMainLogic: group 81, pass bit (event - 1) of 1010 + LevelId. GridActLogic (the same group): a
  * discovery level counts its clears at 3002 + event * 100 + LevelId, the star goals sit at 20000 + LevelId (points)
