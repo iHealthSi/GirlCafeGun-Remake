@@ -175,7 +175,12 @@ tbClass={OnInit=function() end,OnClose=function() end,
  ShowLoading=function() end,HideLoading=function() end,
  ClearAuthInfo=function() end,Connect=function() events.connect=events.connect+1 end,
  ApplyServerListSuccess=function(self) self.isApplyServerListSuccess=true;events.applied=events.applied+1 end,
- GetComponent=function() return {} end}
+ GetComponent=function(_,kind,path) if kind=='Button' then local b=button();b.path=path;return b end return {} end,
+ FindObject=function() return button().gameObject end,
+ OnClick=function(_,_,fn,t) events.wired=(events.wired or 0)+1; events.clicks=events.clicks or {}; events.clicks[#events.clicks+1]=fn end,
+ OnBtnClickPV=function() events.pv=(events.pv or 0)+1 end,
+ OnBtnClickCartoon=function() events.cartoon=(events.cartoon or 0)+1 end}
+Game.Utils={UpdateIntroNewStatus=function() end,IsReadIntroPv=function() return false end,IsReadIntroComics=function() return true end}
 for _,name in ipairs({'btnMenu','btnNew','btnUse','btnLogout','btnTransfer','btnResource'}) do tbClass[name]=button() end
 tbClass.pnlDev={gameObject=button().gameObject};tbClass.serverObj={gameObject=button().gameObject}
 function tbClass:Find() return {gameObject=button().gameObject} end
@@ -187,6 +192,13 @@ assert(GameManager.gcgEmbeddedPlayerAccount=='gcg-offline-player-v1')
 assert(events.prepared==1 and not tbClass.serverObj.gameObject.activeSelf)
 assert(tbClass.btnMenu.gameObject.activeSelf and not tbClass.btnUse.gameObject.activeSelf)
 tbClass.btnMenu.onClick.fn();assert(events.updated==1)
+-- PV and Manga buttons: shown, wired once to the stock handlers, "new" badge follows the read flags.
+assert(tbClass.btnPV.gameObject.activeSelf and tbClass.btnCartoon.gameObject.activeSelf)
+assert(tbClass.btnPV.path=='PnlBG/PnlDev/BtnPV' and tbClass.btnCartoon.path=='PnlBG/PnlDev/BtnCartoon')
+assert(events.wired==2)
+events.clicks[1]();events.clicks[2]();assert(events.pv==1 and events.cartoon==1)
+assert(tbClass.objPVNew.activeSelf and not tbClass.objCartoonNew.activeSelf)
+tbClass:CheckAuthValid();assert(events.wired==2)
 response={serverlist={{ip='127.0.0.1',port={31400}}}}
 tbClass:ApplyServerList();assert(events.applied==1)
 tbClass.pSelected={};tbClass:OnButtonClickUseAccount();assert(events.connect==1)
@@ -195,6 +207,6 @@ tbClass:ApplyServerList();assert(not tbClass.isApplyServerListSuccess and events
 response={serverlist={{ip='127.0.0.1',port={28080}}}}
 tbClass:ApplyServerList();assert(not tbClass.isApplyServerListSuccess and events.message==2)
 ''')
-    return {'privateAccountBridgeVoidOnly':True,'legacyIdentityNeverRead':True,'httpEndpointPinned':28080,'tcpGameplayGatewayPinned':31400,'remoteOrWrongGatewayRejected':True,'manualUpdateInvokedFromLoginButton':True,'serverListTimeout':check_fetch_timeout(),'offlineConnection':check_connection()}
+    return {'privateAccountBridgeVoidOnly':True,'legacyIdentityNeverRead':True,'httpEndpointPinned':28080,'tcpGameplayGatewayPinned':31400,'remoteOrWrongGatewayRejected':True,'manualUpdateInvokedFromLoginButton':True,'introButtonsShownAndWiredOnce':True,'serverListTimeout':check_fetch_timeout(),'offlineConnection':check_connection()}
 
 if __name__=='__main__':print(run())
