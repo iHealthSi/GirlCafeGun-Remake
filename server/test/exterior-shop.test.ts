@@ -271,6 +271,8 @@ describe("buyGiftPack with an exterior", () => {
         ),
       )!;
     expect(pack.id).toBe(52);
+    await repository.setProgressMode("tester", "whale", NOW);
+    await setMoney(store, 10_000, 0);
     await repository.buyGiftPack("tester", pack.id, NOW);
     expect(furnitureIds(store)).toContain(1300);
     expect(stock(store, [11, 19, 4, 1])).toBe(0);

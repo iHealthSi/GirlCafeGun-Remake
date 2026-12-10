@@ -15,6 +15,7 @@ import {
 import { GiftPackCatalog } from "../src/game-data/gift-pack-data.js";
 import { makeIBShopTaskId } from "../src/game-data/ib-shop-data.js";
 import { itemBoxCatalog } from "../src/game-data/item-box-data.js";
+import type { ProgressMode } from "../src/game-data/progress-mode-data.js";
 import type { Logger } from "../src/logger.js";
 import { JsonStore } from "../src/persistence/json-store.js";
 import {
@@ -41,7 +42,10 @@ afterEach(async () => {
   );
 });
 
-async function createRepository(welcomeGifts = true) {
+async function createRepository(
+  welcomeGifts = true,
+  mode: ProgressMode | null = "whale",
+) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "gcg2-gift-packs-"));
   directories.push(directory);
   const store = new JsonStore({
@@ -64,6 +68,17 @@ async function createRepository(welcomeGifts = true) {
     welcomeGifts,
   });
   await repository.getOrCreate("tester");
+  if (mode) {
+    await repository.setProgressMode("tester", mode, NOW);
+    await store.update((state) => {
+      const player = state.players.tester!;
+      for (const id of [3, 95]) {
+        const wallet = player.money.find((entry) => entry.id === id);
+        if (wallet) wallet.count = 1_000_000;
+        else player.money.push({ id, count: 1_000_000 });
+      }
+    });
+  }
   return { repository, store };
 }
 
@@ -81,13 +96,17 @@ const cycleMails = (repository: PlayerRepository) =>
 describe("gift pack catalog", () => {
   const catalog = GiftPackCatalog.loadDefault();
 
-  it("sells the real-money packs without an end time, and only those", () => {
-    const ids = catalog.packs().map(({ id }) => id);
+  it("lists every real-money pack, and marks the ones with an end time as ended", () => {
+    const all = catalog.packs();
+    const ids = all.filter(({ ended }) => !ended).map(({ id }) => id);
     expect(ids).toHaveLength(22);
     expect(ids).toContain(3);
     expect(ids).toContain(181);
-    expect(ids).not.toContain(12); // free daily pack: Currency -2
-    expect(ids).not.toContain(1001); // dress shop
+    expect(all).toHaveLength(299);
+    expect(all.find(({ id }) => id === 182)?.ended).toBe(true);
+    const everyId = all.map(({ id }) => id);
+    expect(everyId).not.toContain(12); // free daily pack: Currency -2
+    expect(everyId).not.toContain(1001); // dress shop
   });
 
   it("opens the gift box into its items", () => {
@@ -111,14 +130,14 @@ describe("gift pack catalog", () => {
         [15, 1, 1, 1, 200000],
       ],
     });
-    // Pack 182 sells cycle 2 but has an EndTime: it stays unsold.
-    expect(catalog.pack(182)).toBeUndefined();
+    // Pack 182 sells cycle 2 but has an EndTime: only Monthly budget sells it.
+    expect(catalog.pack(182)).toMatchObject({ cycleId: 2, ended: true });
   });
 
   it("does not sell what this server cannot grant", () => {
     const blocked = catalog
       .packs()
-      .filter(({ contents }) => contents === null)
+      .filter(({ contents, ended }) => contents === null && !ended)
       .map(({ id }) => id)
       .sort((a, b) => a - b);
     expect(blocked).toEqual([131]);
@@ -161,8 +180,9 @@ describe("cycle gift table", () => {
 });
 
 describe("gift pack purchase", () => {
-  it("grants the items for free and counts the purchase", async () => {
+  it("charges the Whale price, grants the items and counts the purchase", async () => {
     const { repository } = await createRepository();
+    const before = money(repository, 3);
     const result = await repository.buyGiftPack("tester", 3, NOW);
     expect(result.contents).toEqual([
       [9, 13, 1, 1, 1],
@@ -171,6 +191,8 @@ describe("gift pack purchase", () => {
     expect(result.updatedItems.length).toBeGreaterThan(0);
     expect(result.player.taskValues[String(makeIBShopTaskId(3))]).toBe(1);
     expect(result.purchaseCount).toBe(1);
+    // Pack 3 costs 128 CNY and holds no Earth Coins: 1280 Earth Coins.
+    expect(money(repository, 3)).toBe(before - 1280);
   });
 
   it("refuses a second buy of a once-per-account pack", async () => {
@@ -262,7 +284,7 @@ describe("gift pack purchase", () => {
   it("grants every sellable pack with no item left unhandled", async () => {
     const catalog = GiftPackCatalog.loadDefault();
     for (const pack of catalog.packs()) {
-      if (!pack.contents) continue;
+      if (!pack.contents || pack.ended) continue;
       const { repository } = await createRepository();
       const result = await repository.buyGiftPack("tester", pack.id, NOW);
       expect(result.purchaseCount, `pack ${pack.id}`).toBe(1);
@@ -276,12 +298,10 @@ describe("cycle gift pack", () => {
     const gold = money(repository, 2);
     const diamonds = money(repository, 3);
     const result = await repository.buyGiftPack("tester", 181, NOW);
-    expect(result.contents).toEqual([
-      [15, 2, 1, 1, 80],
-      [15, 1, 1, 1, 200000],
-    ]);
+    // Whale: 12 CNY x 10 less the 80 Earth Coins inside, which the pack then does not give.
+    expect(result.contents).toEqual([[15, 1, 1, 1, 200000]]);
     expect(money(repository, 2)).toBe(gold + 200000);
-    expect(money(repository, 3)).toBe(diamonds + 80);
+    expect(money(repository, 3)).toBe(diamonds - 40);
     expect(repository.get("tester")!.ibShop?.cycles).toEqual({
       "1": { start: cycleGiftDayNumber(NOW), sent: 0 },
     });
@@ -346,17 +366,13 @@ describe("cycle gift pack", () => {
   });
 });
 
-describe("retired yen wallet", () => {
-  it("is removed from a save at login: money 95, unclaimed 15-200-1-1 mail, old limit field", async () => {
-    const { repository, store } = await createRepository();
+describe("yen wallet in a save", () => {
+  it("is kept at login: money 95 and an unclaimed 15-200-1-1 mail stay, yenPeriods is renamed", async () => {
+    const { repository, store } = await createRepository(true, null);
     await store.update((state) => {
       const player = state.players.tester!;
       player.money.push({ id: 95, count: 1000 });
       const mailbox = player.mail!;
-      mailbox.deliveredCampaigns = [
-        ...(mailbox.deliveredCampaigns ?? []),
-        "yen-allowance-v1",
-      ];
       const base = {
         operationalDate: "2026-11-17",
         receivedAt: 1,
@@ -381,18 +397,20 @@ describe("retired yen wallet", () => {
     });
 
     const player = await repository.getOrCreate("tester", NOW);
-    expect(player.money.some(({ id }) => id === 95)).toBe(false);
+    expect(player.money.find(({ id }) => id === 95)?.count).toBe(1000);
     const mails = new Map(player.mail!.messages.map((mail) => [mail.id, mail]));
-    expect(mails.has(901)).toBe(false);
-    expect(mails.get(902)?.attachments).toEqual([[15, 1, 1, 1, 7]]);
+    expect(mails.get(901)?.attachments).toEqual([[15, 200, 1, 1, 1000]]);
+    expect(mails.get(902)?.attachments).toEqual([
+      [15, 200, 1, 1, 5],
+      [15, 1, 1, 1, 7],
+    ]);
     expect(mails.has(903)).toBe(true);
-    expect(player.mail!.deliveredCampaigns).toContain("yen-allowance-v1");
     expect(player.ibShop?.packPeriods).toEqual({ "7": "2026-11" });
     expect(player.ibShop).not.toHaveProperty("yenPeriods");
   });
 
   it("sends no starting wallet mail to a new save", async () => {
-    const { repository } = await createRepository();
+    const { repository } = await createRepository(true, null);
     const mails = repository.get("tester")!.mail?.messages ?? [];
     expect(
       mails.some(({ attachments }) =>

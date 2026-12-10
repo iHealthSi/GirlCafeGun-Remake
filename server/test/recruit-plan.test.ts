@@ -79,6 +79,7 @@ async function fixture(account = "tester") {
   await store.initialize();
   const repository = new PlayerRepository({ store, defaults, logger });
   await repository.getOrCreate(account);
+  await repository.setProgressMode(account, "whale", NOW);
   return { repository, store };
 }
 
@@ -324,6 +325,7 @@ describe("Escort Plan over the gateway", () => {
       logger,
     });
     await players.getOrCreate(account);
+    await players.setProgressMode(account, "whale");
     await setEarthCoins(store, 1_300, 0, account);
     const server: Server = createGatewayServer({ config, logger, players });
     server.listen(0, "127.0.0.1");

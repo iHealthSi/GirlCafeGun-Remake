@@ -24,6 +24,8 @@ export const FREE_GIFT_PACK_DAILY_LIMIT = 1;
 // （IBMonthCardAuto，ExtParam1=30 天）。离线服直接免费发放。
 export const MONTH_CARD_ITEM_ID = 1;
 export const MONTH_CARD_DIAMONDS = 300;
+/** PurchaseIB.txt Id 1 Cost: 30 CNY (yen in Monthly budget). */
+export const MONTH_CARD_CNY = 30;
 export const MONTH_CARD_DAYS = 30;
 // IBLogic.MONTH_GROUP/MONTH_TASKID/MONTH_LIMIT：任务组 1 task 36 存月卡到期
 // 时间（unix 秒），上限 330 天。
@@ -77,6 +79,8 @@ export interface FreeIBItem {
   readonly main: BaseAward;
   readonly firstBonus: readonly BaseAward[];
   readonly normalBonus: readonly BaseAward[];
+  /** Cost column: the original price in CNY (yen in Monthly budget). */
+  readonly cny: number;
 }
 
 /** ItemList 14-1-2-1 (IBAndroidDiamondAuto): ExtParam1 1 paid Earth Coin each. */
@@ -95,7 +99,7 @@ export class FreeIBItemCatalog {
   readonly #items = new Map<number, FreeIBItem>();
 
   constructor(purchaseIb: string) {
-    // Columns (header row 3): 0 Id, 6 Type, 10 ServerItem1, 12 FirstCharge,
+    // Columns (header row 3): 0 Id, 6 Type, 8 Cost, 10 ServerItem1, 12 FirstCharge,
     // 13 NormalCharge, 28 IsHide.
     for (const line of purchaseIb.split(/\r?\n/).slice(3)) {
       const fields = line.split("\t");
@@ -109,6 +113,7 @@ export class FreeIBItemCatalog {
         main,
         firstBonus: parseIBAwards(fields[12] ?? ""),
         normalBonus: parseIBAwards(fields[13] ?? ""),
+        cny: Number.parseInt(fields[8] ?? "", 10) || 0,
       });
     }
   }
