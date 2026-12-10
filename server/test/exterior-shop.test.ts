@@ -200,6 +200,7 @@ describe("buyExteriorPack", () => {
     const result = await repository.buyExteriorPack("tester", 10, NOW);
     expect(diamonds(store)).toEqual([0, 640]);
     expect(result.unlockedExteriors).toEqual([1000]);
+    expect(result.updatedFurniture.map((item) => item.templateId)).toEqual([1000]);
     expect(result.contents).toEqual(exteriorPack(10)!.contents);
     expect(furnitureIds(store)).toContain(1000);
     // the exterior item was used up; the four furniture pieces and the music stay in the bag
@@ -273,8 +274,10 @@ describe("buyGiftPack with an exterior", () => {
     expect(pack.id).toBe(52);
     await repository.setProgressMode("tester", "whale", NOW);
     await setMoney(store, 10_000, 0);
-    await repository.buyGiftPack("tester", pack.id, NOW);
+    const result = await repository.buyGiftPack("tester", pack.id, NOW);
     expect(furnitureIds(store)).toContain(1300);
+    // The running client learns of it from ADD_FURNITURE_RSP (2026-12-10: Lively Stage stayed locked until a restart).
+    expect(result.updatedFurniture.map((item) => item.templateId)).toEqual([1300]);
     expect(stock(store, [11, 19, 4, 1])).toBe(0);
   });
 });
@@ -373,6 +376,9 @@ describe("DoRecharge exterior pack over the gateway", () => {
       expect(bought.some((packet) => packet.command === COMMAND.MONEY_UPDATE_NTF)).toBe(
         true,
       );
+      expect(
+        bought.some((packet) => packet.command === COMMAND.ADD_FURNITURE_RSP),
+      ).toBe(true);
       const player = store.snapshot().players[account]!;
       expect(player.money.find(({ id }) => id === 3)?.count).toBe(40);
       expect((player.cafe.furniture ?? []).map((item) => item.templateId)).toContain(

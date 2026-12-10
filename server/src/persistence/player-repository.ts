@@ -1338,6 +1338,8 @@ export interface ExteriorPackResult {
   updatedTaskIds: number[];
   /** Template ids of the backyard exteriors that the purchase unlocked. */
   unlockedExteriors: number[];
+  /** The new furniture of those exteriors, for ADD_FURNITURE_RSP (the client reads the house only at login). */
+  updatedFurniture: CafeFurnitureState[];
 }
 
 export interface CosmeticPackResult {
@@ -1407,6 +1409,8 @@ export interface GiftPackResult {
   updatedMoney: MoneyState[];
   updatedItems: InventoryEntryState[];
   purchaseCount: number;
+  /** Furniture of the exteriors the pack unlocked, for ADD_FURNITURE_RSP. */
+  updatedFurniture: CafeFurnitureState[];
 }
 
 export interface FreeIBItemResult {
@@ -11485,6 +11489,7 @@ export class PlayerRepository {
     const contents = pack.contents.map((award) => [...award] as BaseAward);
     let player: Player | undefined;
     let unlocked: number[] = [];
+    let furniture: CafeFurnitureState[] = [];
     const updatedMoneyIds = new Set<number>();
     const updatedItemGuids = new Set<number>();
     const updatedTaskIds = new Set<number>();
@@ -11504,10 +11509,11 @@ export class PlayerRepository {
       const before = { ...player.taskValues };
       player.taskValues[String(ibTaskId)] = 1;
       grantAwards(player, contents, updatedItemGuids, updatedMoneyIds);
-      unlocked = unlockExteriorFurniture(player, contents, CafeCatalog.loadDefault(), {
+      furniture = unlockExteriorFurniture(player, contents, CafeCatalog.loadDefault(), {
         consumeItem: (gdpl, count) =>
           promiseConsume(player!, gdpl, count, updatedItemGuids),
-      }).map((item) => item.templateId);
+      });
+      unlocked = furniture.map((item) => item.templateId);
       incrementDailyMissionProgress(player, 108, 1, now);
       for (const [key, value] of Object.entries(player.taskValues)) {
         if (before[key] !== value) updatedTaskIds.add(Number(key));
@@ -11528,6 +11534,7 @@ export class PlayerRepository {
       updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
       updatedTaskIds: [...updatedTaskIds],
       unlockedExteriors: unlocked,
+      updatedFurniture: structuredClone(furniture),
     };
   }
 
@@ -11691,6 +11698,7 @@ export class PlayerRepository {
     let price = 0;
     let player: Player | undefined;
     let purchaseCount = 0;
+    let furniture: CafeFurnitureState[] = [];
     const updatedItemGuids = new Set<number>();
     const updatedMoneyIds = new Set<number>();
     await this.#store.update((state) => {
@@ -11740,7 +11748,7 @@ export class PlayerRepository {
       grantAwards(player, contents, updatedItemGuids, updatedMoneyIds);
       reconcileGirlAppearanceState(player, updatedItemGuids);
       // A pack of the "Ext. Setup" tab holds backyard exteriors (items 11-19-N-1): they unlock at once.
-      unlockExteriorFurniture(player, contents, CafeCatalog.loadDefault(), {
+      furniture = unlockExteriorFurniture(player, contents, CafeCatalog.loadDefault(), {
         consumeItem: (gdpl, count) =>
           promiseConsume(player!, gdpl, count, updatedItemGuids),
       });
@@ -11772,6 +11780,7 @@ export class PlayerRepository {
       updatedMoney: snapshot.money.filter(({ id }) => updatedMoneyIds.has(id)),
       updatedItems: snapshot.inventory.filter(({ guid }) => updatedItemGuids.has(guid)),
       purchaseCount,
+      updatedFurniture: structuredClone(furniture),
     };
   }
 

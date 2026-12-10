@@ -296,6 +296,7 @@ import {
   type Player,
   type PlayerRepository,
   WeaponDecompositionError,
+  type CafeFurnitureState,
 } from "../persistence/player-repository.js";
 import { isSudokuBoardActivity } from "../game-data/birthday-board-claims.js";
 import { unlockedRikiIds } from "../game-data/riki-codex-data.js";
@@ -1470,6 +1471,18 @@ export function createGatewayServer({
           }),
         );
       }
+    }
+
+    /**
+     * A bought exterior pack adds furniture that the running client does not see: it reads the house only at
+     * login (GET_HOUSEINFO). The same push as a shop buy of furniture tells it at once.
+     */
+    function sendNewExteriors(
+      roleId: number,
+      furniture: readonly CafeFurnitureState[],
+    ): void {
+      if (furniture.length)
+        send(COMMAND.ADD_FURNITURE_RSP, 0, makeAddFurnitureResponse(roleId, furniture));
     }
 
     function sendCafeUpdates(result: CafeOperationResult): void {
@@ -7570,6 +7583,7 @@ export function createGatewayServer({
                     makeItemUpdateNotification(result.updatedItems),
                   );
                 }
+                sendNewExteriors(result.player.roleId, result.updatedFurniture);
                 sendTaskValues(0, result.player.taskValues);
                 sendRechargeCallback({
                   Type: 1,
@@ -7619,6 +7633,7 @@ export function createGatewayServer({
                     makeItemUpdateNotification(result.updatedItems),
                   );
                 }
+                sendNewExteriors(result.player.roleId, result.updatedFurniture);
                 sendTaskValues(0, result.player.taskValues);
                 // tbItem tells the patched IBLogic:ResponseTradeNo that the pack
                 // is free: it opens the reward window instead of the payment SDK.
