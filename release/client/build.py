@@ -46,6 +46,7 @@ import test_girl_trial
 import test_guide_teacher
 import test_summer_towers
 import test_exterior_hints
+import test_music_unlock
 import test_fight_portraits
 import test_team_names
 import patch_progress_mode
@@ -105,6 +106,7 @@ def main():
         proofs['teamDuplicateGuardBehavior']=test_team_duplicate_guard.run_bundle(changed['lua.u'])
         proofs['girlTrialBehavior']=test_girl_trial.run_bundle(changed['lua.u'],apk.read('assets/lua.u'),apk.read('assets/setting.u'))
         proofs['exteriorHintsBehavior']=test_exterior_hints.run_bundle(changed['lua.u'])
+        proofs['musicUnlockBehavior']=test_music_unlock.run_bundle(changed['lua.u'])
         proofs['fightPortraitsBehavior']=test_fight_portraits.run_bundle(changed['lua.u'])
         proofs['guideTeacherBehavior']=test_guide_teacher.run_bundle(changed['lua.u'])
         proofs['summerTowersBehavior']=test_summer_towers.run_bundle(changed['lua.u'])

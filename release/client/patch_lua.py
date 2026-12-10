@@ -20,6 +20,7 @@ import patch_coop_solo
 import patch_online_events
 import patch_dress_labels
 import patch_exterior_hints
+import patch_music_unlock
 import patch_progress_mode
 import patch_data_drill
 import patch_team_duplicate_guard
@@ -103,6 +104,7 @@ def patch_script(name, data):
     if name in patch_dress_labels.LUA_NAMES:result=patch_dress_labels.lua_script(name,result)
     if name in patch_data_drill.LUA_NAMES:result=patch_data_drill.lua_script(name,result)
     if name in patch_exterior_hints.LUA_NAMES:result=patch_exterior_hints.lua_script(name,result)
+    if name in patch_music_unlock.LUA_NAMES:result=patch_music_unlock.lua_script(name,result)
     # Name functions of UI_Formation: no other recipe touches them.
     if name in patch_team_names.LUA_NAMES:result=patch_team_names.lua_script(name,result)
     # UI_Fight: the controller recipe and the solo co-op recipe edit other lines of it (anchors of patch_gamepad.py).
@@ -137,6 +139,7 @@ NAMES |= patch_dress_labels.LUA_NAMES
 NAMES |= patch_data_drill.LUA_NAMES
 NAMES |= patch_team_duplicate_guard.LUA_NAMES
 NAMES |= patch_exterior_hints.LUA_NAMES
+NAMES |= patch_music_unlock.LUA_NAMES
 NAMES |= patch_team_names.LUA_NAMES
 NAMES |= patch_fight_portraits.LUA_NAMES
 NAMES |= patch_guide_teacher.LUA_NAMES
