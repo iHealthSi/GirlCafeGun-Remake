@@ -11,7 +11,7 @@ import patch_cosmetic_shop
 import patch_escort_plan
 import patch_coop_solo
 import patch_girl_trial
-import patch_free_purchase
+import patch_progress_mode
 import patch_stage_talk_placeholders
 import patch_weapon_names
 CARD='Npc/card_neptune_release.png'
@@ -79,7 +79,7 @@ def build(source):
     # The phone build's other bundle stages: free purchases (gcg2#221: no yen rows; a no-op on the stock table), the stage
     # message rows with no text (StoryMsg, GirlMsg) and the PvP weapon names and icons (Weapon). Each changes only
     # its own objects and asserts it.
-    encoded,free_proof=patch_free_purchase.build(encoded)
+    encoded,free_proof=patch_progress_mode.build(encoded)
     encoded,talk_proof=patch_stage_talk_placeholders.build(encoded)
     encoded,weapon_proof=patch_weapon_names.build(encoded)
     _,_,flag,packed=w.unity.decode(encoded);assert flag
