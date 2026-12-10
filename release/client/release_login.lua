@@ -26,8 +26,31 @@ local function ReleaseAccount()
     return account
 end
 
+-- The stock script wires the PV (Raw/intro.mp4) and Manga (UI_EntryComics) buttons only when the language is
+-- English (IsUS). This client runs zh_CN, so they stayed hidden. Show them next to Update and wire them with
+-- the stock handlers OnBtnClickPV / OnBtnClickCartoon. Wired once; a stock-wired English client keeps its own.
+local function IntroButtons(self)
+    local ok, err = pcall(function()
+        if not self.btnPV then
+            self.btnPV = self:GetComponent('Button', 'PnlBG/PnlDev/BtnPV')
+            self.btnCartoon = self:GetComponent('Button', 'PnlBG/PnlDev/BtnCartoon')
+            self.objPVNew = self:FindObject('new', self.btnPV.transform)
+            self.objCartoonNew = self:FindObject('new', self.btnCartoon.transform)
+            self:OnClick('', function() self:OnBtnClickPV() end, self.btnPV.transform)
+            self:OnClick('', function() self:OnBtnClickCartoon() end, self.btnCartoon.transform)
+        end
+        self.btnPV.gameObject:SetActive(true)
+        self.btnCartoon.gameObject:SetActive(true)
+        Game.Utils.UpdateIntroNewStatus()
+        self.objPVNew:SetActive(not Game.Utils.IsReadIntroPv())
+        self.objCartoonNew:SetActive(not Game.Utils.IsReadIntroComics())
+    end)
+    if not ok then print('[login] intro buttons: ' .. tostring(err)) end
+end
+
 local function UpdateButton(self)
     self.pnlDev.gameObject:SetActive(true)
+    IntroButtons(self)
     self.btnMenu.gameObject:SetActive(true)
     self.btnMenu.onClick:RemoveAllListeners()
     self.btnMenu.onClick:AddListener(function()
