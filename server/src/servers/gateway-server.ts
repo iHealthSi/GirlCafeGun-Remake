@@ -113,6 +113,7 @@ import {
   parseGameRankCall,
 } from "../game-data/anniversary-data.js";
 import {
+  LUA_COMMAND_CONCERT_STARTED,
   NAMED_LOG_COMMANDS,
   NamedTowerCatalog,
   namedTowerErrorReply,
@@ -5851,6 +5852,22 @@ export function createGatewayServer({
             });
             return;
           }
+        }
+        if (luaCommand === LUA_COMMAND_CONCERT_STARTED) {
+          // patch_music_unlock.py: the Concert event was started; the cafe music button stays from now on.
+          const result = await players.markConcertStarted(context.account);
+          context.player = result.player;
+          if (result.changed) sendTaskValues(0, result.player.taskValues);
+          logger.info("concert_started", {
+            account: context.account,
+            changed: result.changed,
+          });
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", { sCmd: luaCommand, tbParam: { nRet: 0 } }),
+          );
+          return;
         }
         if (luaCommand === LUA_COMMAND_PROGRESS_MODE) {
           // The mode picker of the patched client (patch_progress_mode.py): tbParam { nMode }.

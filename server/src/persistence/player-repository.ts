@@ -214,6 +214,7 @@ import {
   BOSS_TASK,
   CHESS_TASK,
   CHESS_TEAM_FORMATION,
+  CONCERT_STARTED_TASK_ID,
   MUSIC_GAME_TASK,
   BUFF_TASK,
   COOP_MAX_CLEARS,
@@ -11536,6 +11537,30 @@ export class PlayerRepository {
       unlockedExteriors: unlocked,
       updatedFurniture: structuredClone(furniture),
     };
+  }
+
+  /**
+   * LuaCall 9611: the player started the Concert event (named-tower-data.ts CONCERT_STARTED_TASK_ID). Sets the
+   * mark once; it never clears.
+   */
+  async markConcertStarted(
+    account: string,
+  ): Promise<{ player: Player; changed: boolean }> {
+    let player: Player | undefined;
+    let changed = false;
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      const key = String(CONCERT_STARTED_TASK_ID);
+      if ((player.taskValues[key] ?? 0) !== 1) {
+        player.taskValues[key] = 1;
+        changed = true;
+      }
+    });
+    if (!player) throw new Error(`Failed to mark the Concert start: ${account}`);
+    const snapshot = structuredClone(player);
+    this.#logger.info("player.concert_started", { account, changed });
+    return { player: snapshot, changed };
   }
 
   /**
