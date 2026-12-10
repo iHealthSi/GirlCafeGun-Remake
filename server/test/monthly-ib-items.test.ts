@@ -63,6 +63,7 @@ async function createRepository(): Promise<PlayerRepository> {
     welcomeGifts: false,
   });
   await repository.getOrCreate("tester");
+  await repository.setProgressMode("tester", "whale", NOW);
   await store.update((current) => {
     const player = current.players.tester!;
     player.money = player.money.filter(
@@ -91,6 +92,7 @@ describe("currency pack catalog", () => {
       main: [14, 1, 2, 1, 980],
       firstBonus: [[15, 2, 1, 1, 980]],
       normalBonus: [[15, 2, 1, 1, 120]],
+      cny: 98,
     });
     expect(catalog.item(2)?.normalBonus).toEqual([]);
     expect(catalog.item(9)).toMatchObject({ main: [15, 93, 1, 1, 6], firstBonus: [] });
@@ -99,7 +101,7 @@ describe("currency pack catalog", () => {
   });
 });
 
-describe("Earth Coin rows, free once per game month", () => {
+describe("Earth Coin rows, free once per game month in Whale", () => {
   it("gives the coins and the first-purchase double, then the later bonus", async () => {
     const repository = await createRepository();
     const first = await repository.buyFreeIBItem("tester", 4, NOW);
@@ -195,7 +197,7 @@ describe("Earth Coin rows, free once per game month", () => {
   });
 });
 
-describe("hair clip rows, free once per game month", () => {
+describe("hair clip rows, free once per game month in Whale", () => {
   it("raises money 62 and lists the clips in the reply", async () => {
     const repository = await createRepository();
     expect(money(repository, MONEY_HAIR_CLIP)).toBe(0);

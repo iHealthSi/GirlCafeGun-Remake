@@ -1,12 +1,9 @@
 /**
- * Free gift packs: the packs that the original game sold for real money
- * (Purchase/PurchaseIBShop.txt Currency -1, price in CNY) are given away here,
- * under the limits of the shop table.
- *
- * Model ported from the sssj-new project (LocalPurchaseService.cs, MIT,
- * (c) 2025 luoxiadesu): every real-money product is granted free, and the shop
- * rules (level, LimitType and LimitTimes with their day, week and month resets,
- * cycle gifts) still hold.
+ * Gift packs: the packs that the original game sold for real money
+ * (Purchase/PurchaseIBShop.txt Currency -1, price in CNY), under the limits of
+ * the shop table (level, LimitType and LimitTimes with their day, week and
+ * month resets, cycle gifts). The shop rules follow the sssj-new project
+ * (LocalPurchaseService.cs, MIT, (c) 2025 luoxiadesu).
  *
  * - Every Currency -1 row sells a gift box (IBGiftAuto, ExtParam1 = box id of
  *   Item/ItemBoxInfo.txt). The box is opened here, nested ItemBoxAuto boxes too,
@@ -16,8 +13,11 @@
  *   rule, so that pack stays unsold.
  * - A cycle gift pack (IBCycleGiftAuto, cycle-gift-data.ts) pays the Day 0
  *   award of its cycle instead of the box.
- * - Only rows without an EndTime are sold: the other rows were limited-time
- *   offers that the client no longer shows (IBLogic:CheckTime).
+ * - Rows with an EndTime were limited-time offers that the stock client no
+ *   longer shows (IBLogic:CheckTime). They are listed with ended = true: the
+ *   Monthly budget mode sells them again (progress-mode-data.ts).
+ * - Who pays what depends on the save's progress mode (progress-mode-data.ts):
+ *   cny in yen, a Whale price in Earth Coins, or not sold at all.
  *
  * resources/shop/purchaseibshop.txt and itemboxinfo.txt are byte-exact copies
  * of the 0.1.3 release tables (resources/shop/provenance.json).
@@ -28,6 +28,7 @@ import path from "node:path";
 import { AutoUseItemCatalog } from "./auto-use-item-data.js";
 import type { BaseAward } from "./chapter-config.js";
 import { CycleGiftCatalog } from "./cycle-gift-data.js";
+import { EARTH_COIN_CLASSES } from "./progress-mode-data.js";
 
 /** PurchaseIBShop LimitType: 1 day, 2 week, 3 month, 4 account (UI_Charge tbLimitDesc). */
 export type GiftLimitType = 0 | 1 | 2 | 3 | 4;
@@ -43,6 +44,14 @@ export interface GiftPack {
   readonly blocked?: string;
   /** The cycle gift this pack sells (contents = its Day 0 award); absent for a plain pack. */
   readonly cycleId?: number;
+  /** Cost column: the original price in CNY (yen in Monthly budget). */
+  readonly cny: number;
+  /** A limited offer with an EndTime: sold only in Monthly budget. */
+  readonly ended: boolean;
+  /** Earth Coins inside contents (progress-mode-data.ts EARTH_COIN_CLASSES). */
+  readonly earthCoins: number;
+  /** contents without its Earth Coins: what a Whale purchase gives. */
+  readonly whaleContents: readonly BaseAward[] | null;
 }
 
 const BOX_CLASSES = new Set(["IBGiftAuto", "ItemBoxAuto"]);
@@ -134,7 +143,8 @@ export class GiftPackCatalog {
     for (const fields of rows(purchaseIbShop)) {
       // Columns (header row 3): 0 Id, 8 GDPL, 9 Currency, 10 Cost, 16 Level,
       // 19 EndTime, 20 LimitType, 21 LimitTimes.
-      if (fields[9] !== "-1" || (fields[19] ?? "") !== "") continue;
+      if (fields[9] !== "-1") continue;
+      const ended = (fields[19] ?? "").trim() !== "";
       const id = Number(fields[0]);
       const cost = Number.parseInt(fields[10] ?? "", 10);
       const gdpl = numbers(fields[8] ?? "");
@@ -145,12 +155,26 @@ export class GiftPackCatalog {
       if (cycle)
         contents.push(...cycle.purchase.map((award) => [...award] as BaseAward));
       const limitType = Number.parseInt(fields[20] ?? "", 10);
+      const merged = blocked ? null : mergeGiftAwards(contents);
+      let earthCoins = 0;
+      const whaleContents: BaseAward[] = [];
+      for (const award of merged ?? []) {
+        const [g, d, p, l, n] = award;
+        const rule = auto.get(key(g, d, p, l));
+        if (rule && EARTH_COIN_CLASSES.has(rule.className))
+          earthCoins += (rule.first ?? 1) * n;
+        else whaleContents.push(award);
+      }
       this.#packs.set(id, {
         id,
         limitType: ([1, 2, 3, 4].includes(limitType) ? limitType : 0) as GiftLimitType,
         limitTimes: Number.parseInt(fields[21] ?? "", 10) || 0,
         level: Number.parseInt(fields[16] ?? "", 10) || 0,
-        contents: blocked ? null : mergeGiftAwards(contents),
+        contents: merged,
+        cny: cost,
+        ended,
+        earthCoins,
+        whaleContents: merged ? whaleContents : null,
         ...(blocked ? { blocked } : {}),
         ...(cycle ? { cycleId: cycle.id } : {}),
       });

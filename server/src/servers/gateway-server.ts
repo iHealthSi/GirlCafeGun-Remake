@@ -69,7 +69,12 @@ import {
   isRecordFamily,
 } from "../game-data/event-records-data.js";
 import { getMomentDefinition } from "../game-data/moments-data.js";
-import { dailyPullMailAwards, type MailAction } from "../game-data/mail-data.js";
+import type { MailAction } from "../game-data/mail-data.js";
+import {
+  LUA_COMMAND_PROGRESS_MODE,
+  PROGRESS_MODE_CODE,
+  progressModeFromCode,
+} from "../game-data/progress-mode-data.js";
 import {
   BOUNTY_MAX_RUNS,
   affordableBountyRuns,
@@ -205,7 +210,6 @@ import {
   type Gdpl,
 } from "../game-data/gacha-data.js";
 import {
-  activeGachaBannerIds,
   GachaRotationCatalog,
   ROTATING_GACHA_POOL_ID,
 } from "../game-data/gacha-rotation-data.js";
@@ -1289,13 +1293,8 @@ export function createGatewayServer({
     }
 
     function updateMailbox(action: MailAction, now: number) {
-      const bannerIds = activeGachaBannerIds(now, config.gachaRotationDays);
-      const awards = dailyPullMailAwards(
-        bannerIds,
-        gachaCatalog.get(1)?.costTen,
-        weaponGachaCatalog.get(1)?.costTen,
-      );
-      return players.updateMailbox(context.account, action, awards, now);
+      // The daily draw mail is retired (progress modes): no awards.
+      return players.updateMailbox(context.account, action, [], now);
     }
 
     async function refreshDailyMail(now = Date.now()): Promise<void> {
@@ -5839,6 +5838,46 @@ export function createGatewayServer({
             });
             return;
           }
+        }
+        if (luaCommand === LUA_COMMAND_PROGRESS_MODE) {
+          // The mode picker of the patched client (patch_progress_mode.py): tbParam { nMode }.
+          const wrapper = call!.parameters as Record<string, unknown>;
+          const tbParam =
+            typeof wrapper.tbParam === "object" && wrapper.tbParam !== null
+              ? (wrapper.tbParam as Record<string, unknown>)
+              : {};
+          const mode = progressModeFromCode(Number(tbParam.nMode));
+          let nRet = 1;
+          let code = 0;
+          if (mode) {
+            const result = await players.setProgressMode(context.account, mode);
+            context.player = result.player;
+            const saved = result.player.progress?.mode;
+            code = saved ? PROGRESS_MODE_CODE[saved] : 0;
+            nRet = code === PROGRESS_MODE_CODE[mode] ? 0 : 2;
+            sendTaskValues(0, result.player.taskValues);
+            if (result.picked && saved === "monthly")
+              send(
+                COMMAND.GET_MAIL_RSP,
+                0,
+                makeMailListResponse(result.player.mail?.messages ?? []),
+              );
+          }
+          logger.info("progress_mode", {
+            account: context.account,
+            requested: tbParam.nMode,
+            nRet,
+            mode: code,
+          });
+          send(
+            COMMAND.NTF_S2C_CALL,
+            0,
+            makeServerLuaCall("LuaCall", {
+              sCmd: luaCommand,
+              tbParam: { nRet, nMode: code },
+            }),
+          );
+          return;
         }
         if (luaCommand === EVENT_RECORDS_COMMAND) {
           // The event list: select one event's record before it opens the event, list every record.

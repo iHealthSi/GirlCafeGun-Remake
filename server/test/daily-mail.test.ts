@@ -10,9 +10,11 @@ import { loadConfig } from "../src/config.js";
 import type { BaseAward } from "../src/game-data/chapter-config.js";
 import type { Logger } from "../src/logger.js";
 import { JsonStore } from "../src/persistence/json-store.js";
+import { makeMailbox } from "../src/game-data/mail-data.js";
 import {
   makeInitialState,
   PlayerRepository,
+  type PersistedState,
 } from "../src/persistence/player-repository.js";
 import { COMMAND } from "../src/protocol/commands.js";
 import {
@@ -67,13 +69,37 @@ async function fixture(directory: string) {
     defaults: config.playerDefaults,
     logger,
   });
-  return { config, players, filePath };
+  return { config, players, filePath, store };
 }
 
-it("persists one grant per profile and day and combines offline days after restart", async () => {
+/** Puts one unclaimed mail with `awards` into the mailbox of `account` and returns its id. */
+async function seedMail(
+  store: JsonStore<PersistedState>,
+  account: string,
+  receivedAt: number,
+): Promise<number> {
+  let id = 0;
+  await store.update((state) => {
+    const mailbox = (state.players[account]!.mail ??= makeMailbox());
+    id = mailbox.nextId++;
+    mailbox.messages.unshift({
+      id,
+      operationalDate: "2026-11-09",
+      receivedAt: Math.floor(receivedAt / 1000),
+      read: false,
+      title: "Seeded mail",
+      sender: "Cafe Staff",
+      content: "",
+      attachments: awards.map((award) => [...award] as BaseAward),
+    });
+  });
+  return id;
+}
+
+it("mails no daily draw at any refresh, and keeps the mails that are already there", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "gcg2-mail-save-"));
   try {
-    const { players } = await fixture(directory);
+    const { players, store } = await fixture(directory);
     await players.getOrCreate("alpha", beforeReset);
     await players.getOrCreate("beta", beforeReset);
     const a = await Promise.all(
@@ -82,12 +108,12 @@ it("persists one grant per profile and day and combines offline days after resta
       ),
     );
     for (const { player } of a) {
-      expect(player.mail?.messages).toHaveLength(1);
-      expect(player.mail?.messages[0]?.attachments).toEqual(awards);
+      expect(player.mail?.messages ?? []).toEqual([]);
       expect(ticketCounts(player)).toEqual([0, 0]);
     }
-    expect(players.get("beta")?.mail).toBeUndefined();
-    const id = a[0]!.player.mail!.messages[0]!.id;
+    expect(players.get("beta")?.mail?.messages ?? []).toEqual([]);
+
+    const id = await seedMail(store, "alpha", beforeReset);
     const ignored = await players.updateMailbox(
       "alpha",
       { kind: "delete", ids: [id] },
@@ -122,30 +148,21 @@ it("persists one grant per profile and day and combines offline days after resta
       beforeReset,
     );
     expect(retry.player.mail?.messages).toEqual([]);
+    // Three days later still no daily draw mail, for either profile.
     const now = afterReset + 3 * 86_400_000;
     const next = await restarted.updateMailbox("alpha", { kind: "list" }, awards, now);
-    const messages = next.player.mail!.messages;
-    expect(messages.map(({ id }) => id)).toEqual([id + 2, id + 1]);
-    expect(
-      messages.map(({ attachments }) => attachments.map((award) => award[4])),
-    ).toEqual([
-      [2, 2],
-      [6, 6],
-    ]);
-    expect(messages[1]?.content).toContain("3 missed days");
-    expect(next.player.mail?.lastDailyDate).toBe("2026-11-13");
+    expect(next.player.mail?.messages).toEqual([]);
     const rollback = await restarted.updateMailbox(
       "alpha",
       { kind: "list" },
       awards,
       beforeReset,
     );
-    expect(rollback.player.mail?.messages).toHaveLength(2);
+    expect(rollback.player.mail?.messages).toEqual([]);
     expect(ticketCounts(rollback.player)).toEqual([2, 2]);
 
     const fresh = await restarted.updateMailbox("beta", { kind: "list" }, awards, now);
-    expect(fresh.player.mail?.messages).toHaveLength(1);
-    expect(fresh.player.mail?.messages[0]?.attachments).toEqual(awards);
+    expect(fresh.player.mail?.messages ?? []).toEqual([]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -154,15 +171,10 @@ it("persists one grant per profile and day and combines offline days after resta
 it("keeps a failed claim retryable without publishing a partial grant", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "gcg2-mail-retry-"));
   try {
-    const { players, filePath } = await fixture(directory);
+    const { players, filePath, store } = await fixture(directory);
     await players.getOrCreate("alpha", beforeReset);
-    const issued = await players.updateMailbox(
-      "alpha",
-      { kind: "list" },
-      awards,
-      beforeReset,
-    );
-    const id = issued.player.mail!.messages[0]!.id;
+    const id = await seedMail(store, "alpha", beforeReset);
+    await players.updateMailbox("alpha", { kind: "list" }, awards, beforeReset);
     const tmpPath = `${filePath}.${process.pid}.tmp`;
     await mkdir(tmpPath);
     const listed = await players.updateMailbox(
@@ -238,13 +250,12 @@ function unpackMailList(packet: GamePacket) {
   });
 }
 
-it("serves stock inbox packets and pushes the new operational day to a connected client", async () => {
-  const activeAwards: BaseAward[] = [
-    [9, 13, 1, 1, 7],
-    [7, 10, 1, 4, 6],
-  ];
+it("serves stock inbox packets and pushes no daily draw mail on the new operational day", async () => {
+  const activeAwards = awards;
   const directory = await mkdtemp(path.join(os.tmpdir(), "gcg2-mail-gateway-"));
-  const { config, players } = await fixture(directory);
+  const { config, players, store } = await fixture(directory);
+  await players.getOrCreate("alpha", beforeReset);
+  await seedMail(store, "alpha", beforeReset);
   const server = createGatewayServer({
     config: { ...config, gachaRotationDays: 7 },
     logger,
@@ -306,7 +317,7 @@ it("serves stock inbox packets and pushes the new operational day to a connected
       COMMAND.ITEM_UPDATE_NTF,
       COMMAND.GET_MAIL_ITEM_RSP,
     ]);
-    expect(ticketCounts(players.get("alpha"))).toEqual([7, 6]);
+    expect(ticketCounts(players.get("alpha"))).toEqual([2, 2]);
     const deleted = await request(
       socket,
       COMMAND.DEL_MAIL_REQ,
@@ -330,14 +341,9 @@ it("serves stock inbox packets and pushes the new operational day to a connected
       COMMAND.KEEP_ALIVE_REQ,
       7,
       empty,
-      COMMAND.ADD_MAIL_NTF,
-      0,
+      COMMAND.KEEP_ALIVE_RSP,
     );
-    const newMail = decodeFields(
-      firstBytes(decodeFields(rollover.at(-1)!.payload), 1)!,
-    );
-    expect(firstNumber(newMail, 1)).not.toBe(id);
-    expect(firstNumber(newMail, 4)).toBe(afterReset / 1000);
+    expect(rollover.map(({ command }) => command)).not.toContain(COMMAND.ADD_MAIL_NTF);
     const dayTwo = await request(
       socket,
       COMMAND.GET_MAIL_REQ,
@@ -345,8 +351,8 @@ it("serves stock inbox packets and pushes the new operational day to a connected
       empty,
       COMMAND.GET_MAIL_RSP,
     );
-    expect(unpackMailList(dayTwo.at(-1)!)).toEqual([newMail]);
-    expect(ticketCounts(players.get("alpha"))).toEqual([7, 6]);
+    expect(unpackMailList(dayTwo.at(-1)!)).toEqual([]);
+    expect(ticketCounts(players.get("alpha"))).toEqual([2, 2]);
   } finally {
     clock.mockRestore();
     socket.destroy();

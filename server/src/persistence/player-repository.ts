@@ -28,6 +28,23 @@ import {
 } from "../game-data/headpat-data.js";
 import { isClientWritableTaskId } from "../game-data/client-task-policy.js";
 import { createDefaultActivityEngine } from "../activities/default-activity-engine.js";
+import {
+  dueAllowanceDates,
+  makeProgressModeTaskId,
+  MONEY_YEN,
+  PROGRESS_MODE_CODE,
+  progressModeOf,
+  progressToday,
+  type ProgressMode,
+  type ProgressState,
+  whalePrice,
+  YEN_ALLOWANCE,
+  YEN_ALLOWANCE_AWARD,
+  YEN_ITEM_DETAIL,
+  IB_SHOP_ERROR_NOT_ENOUGH_YEN,
+  IB_SHOP_ERROR_NOT_IN_MODE,
+  WHALE_COINS_PER_CNY,
+} from "../game-data/progress-mode-data.js";
 import type { DomainEvent } from "../activities/domain-events.js";
 import {
   addCardExperience,
@@ -353,7 +370,9 @@ import {
   makeIBItemTaskId,
   makeIBShopTaskId,
   makeMonthCardTaskId,
+  MONTH_CARD_CNY,
   MONTH_CARD_DAYS,
+  MONTH_CARD_LIMIT_DAYS,
   MONTH_CARD_DIAMONDS,
   MONTH_CARD_ITEM_ID,
 } from "../game-data/ib-shop-data.js";
@@ -664,7 +683,6 @@ import {
 import {
   applyMailAction,
   makeMailbox,
-  reconcileDailyPullMail,
   reconcileWelcomeMail,
   type MailAction,
   type MailboxState,
@@ -951,6 +969,8 @@ export interface Player {
   bounty?: BountyState;
   coopSolo?: CoopSoloState;
   ibShop?: IBShopState;
+  /** Progress mode (progress-mode-data.ts); absent until the player picks one. */
+  progress?: ProgressState;
   shops?: Record<string, ShopState>;
   promise?: PromiseState;
   /** Card skin, list mark and chat bubble (look-data.ts). */
@@ -1357,7 +1377,9 @@ export class IBShopError extends Error {
       | "month_card_active"
       | "insufficient_diamonds"
       | "pack_offline"
-      | "level_too_low",
+      | "level_too_low"
+      | "not_enough_yen"
+      | "not_in_mode",
     readonly clientError: number = IB_SHOP_CLIENT_ERRORS[reason],
   ) {
     super(`IB shop error: ${reason}`);
@@ -1373,6 +1395,9 @@ const IB_SHOP_CLIENT_ERRORS = {
   level_too_low: 20079,
   // Stock text "IB item error": the pack cannot be granted by this server.
   pack_offline: 20074,
+  // Keys that release/client/patch_progress_mode.py adds to the language table.
+  not_enough_yen: IB_SHOP_ERROR_NOT_ENOUGH_YEN,
+  not_in_mode: IB_SHOP_ERROR_NOT_IN_MODE,
 } as const;
 
 export interface GiftPackResult {
@@ -2641,7 +2666,9 @@ function awardMoneyId(genre: number, detail: number): number | null {
               ? MONEY_WEAPON_DECOMPOSITION_TOKEN
               : genre === 15 && detail === CLUB_COIN_ITEM_DETAIL
                 ? MONEY_CLUB_COIN
-                : null;
+                : genre === 15 && detail === YEN_ITEM_DETAIL
+                  ? MONEY_YEN
+                  : null;
 }
 
 /**
@@ -2793,7 +2820,20 @@ function grantAwards(
 }
 
 /** The period a gift pack's purchase count belongs to; null when it never resets. */
-function giftPackPeriod(pack: GiftPack, now: number): string | null {
+/**
+ * The buy limit of a gift pack in a progress mode: the shop table's, except that
+ * Whale sells a pack without a limit once per game month.
+ */
+function giftPackLimit(
+  pack: GiftPack,
+  mode: ProgressMode | null,
+): { limitType: GiftPack["limitType"]; limitTimes: number } {
+  if (mode === "whale" && (pack.limitType === 0 || pack.limitTimes <= 0))
+    return { limitType: 3, limitTimes: 1 };
+  return { limitType: pack.limitType, limitTimes: pack.limitTimes };
+}
+
+function giftPackPeriod(pack: Pick<GiftPack, "limitType">, now: number): string | null {
   switch (pack.limitType) {
     case 1:
       return shopOperationalDate(now);
@@ -2819,43 +2859,91 @@ function reconcileGiftPackLimits(player: Player, now: number): void {
   for (const [id, stored] of Object.entries(periods)) {
     const pack = catalog.pack(Number(id));
     if (!pack) continue;
-    const period = giftPackPeriod(pack, now);
+    const period = giftPackPeriod(
+      giftPackLimit(pack, progressModeOf(player.progress?.mode)),
+      now,
+    );
     if (period === null || period === stored) continue;
     periods[id] = period;
     player.taskValues[String(makeIBShopTaskId(pack.id))] = 0;
   }
 }
 
-/**
- * The yen wallet of the retired currency build is gone: the client has no
- * MoneyDef 95 and no ItemList 15-200-1-1 any more, so a save that still holds
- * them would show a broken row or an item that opens nothing. Takes the wallet
- * out of the money list, drops unclaimed 15-200-1-1 mail attachments (a mail that
- * held nothing else goes too) and renames the old ibShop.yenPeriods field to
- * packPeriods. deliveredCampaigns entries stay: they only stop a mail coming back.
- */
-const RETIRED_YEN_MONEY_ID = 95;
-const RETIRED_YEN_ITEM: readonly number[] = [15, 200, 1, 1];
-const isRetiredYenAttachment = (award: readonly number[]): boolean =>
-  RETIRED_YEN_ITEM.every((value, index) => award[index] === value);
-function removeRetiredYen(player: Player): void {
-  if (player.money.some(({ id }) => id === RETIRED_YEN_MONEY_ID))
-    player.money = player.money.filter(({ id }) => id !== RETIRED_YEN_MONEY_ID);
-  const messages = player.mail?.messages;
-  if (messages?.some((message) => message.attachments.some(isRetiredYenAttachment))) {
-    player.mail!.messages = messages.filter((message) => {
-      const kept = message.attachments.filter(
-        (award) => !isRetiredYenAttachment(award),
-      );
-      if (kept.length === message.attachments.length) return true;
-      message.attachments = kept;
-      return kept.length > 0;
-    });
-  }
+/** Old saves (yen build of 2026-11) named ibShop.packPeriods yenPeriods. */
+function renameYenPeriods(player: Player): void {
   const ibShop = player.ibShop;
   if (ibShop?.yenPeriods) {
     ibShop.packPeriods = { ...ibShop.yenPeriods, ...ibShop.packPeriods };
     delete ibShop.yenPeriods;
+  }
+}
+
+/**
+ * Progress mode at login and at the 04:00 mail refresh: writes the mode code
+ * for the client (task 42/900, 0 = not picked), and in Monthly budget mails
+ * ¥1000 for every pay date due (progress-mode-data.ts dueAllowanceDates).
+ * Returns whether a task value or the mailbox changed.
+ */
+function reconcileProgress(player: Player, now: number): boolean {
+  const taskKey = String(makeProgressModeTaskId());
+  const mode = progressModeOf(player.progress?.mode);
+  const code = mode ? PROGRESS_MODE_CODE[mode] : 0;
+  let changed = false;
+  if ((player.taskValues[taskKey] ?? 0) !== code) {
+    player.taskValues[taskKey] = code;
+    changed = true;
+  }
+  const progress = player.progress;
+  if (mode !== "monthly" || !progress) return changed;
+  const dates = dueAllowanceDates(
+    progress.since,
+    progress.allowanceThrough,
+    progressToday(now),
+  );
+  for (const date of dates) {
+    const mailbox = (player.mail ??= makeMailbox());
+    mailbox.messages.unshift({
+      id: mailbox.nextId++,
+      operationalDate: dailySignUpOperationalDate(now),
+      receivedAt: Math.floor(now / 1000),
+      read: false,
+      title: "Monthly Budget",
+      sender: "Cafe Staff",
+      content: `Your monthly budget of \u00a5${YEN_ALLOWANCE} for ${date.slice(0, 7)}.`,
+      attachments: [[...YEN_ALLOWANCE_AWARD]],
+    });
+    progress.allowanceThrough = date;
+    changed = true;
+  }
+  return changed;
+}
+
+/** The progress mode a purchase runs under; a save without one buys nothing. */
+function purchaseMode(player: Player): ProgressMode {
+  const mode = progressModeOf(player.progress?.mode);
+  if (!mode) throw new IBShopError("not_in_mode");
+  return mode;
+}
+
+function payYen(player: Player, amount: number, updatedMoneyIds: Set<number>): void {
+  if (amount <= 0) return;
+  const wallet = player.money.find(({ id }) => id === MONEY_YEN);
+  if (!wallet || wallet.count < amount) throw new IBShopError("not_enough_yen");
+  wallet.count -= amount;
+  updatedMoneyIds.add(MONEY_YEN);
+}
+
+function payEarthCoins(
+  player: Player,
+  amount: number,
+  updatedMoneyIds: Set<number>,
+): void {
+  if (amount <= 0) return;
+  try {
+    deductShopMoney(player, MONEY_DIAMOND, amount, updatedMoneyIds);
+  } catch (error) {
+    if (error instanceof ShopError) throw new IBShopError("insufficient_diamonds");
+    throw error;
   }
 }
 
@@ -8657,9 +8745,10 @@ export class PlayerRepository {
       if (player) {
         if (this.#welcomeGifts) reconcileStarterCafe(player, now);
         reconcileEnergyActivity(player, now);
-        removeRetiredYen(player);
+        renameYenPeriods(player);
         reconcileGiftPackLimits(player, now);
         reconcileCycleGifts(player, now);
+        reconcileProgress(player, now);
         reconcileFreeGiftPack(player, now);
         reconcileDataDrill(player);
         reconcileVigourRecovery(player, MONEY_VIGOUR, now);
@@ -8939,7 +9028,11 @@ export class PlayerRepository {
       const signTasksChanged =
         player.profilePage !== undefined &&
         refillSignChanges(player, dailySignUpOperationalDate(now));
-      reconcileDailyPullMail(mailbox, dailyAwards, now);
+      // The daily draw mail is retired (progress modes, 2026-12-10): mark the day
+      // done so the list fast path above works; mails already there stay.
+      void dailyAwards;
+      mailbox.lastDailyDate = dailySignUpOperationalDate(now);
+      const progressChanged = reconcileProgress(player, now);
       const items = new Set<number>();
       const money = new Set<number>();
       const acceptedIds = applyMailAction(mailbox, action, (awards) =>
@@ -8963,7 +9056,8 @@ export class PlayerRepository {
           roster.tasksChanged ||
           energyTasksChanged ||
           girlMissionChanged ||
-          signTasksChanged,
+          signTasksChanged ||
+          progressChanged,
       };
     });
   }
@@ -11438,8 +11532,40 @@ export class PlayerRepository {
   }
 
   /**
-   * Buys the recruit plan of a PurchaseIBShop pack (DoRecharge Type 1) for
-   * Earth Coins, once per account: sets the plan's bought flag and buy time,
+   * LuaCall 9610: the player picks the save's progress mode, once
+   * (progress-mode-data.ts). Monthly budget mails the first ¥1000 at once.
+   * A second pick is refused: only the save editor changes the mode.
+   */
+  async setProgressMode(
+    account: string,
+    mode: ProgressMode,
+    now = Date.now(),
+  ): Promise<{ player: Player; picked: boolean }> {
+    let player: Player | undefined;
+    let picked = false;
+    await this.#store.update((state) => {
+      player = state.players[account];
+      if (!player) throw new Error(`Unknown player account: ${account}`);
+      if (!progressModeOf(player.progress?.mode)) {
+        player.progress = { mode, since: progressToday(now) };
+        picked = true;
+      }
+      reconcileProgress(player, now);
+    });
+    if (!player) throw new Error(`Failed to set progress mode: ${account}`);
+    const snapshot = structuredClone(player);
+    this.#logger.info("player.progress_mode", {
+      account,
+      requested: mode,
+      mode: snapshot.progress?.mode,
+      picked,
+    });
+    return { player: snapshot, picked };
+  }
+
+  /**
+   * Buys the recruit plan of a PurchaseIBShop pack (DoRecharge Type 1), once per
+   * account: Earth Coins in Whale, yen in Monthly budget: sets the plan's bought flag and buy time,
    * the pack's purchase count, and opens day 1 (recruit-plan-data.ts).
    */
   async buyRecruitPlan(
@@ -11462,12 +11588,12 @@ export class PlayerRepository {
       ) {
         throw new IBShopError("limit_reached");
       }
-      try {
-        deductShopMoney(player, MONEY_DIAMOND, plan.cost, updatedMoneyIds);
-      } catch (error) {
-        if (error instanceof ShopError) throw new IBShopError("insufficient_diamonds");
-        throw error;
-      }
+      // plan.cost is the Whale price (CNY x 10 Earth Coins); Monthly pays the CNY in yen.
+      const mode = purchaseMode(player);
+      if (mode === "f2p") throw new IBShopError("not_in_mode");
+      if (mode === "monthly")
+        payYen(player, plan.cost / WHALE_COINS_PER_CNY, updatedMoneyIds);
+      else payEarthCoins(player, plan.cost, updatedMoneyIds);
       player.taskValues[ibTaskId] = 1;
       player.taskValues[String(makeRecruitPlanTaskId(plan.buyFlagTask))] = 1;
       player.taskValues[String(makeRecruitPlanTaskId(plan.buyTimeTask))] = Math.floor(
@@ -11560,8 +11686,9 @@ export class PlayerRepository {
   ): Promise<GiftPackResult> {
     const pack = catalog.pack(packId);
     if (!pack) throw new IBShopError("unknown_item");
-    if (!pack.contents) throw new IBShopError("pack_offline");
-    const contents = pack.contents.map((award) => [...award] as BaseAward);
+    if (!pack.contents || !pack.whaleContents) throw new IBShopError("pack_offline");
+    let contents: BaseAward[] = [];
+    let price = 0;
     let player: Player | undefined;
     let purchaseCount = 0;
     const updatedItemGuids = new Set<number>();
@@ -11569,9 +11696,14 @@ export class PlayerRepository {
     await this.#store.update((state) => {
       player = state.players[account];
       if (!player) throw new Error(`Unknown player account: ${account}`);
+      const mode = purchaseMode(player);
+      // Free to play sells no real-money pack; only Monthly budget sells the ended offers.
+      if (mode === "f2p" || (pack.ended && mode !== "monthly"))
+        throw new IBShopError("not_in_mode");
       if (player.level < pack.level) throw new IBShopError("level_too_low");
+      const limit = giftPackLimit(pack, mode);
       const taskId = String(makeIBShopTaskId(pack.id));
-      const period = giftPackPeriod(pack, now);
+      const period = giftPackPeriod(limit, now);
       const ibShop = (player.ibShop ??= {
         operationalDate: bountyOperationalDate(now),
       });
@@ -11581,7 +11713,11 @@ export class PlayerRepository {
         player.taskValues[taskId] = 0;
       }
       purchaseCount = player.taskValues[taskId] ?? 0;
-      if (pack.limitType > 0 && pack.limitTimes > 0 && purchaseCount >= pack.limitTimes)
+      if (
+        limit.limitType > 0 &&
+        limit.limitTimes > 0 &&
+        purchaseCount >= limit.limitTimes
+      )
         throw new IBShopError("limit_reached");
       const cycleTaskId =
         pack.cycleId === undefined ? null : String(makeCycleGiftTaskId(pack.cycleId));
@@ -11591,6 +11727,16 @@ export class PlayerRepository {
           (player.taskValues[cycleTaskId!] ?? 0) >= CYCLE_GIFT_ACTIVE)
       )
         throw new IBShopError("limit_reached");
+      if (mode === "monthly") {
+        price = pack.cny;
+        payYen(player, price, updatedMoneyIds);
+        contents = pack.contents!.map((award) => [...award] as BaseAward);
+      } else {
+        // Whale: CNY x 10 Earth Coins less the coins inside; the pack keeps its coins.
+        price = whalePrice(pack.cny, pack.earthCoins);
+        payEarthCoins(player, price, updatedMoneyIds);
+        contents = pack.whaleContents!.map((award) => [...award] as BaseAward);
+      }
       grantAwards(player, contents, updatedItemGuids, updatedMoneyIds);
       reconcileGirlAppearanceState(player, updatedItemGuids);
       // A pack of the "Ext. Setup" tab holds backyard exteriors (items 11-19-N-1): they unlock at once.
@@ -11614,6 +11760,8 @@ export class PlayerRepository {
     this.#logger.info("player.ib_shop.gift_pack_bought", {
       account,
       packId: pack.id,
+      mode: snapshot.progress?.mode,
+      price,
       purchaseCount,
       ...(pack.cycleId === undefined ? {} : { cycleId: pack.cycleId }),
     });
@@ -11699,11 +11847,16 @@ export class PlayerRepository {
     await this.#store.update((state) => {
       player = state.players[account];
       if (!player) throw new Error(`Unknown player account: ${account}`);
+      const mode = purchaseMode(player);
+      if (mode === "f2p") throw new IBShopError("not_in_mode");
       const ibShop = (player.ibShop ??= {
         operationalDate: bountyOperationalDate(now),
       });
       const monthly = (ibShop.monthlyItems ??= {});
-      if (monthly[itemId] === monthKey) throw new IBShopError("limit_reached");
+      // Whale: free once a game month. Monthly budget: the CNY price in yen, no limit.
+      if (mode === "whale" && monthly[itemId] === monthKey)
+        throw new IBShopError("limit_reached");
+      if (mode === "monthly") payYen(player, item.cny, updatedMoneyIds);
       const taskId = String(makeIBItemTaskId(itemId));
       purchaseCount = player.taskValues[taskId] ?? 0;
       const bonus = purchaseCount === 0 ? item.firstBonus : item.normalBonus;
@@ -11718,10 +11871,12 @@ export class PlayerRepository {
         addMoney(player, MONEY_PAY_DIAMOND, item.main[4], updatedMoneyIds);
       else grantAwards(player, [item.main], updatedItemGuids, updatedMoneyIds);
       grantAwards(player, bonus, updatedItemGuids, updatedMoneyIds);
-      monthly[itemId] = monthKey;
+      if (mode === "whale") {
+        monthly[itemId] = monthKey;
+        player.taskValues[String(makeIBItemMonthTaskId(itemId))] = month;
+      }
       purchaseCount += 1;
       player.taskValues[taskId] = purchaseCount;
-      player.taskValues[String(makeIBItemMonthTaskId(itemId))] = month;
       incrementDailyMissionProgress(player, 108, 1, now);
     });
     if (!player) throw new Error(`Failed to buy IB item: ${account}`);
@@ -11761,10 +11916,26 @@ export class PlayerRepository {
       // claim is allowed only when no card is active, which gives one card and
       // 300 diamonds per 30 days. The client
       // table sets no limit (PurchaseIB.txt Id 1: MaxBuy empty, "Unlimited").
+      const mode = purchaseMode(player);
+      if (mode === "f2p") throw new IBShopError("not_in_mode");
       const monthTaskId = String(makeMonthCardTaskId());
       const nowSeconds = Math.floor(now / 1000);
-      if ((player.taskValues[monthTaskId] ?? 0) > nowSeconds) {
-        throw new IBShopError("month_card_active");
+      const endTime = player.taskValues[monthTaskId] ?? 0;
+      if (mode === "whale") {
+        // Whale: free, once a game month, and not while a card runs.
+        const monthKey = shopOperationalDate(now).slice(0, 7);
+        const monthly = ((player.ibShop ??= {
+          operationalDate: bountyOperationalDate(now),
+        }).monthlyItems ??= {});
+        if (endTime > nowSeconds || monthly[itemId] === monthKey)
+          throw new IBShopError("month_card_active");
+        monthly[itemId] = monthKey;
+      } else {
+        // Monthly budget: the stock rule, days add up to MONTH_CARD_LIMIT_DAYS.
+        const left = Math.max(0, endTime - nowSeconds);
+        if (left + MONTH_CARD_DAYS * 86_400 > MONTH_CARD_LIMIT_DAYS * 86_400)
+          throw new IBShopError("month_card_active");
+        payYen(player, MONTH_CARD_CNY, updatedMoneyIds);
       }
       const taskId = String(makeIBItemTaskId(itemId));
       purchaseCount = (player.taskValues[taskId] ?? 0) + 1;
@@ -11778,7 +11949,7 @@ export class PlayerRepository {
       diamond.count += MONTH_CARD_DIAMONDS;
       updatedMoneyIds.add(MONEY_DIAMOND);
 
-      monthCardEndTime = nowSeconds + MONTH_CARD_DAYS * 86_400;
+      monthCardEndTime = Math.max(nowSeconds, endTime) + MONTH_CARD_DAYS * 86_400;
       player.taskValues[monthTaskId] = monthCardEndTime;
       incrementDailyMissionProgress(player, 108, 1, now);
     });

@@ -191,6 +191,7 @@ it("signs the month card part when the card is bought after signing", async () =
     await repository.getOrCreate("tester");
 
     const now = Date.parse("2026-07-27T20:00:00Z");
+    await repository.setProgressMode("tester", "whale", now);
     const signed = await repository.signUpDaily("tester", now);
     expect(signed.awards).toEqual([[15, 1, 1, 1, 5_000]]);
 

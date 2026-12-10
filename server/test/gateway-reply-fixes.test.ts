@@ -418,11 +418,13 @@ it("lets the first 10-pull re-roll for free, spends the permit once on save, and
   );
 }, 20_000);
 
-it("answers a free month-card claim while a card is active with DoRecharge Error 20021 and changes nothing", async () => {
+it("answers a Whale month-card claim while a card is active with DoRecharge Error 20021 and changes nothing", async () => {
   const account = "reply-fix-month-card";
   await withGateway(
     account,
-    async () => {},
+    async (_store, players) => {
+      await players.setProgressMode(account, "whale");
+    },
     async (call, store) => {
       const recharge = { sCmd: 10000, tbParam: { Type: 2, Id: 1 } };
       const first = clientCalls(await call("LuaCall", recharge));

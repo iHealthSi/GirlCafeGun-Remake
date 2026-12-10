@@ -142,6 +142,12 @@ async function connect() {
     fieldBytes(1, "free-purchases"),
     (packet) => packet.command === COMMAND.LOGIN_RSP,
   );
+  await players.setProgressMode(account, "whale");
+  await store.update((state) => {
+    const wallet = state.players[account]!.money.find(({ id }) => id === 3);
+    if (wallet) wallet.count = 100_000;
+    else state.players[account]!.money.push({ id: 3, count: 100_000 });
+  });
   return {
     store,
     players,
@@ -187,7 +193,7 @@ function taskPushes(packets: readonly GamePacket[]): Map<number, number> {
   );
 }
 
-it("DoRecharge Type 1: gives a gift pack free, with the box contents in tbItem", async () => {
+it("DoRecharge Type 1: Whale: sells a gift pack at its Earth Coin price, with the box contents in tbItem", async () => {
   const client = await connect();
   const { packets, tbParam } = await client.recharge(1, 3);
   expect(tbParam).toEqual({
@@ -217,10 +223,8 @@ it("DoRecharge Type 1: a cycle gift pack pays its Day 0 award and starts task 89
     Type: 1,
     Id: 181,
     Error: 0,
-    tbItem: [
-      [15, 2, 1, 1, 80],
-      [15, 1, 1, 1, 200000],
-    ],
+    // Whale: the 80 Earth Coins inside are paid off the price, not given.
+    tbItem: [[15, 1, 1, 1, 200000]],
   });
   const money = moneyPushes(packets);
   expect(money.get(2)).toBe(goldBefore + 200000);
@@ -231,7 +235,7 @@ it("DoRecharge Type 1: a cycle gift pack pays its Day 0 award and starts task 89
   expect(again.tbParam).toEqual({ Type: 1, Id: 181, Error: 20075 });
 });
 
-it("DoRecharge Type 2: an Earth Coin row is free once per game month", async () => {
+it("DoRecharge Type 2: Whale: an Earth Coin row is free once per game month", async () => {
   const client = await connect();
   const first = await client.recharge(2, 4);
   expect(first.tbParam).toEqual({
