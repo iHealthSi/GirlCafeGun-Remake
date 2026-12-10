@@ -375,7 +375,7 @@ MAIN_CLOSE_NEW = MAIN_CLOSE_OLD + '\tUI.Call("UI_Player", "GCG2YenSlot", true); 
 PLAN_BUY_OLD = 'function tbClass:ConfirmBuy(nGiftId)\n\tlocal bEarthCoins, tbGift = self:GiftCostsEarthCoins(nGiftId)\n'
 PLAN_BUY_NEW = PLAN_BUY_OLD + (
     '\t-- gcg2 offline: progress mode; Monthly budget pays the plan in yen, Free to play cannot buy it\n'
-    '\tlocal nGcg2Yen = IBLogic.GCG2_PLAN_YEN[nGiftId]\n'
+    '\tlocal nGcg2Yen = IBLogic.GCG2_PLAN_YEN and IBLogic.GCG2_PLAN_YEN[nGiftId]\n'
     '\tif nGcg2Yen and IBLogic:GCG2Mode() ~= 3 then\n'
     '\t\tif IBLogic:GCG2Mode() ~= 2 then\n'
     '\t\t\tIBLogic:GCG2NotInMode()\n'
@@ -390,7 +390,7 @@ PLAN_BUY_NEW = PLAN_BUY_OLD + (
 PLAN_SIGN_OLD = 'function tbClass:ShowGiftCurrency()\n'
 PLAN_SIGN_NEW = PLAN_SIGN_OLD + (
     '\t-- gcg2 offline: Monthly budget shows the plan price in yen\n'
-    '\tlocal nGcg2Yen = IBLogic.GCG2_PLAN_YEN[RecruitKRLogic:GetGiftId(self.nId)]\n'
+    '\tlocal nGcg2Yen = IBLogic.GCG2_PLAN_YEN and IBLogic.GCG2_PLAN_YEN[RecruitKRLogic:GetGiftId(self.nId)]\n'
     '\tif nGcg2Yen and IBLogic:GCG2Mode() == 2 then\n'
     '\t\tself.txtBuyNum.text = nGcg2Yen\n'
     '\t\tpcall(function()\n'
