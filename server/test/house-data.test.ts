@@ -87,10 +87,20 @@ describe("native house protocol", () => {
   });
   it("keeps empty house defaults and parses an empty own-house query", () => {
     expect(makeHouseInfoResponse(7).toString("hex")).toBe(
-      "0807120e08072202080122020802220208061a00",
+      "080712120807220208012202080222020806220208051a00",
     );
     expect(parseHouseInfoRequest(Buffer.alloc(0))).toEqual({ roleId: 0 });
     expect(parseHouseInfoRequest(fieldVarint(1, 9))).toEqual({ roleId: 9 });
+  });
+  it("sends the backyard (Outdoor area 5): the exterior switch looks it up with no null check", () => {
+    // NCafeSceneController.<OnAddDiyObj>b__0 calls Place2Area(item, parent, Scene.Area); Place2Area dereferences
+    // GetArea(area) at once (APK 0.1.3 libil2cpp 0x1d68594). Phone 2026-12-11 09:29:50: NullReferenceException there
+    // when the backyard exterior was switched from the backyard (area 5).
+    const cache = decodeFields(message(makeHouseInfoResponse(7), 2));
+    const areas = cache
+      .filter((field) => field.fieldNumber === 4)
+      .map((field) => decodeFields(field.value as Buffer));
+    expect(areas.map((area) => firstNumber(area, 1))).toContain(5);
   });
   it("restores locked bedroom records for a legacy one-area café without changing its layout or staff", () => {
     const cache = decodeFields(
@@ -99,7 +109,7 @@ describe("native house protocol", () => {
     const areas = cache
       .filter((field) => field.fieldNumber === 4)
       .map((field) => decodeFields(field.value as Buffer));
-    expect(areas.map((area) => firstNumber(area, 1))).toEqual([1, 2, 6]);
+    expect(areas.map((area) => firstNumber(area, 1))).toEqual([1, 2, 6, 5]);
     expect(
       areas[0]!
         .filter((field) => field.fieldNumber === 2)

@@ -184,7 +184,7 @@ describe("game protocol", () => {
 
   it("encodes the initial cafe, rest and dorm rooms", () => {
     expect(makeHouseInfoResponse(7).toString("hex")).toBe(
-      "0807120e08072202080122020802220208061a00",
+      "080712120807220208012202080222020806220208051a00",
     );
   });
 

@@ -153,6 +153,16 @@ describe("durable café house changes", () => {
     expect(restored.get("tester")!.cafe.furniture).toEqual(result.house.furniture);
   });
 
+  it("accepts a save of the backyard area (room 5)", async () => {
+    const f = await fixture();
+    const result = await f.players.persistHouseChanges(
+      "tester",
+      delta(f, { rooms: [{ roomId: 5, girlIds: [] }] }),
+      NOW,
+    );
+    expect(result.house.rooms.map((room) => room.roomId)).toContain(5);
+  });
+
   it("stores removals without deleting owned furniture and rejects unowned GUIDs/cycles atomically", async () => {
     const f = await fixture();
     await f.players.persistHouseChanges(

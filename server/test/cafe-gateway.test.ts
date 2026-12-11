@@ -745,14 +745,14 @@ describe("cafe actual TCP persistence", () => {
       const areas = cache
         .filter((field) => field.fieldNumber === 4)
         .map((field) => decodeFields(field.value as Buffer));
-      expect(areas.map((area) => firstNumber(area, 1))).toEqual([1, 2, 6]);
+      expect(areas.map((area) => firstNumber(area, 1))).toEqual([1, 2, 6, 5]);
       expect(
         areas.map((area) =>
           area
             .filter((field) => field.fieldNumber === 2)
             .map((field) => Number(field.value)),
         ),
-      ).toEqual([[2], [7], [9]]);
+      ).toEqual([[2], [7], [9], []]);
     } finally {
       await f.cleanup();
     }

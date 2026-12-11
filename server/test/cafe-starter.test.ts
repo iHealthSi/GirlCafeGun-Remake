@@ -77,7 +77,7 @@ describe("release starter café", () => {
         })),
       ).toEqual(catalog.theme(1)!.poses);
       expect(player.cafe.business!.seats).toHaveLength(4);
-      expect(player.cafe.rooms!.map((room) => room.roomId)).toEqual([1, 2, 6]);
+      expect(player.cafe.rooms!.map((room) => room.roomId)).toEqual([1, 2, 6, 5]);
       expect(
         player.cafe.business!.seats.every((seat) =>
           validCafeSeat(player, seat.position, catalog),

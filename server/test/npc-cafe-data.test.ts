@@ -54,7 +54,7 @@ describe("NPC cafés", () => {
     const cafe = npc.buildNpcCafe(id, player(), 1_700_000_000_123, 120);
     expect(cafe.roleName.length).toBeGreaterThan(0);
     expect(cafe.house.furniture.map(({ objId }) => objId)).toEqual([1001, 1002]);
-    expect(cafe.house.rooms.map(({ roomId }) => roomId)).toEqual([1, 2, 6]);
+    expect(cafe.house.rooms.map(({ roomId }) => roomId)).toEqual([1, 2, 6, 5]);
     expect(cafe.house.themes).toEqual([{ themeId: 3, templateThemeId: 3, name: "" }]);
     expect(cafe.cafe.comfort).toBe(120);
     expect(cafe.cafe.basetime).toBe(1_700_000_000);
@@ -105,7 +105,7 @@ describe("NPC cafés", () => {
     const cafe = npc.buildNpcCafe(npc.NPC_CAFE_ROLE_IDS[3]!, poor, 0, 0);
     expect(cafe.cafe.roomgirlslist).toEqual([[{ girlId: 4, modelId: 4001 }], [], []]);
     expect(cafe.house.furniture).toEqual([]);
-    expect(cafe.house.rooms.map(({ roomId }) => roomId)).toEqual([1, 2, 6]);
+    expect(cafe.house.rooms.map(({ roomId }) => roomId)).toEqual([1, 2, 6, 5]);
     expect(cafe.cafe.level).toBeGreaterThanOrEqual(1);
   });
 });
