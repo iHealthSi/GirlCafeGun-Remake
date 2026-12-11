@@ -102,6 +102,7 @@ export class ParticleSystem {
   constructor(def, world, tex, seed) {
     this.d = def;
     this.tex = tex;
+    this.seed = seed;
     this.rand = rng(seed);
     this.parts = [];
     this.time = 0;          // system time (simulation seconds) since start
@@ -136,7 +137,45 @@ export class ParticleSystem {
     this.stopped = false;
   }
 
+  // Periodic mode, for a loop video: every `frames` frames of 1/fps s the emission repeats with the same random
+  // numbers and the same whole count, so once every particle alive was born in this mode, frame k + frames equals
+  // frame k. The particle cap would tie each birth to the deaths before it (no repeat); in its place the rate is
+  // lowered to what the cap lets live at once (cap / mean lifetime). Prewarm is left out: the warm-up takes its place.
+  setPeriod(frames, fps) {
+    this.reset();
+    this.periodic = { N: frames, fps, k: 0, seed: this.seed };
+  }
+
+  // real seconds after which every particle alive was born in periodic mode
+  maxLife() {
+    const l = this.d.init.life;
+    return (l.m === 3 ? Math.max(l.s, l.n) : l.m === 0 ? l.s : Math.max(l.s, ...(l.c || []).map((k) => k[1] * l.s))) / Math.max(1e-3, this.d.speed);
+  }
+
+  tickPeriodic() {
+    const P = this.periodic, d = this.d, i = P.k % P.N;
+    const span = (P.N / P.fps) * d.speed;           // simulation seconds in one period
+    const l = d.init.life, mean = l.m === 3 ? (l.s + l.n) / 2 : l.s;
+    const rate = Math.min(evalCurve(d.rate, 0, 0.5), mean > 0 ? d.init.max / mean : Infinity);
+    const total = Math.round(rate * span);
+    let n = Math.floor((total * (i + 1)) / P.N) - Math.floor((total * i) / P.N);
+    const t0 = (i / P.fps) * d.speed, t1 = ((i + 1) / P.fps) * d.speed;
+    for (const b of d.bursts) {
+      for (let at = b.t; at < span && d.duration > 0; at += d.duration) {
+        for (let c = 0; c < Math.max(1, b.cycles); c++) {
+          const tb = at + c * b.every;
+          if (tb >= t0 && tb < t1) n += Math.round(evalCurve(b.n, 0, 0.5));
+        }
+      }
+    }
+    // each emission slot of the period has its own random numbers
+    for (let j = 0; j < n; j++) { this.rand = rng(P.seed * 31 + i * 1031 + j * 7 + 1); this.emit(true); }
+    this.simulate(1 / P.fps * d.speed, true);
+    P.k++;
+  }
+
   update(dt) {
+    if (this.periodic) { this.tickPeriodic(); return; }
     let left = Math.max(0, dt) * this.d.speed;
     while (left > 1e-6) {             // fixed small steps keep the dampen and gravity stable on a slow frame
       const step = Math.min(left, 1 / 30);
@@ -145,12 +184,12 @@ export class ParticleSystem {
     }
   }
 
-  simulate(dt) {
+  simulate(dt, noEmit = false) {
     const d = this.d;
     const t0 = this.time;
     this.time += dt;
     if (!d.loop && this.time > d.duration) this.stopped = true;
-    if (!this.stopped) {
+    if (!this.stopped && !noEmit) {
       const cyc = d.duration > 0 ? (t0 % d.duration) / d.duration : 0;
       const rate = evalCurve(d.rate, cyc, this.rand());
       this.emitAcc += rate * dt;
@@ -210,9 +249,9 @@ export class ParticleSystem {
     this.parts = alive;
   }
 
-  emit() {
+  emit(uncapped = false) {
     const d = this.d;
-    if (this.parts.length >= d.init.max) return;
+    if (!uncapped && this.parts.length >= d.init.max) return;
     const R = this.rand, r = [R(), R(), R(), R(), R(), R(), R(), R(), R(), R(), R()];
     const [pos, dir] = this.shapePoint(R);
     const speed = evalCurve(d.init.speed, 0, r[0]);
@@ -348,6 +387,8 @@ export class ParticleScene {
   }
 
   update(dt) { for (const p of this.systems) p.update(dt); }
+  setPeriod(frames, fps) { for (const p of this.systems) p.setPeriod(frames, fps); }
+  warmupSeconds() { return Math.max(0, ...this.systems.map((p) => p.maxLife())); }
   reset() { for (const p of this.systems) p.reset(); }
   draw(r, group) {
     for (const p of this.systems) if ((p.d.group === "back") === (group === "back")) p.draw(r);

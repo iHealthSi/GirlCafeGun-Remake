@@ -558,8 +558,6 @@ function applyOptions() {
   m.physicsOn = $("#optPhysics").checked;
   m.hidden = new Set([...($("#optScenery").checked ? [] : state.scenery), ...state.userHidden]);
   if (isSpine(m)) { m.showBackground = $("#optTitleBg").checked; m.showLogo = $("#optTitleLogo").checked; m.showEffects = $("#optTitleFx").checked; }
-  $("#btnExport").disabled = isSpine(m);
-  $("#btnExport").title = isSpine(m) ? "The loop video export is for Live2D models only" : "";
   const bg = $("#optBg").value;
   stage.classList.toggle("checker", bg === "checker");
   stage.style.background = bg === "checker" ? "" : bg;
@@ -628,15 +626,19 @@ $("#btnExport").onclick = async () => {
   const body = { key: state.key, seconds: Number($("#expSec").value), height: Number($("#expH").value) };
   if (state.mode === "clip" && state.cur) body.motion = state.cur;
   if ($("#optScenery").checked) body.keepScenery = true;
-  if (state.userHidden.size) body.hide = [...state.userHidden].map((i) => state.model.drawableIds[i]);   // Layers panel
+  const ids = isSpine(state.model) ? state.model.slotIds : state.model.drawableIds;
+  if (state.userHidden.size) body.hide = [...state.userHidden].map((i) => ids[i]);   // Layers panel
+  if (isSpine(state.model)) {
+    body.background = $("#optTitleBg").checked; body.logo = $("#optTitleLogo").checked; body.effects = $("#optTitleFx").checked;
+  }
   const job = await (await fetch("/api/export", { method: "POST", body: JSON.stringify(body) })).json();
   if (job.error) { box.className = "bad"; setBar(100, "Export not started", job.error); finish(); return; }
   // stages: setup 0-3 %, measure and warm-up 3-20 % (length unknown: moving bar), frames 20-80 %, encode 80-95 %, checks 95-100 %
   const progress = (log) => {
     const L = log.split("\n"); let pct = 2, stage = "Preparing model", sub = "", wait = true, m;
     for (const l of L) {
-      if (l.startsWith("EXTRACT")) { pct = 3; stage = "Measuring and warming up hair physics"; sub = l.replace(/^EXTRACT /, ""); wait = true; }
-      else if (l.startsWith("STAGE render")) { pct = 3; stage = "Measuring and warming up hair physics"; wait = true; }
+      if (l.startsWith("EXTRACT")) { pct = 3; stage = "Measuring and warming up"; sub = l.replace(/^EXTRACT /, ""); wait = true; }
+      else if (l.startsWith("STAGE render")) { pct = 3; stage = "Measuring and warming up"; wait = true; }
       else if ((m = /^FRAME (\d+)\/(\d+)/.exec(l))) { const f = +m[1] / +m[2]; pct = 20 + 60 * f; stage = "Rendering frames"; sub = m[1] + " of " + m[2] + " frames"; wait = false; }
       else if (l.startsWith("RENDER OK")) { pct = 80; stage = "Encoding video"; sub = ""; wait = true; }
       else if ((m = /^ENCODING (\d+)\/(\d+)/.exec(l))) { pct = 80 + 15 * Math.min(1, +m[1] / +m[2]); stage = "Encoding video"; sub = m[1] + " of " + m[2] + " frames"; wait = false; }

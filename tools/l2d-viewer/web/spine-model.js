@@ -101,6 +101,16 @@ export class SpineModel {
     s.updateWorld();
   }
 
+  // exact clip clock for the loop export (render.html): the pose of clip time t, the particles one step of dt on
+  stepClip(name, t, dt) {
+    const anim = this.motions[name];
+    if (!anim) return;
+    this.cur = { anim, t, loop: true };
+    this.prev = null;
+    if (this.particles && this.showEffects !== false) this.particles.update(dt);
+    this.pose();
+  }
+
   snapshot() { return { cur: this.cur && { ...this.cur }, prev: this.prev && { ...this.prev } }; }
   restore(st) { this.cur = st.cur && { ...st.cur }; this.prev = st.prev && { ...st.prev }; this.pose(); }
 

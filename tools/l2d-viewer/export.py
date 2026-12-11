@@ -1,5 +1,10 @@
 """Loop-video export: model idle clip + hair physics -> PNG frames -> VP9 .webm with alpha -> gates.
 
+Spine models, animated cards and title screens (keys girlNN/2daXX, title/NAME) take the same path: their clip is an
+exact loop (no physics); a card or title shows its scene (background, logo, the Sky title's particles) unless
+--no-background / --no-logo / --no-effects. The particles restart every video length with the same random numbers
+(particles.js periodic mode), after a warm-up of whole video lengths, so the last frame meets the first.
+
 Called as `l2d_viewer.py export girlNN/l2dSUIT`. Steps, each printed as one line:
   1. extract the bundle (cached), with its patches      PATCHES ... / EXTRACT ...
   2. serve the viewer files on a private port           SERVE ...
@@ -48,8 +53,9 @@ def find_playwright(node):
 def run(args, ensure_extracted):
     import l2d_viewer
     key = args.key
+    spine = l2d_viewer.key_format(key) != "live2d"
     girl, suit = key.split("/")
-    name = "%s-%s" % (girl, suit[3:])
+    name = "%s-%s" % (girl, suit if girl == "title" or spine else suit[3:])
     out = os.path.abspath(args.out or os.path.join(args.cache, "exports", name))
     if os.path.isdir(out) and not os.listdir(out):
         os.rmdir(out)                                    # an empty folder is fine
@@ -63,6 +69,8 @@ def run(args, ensure_extracted):
     frames_dir = os.path.join(out, "frames")
 
     for need, what in ((args.core, "Cubism core"), (args.framework, "framework (run setup)"), (args.shaders, "shaders")):
+        if spine and what != "Cubism core":
+            continue                                     # the render page loads the core script, nothing more
         if not os.path.exists(need):
             say("EXPORT FAIL missing %s: %s" % (what, need))
             return 2
@@ -75,6 +83,49 @@ def run(args, ensure_extracted):
     except Exception as e:                               # e.g. unity_l2d.NoModelError: a bundle with no model
         say("EXPORT FAIL %s: %s" % (type(e).__name__, e))
         return 2
+    if spine:
+        payload = l2d_viewer.spine_payload(args, key, mdir)
+        srep = payload.get("spine") or {}
+        anims = srep.get("animations") or {}
+        beh = payload.get("behaviour") or {}
+        motion = args.motion or (beh["idle"][0][0]["clip"] if beh.get("idle") else None)
+        if not motion or motion not in anims:
+            idle = [n for n in sorted(anims) if "stand" in n.lower() or "idle" in n.lower()] or sorted(anims)
+            motion = args.motion if args.motion in anims else (idle[0] if idle else None)
+        if not motion:
+            say("EXPORT FAIL no clip (animations: %s)" % ", ".join(sorted(anims)[:10]))
+            return 2
+        period = float(anims[motion])
+        applied, model3, warmup = [], None, 0.0
+        scene = {"background": not args.no_background, "logo": not args.no_logo, "effects": not args.no_effects}
+        say("PATCHES none (Spine)")
+    else:
+        r = _live2d_prelude(args, key, mdir)
+        if isinstance(r, int):
+            return r
+        motion, period, applied, model3, rep = r
+    want = args.seconds or 6.0
+    cycles = max(1, math.ceil(want / period - 1e-6))
+    frames = cycles * int(round(period * args.fps))   # whole clip periods in steps (render.html: N = round(period*fps))
+    if spine:
+        say("EXTRACT %s: Spine clip %s (%.3f s) x %d = %d frames at %d fps%s" % (
+            key, motion, period, cycles, frames, args.fps,
+            "; scene: " + ", ".join(k for k, v in scene.items() if v and (k == "background" or key.startswith("title/")))
+            if payload.get("scene") else ""))
+    else:
+        # whole periods, so frame 0 is clip time 0. This is the minimum: render.mjs goes on loop by loop until the
+        # physics repeats exactly (girl06/l2d08 needed 64 loops)
+        wp = getattr(args, "warmup_periods", 0) or WARMUP_PERIODS
+        warmup = period * max(wp, math.ceil(8.0 / period))
+        say("EXTRACT %s: %d motions, %d physics settings; idle clip %s (%.3f s) x %d = %d frames at %d fps"
+            % (key, len(rep["motions"]), rep["physicsSettings"], motion, period, cycles, frames, args.fps))
+    return _render_encode(args, key, name, out, frames_dir, motion, period, frames, warmup, applied, model3,
+                          {"kind": "spine", "key": key, "scene": scene,
+                           "opaque": bool(payload.get("scene")) and scene["background"]} if spine else {"kind": "live2d"})
+
+
+def _live2d_prelude(args, key, mdir):
+    """(motion, period, applied patches, model3, extract record) of a Live2D export, or an exit code."""
     import catalog
     import patching
     rep = patching.model_record(mdir)             # extract.json + the model's applied patches
@@ -89,16 +140,11 @@ def run(args, ensure_extracted):
     say("PATCHES " + (", ".join("%s v%d" % (p["id"], p["version"]) for p in applied) or "none")
         + (" (switch with: patches apply|revert %s <id>)" % key if rep.get("patches") else ""))
     period = float(rep["motions"][motion]["duration"])
-    want = args.seconds or 6.0
-    cycles = max(1, math.ceil(want / period - 1e-6))
-    frames = cycles * int(round(period * args.fps))   # whole clip periods in steps (render.html: N = round(period*fps))
-    # whole periods, so frame 0 is clip time 0. This is the minimum: render.mjs goes on loop by loop until the
-    # physics repeats exactly (girl06/l2d08 needed 64 loops)
-    wp = getattr(args, "warmup_periods", 0) or WARMUP_PERIODS
-    warmup = period * max(wp, math.ceil(8.0 / period))
-    say("EXTRACT %s: %d motions, %d physics settings; idle clip %s (%.3f s) x %d = %d frames at %d fps"
-        % (key, len(rep["motions"]), rep["physicsSettings"], motion, period, cycles, frames, args.fps))
+    return motion, period, applied, model3, rep
 
+
+def _render_encode(args, key, name, out, frames_dir, motion, period, frames, warmup, applied, model3, kind):
+    import l2d_viewer
     # private server (same handler as the viewer)
     class H(l2d_viewer.Handler):
         pass
@@ -111,9 +157,9 @@ def run(args, ensure_extracted):
     job = {"url": "http://127.0.0.1:%d" % port, "base": "/models/%s/" % key, "model3": model3,
            "motion": motion, "fps": args.fps, "frames": frames, "warmup": warmup,
            "warmupMaxLoops": getattr(args, "warmup_max_loops", 256), "maxSeconds": getattr(args, "max_seconds", 30),
-           "width": args.width, "height": args.height, "margin": 0.02,
+           "width": args.width, "height": args.height, "margin": 0 if kind.get("opaque") else 0.02,
            "hide": [h for h in args.hide.split(",") if h], "autoHide": not args.no_auto_hide,
-           "out": frames_dir, "playwright": find_playwright(args.node)}
+           "out": frames_dir, "playwright": find_playwright(args.node), **kind}
     jf = os.path.join(out, "job.json")
     json.dump(job, open(jf, "w"), indent=1)
     say("STAGE render")
@@ -163,7 +209,8 @@ def run(args, ensure_extracted):
 
     say("STAGE gates")
     g = subprocess.run([args.node, os.path.join(HERE, "gates.mjs"), "--frames", frames_dir, "--webm", webm,
-                        "--ffmpeg", args.ffmpeg, "--seam-max-diff", str(getattr(args, "seam_max_diff", 0) or 0)],
+                        "--ffmpeg", args.ffmpeg, "--seam-max-diff", str(getattr(args, "seam_max_diff", 0) or 0)]
+                       + (["--opaque"] if kind.get("opaque") else []),
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     try:
         gates = json.loads(g.stdout.strip().splitlines()[-1])
@@ -178,7 +225,7 @@ def run(args, ensure_extracted):
         say("GATE %-10s %s %s" % (gname, verdict, json.dumps(detail, ensure_ascii=False)))
     report = {"key": key, "webm": webm, "png": png, "motion": motion, "period": period, "cycles": cycles,
               "frames": frames, "fps": args.fps, "warmup": render.get("warmup", warmup),
-              "physicsPeriod": render.get("physicsPeriod"), "patches": applied, "model3": model3,
+              "physicsPeriod": render.get("physicsPeriod"), "patches": applied, "model3": model3, "kind": kind["kind"],
               "width": render["width"],
               "height": render["height"], "hidden": render["hidden"], "sceneryRule": render["sceneryRule"],
               "gates": gates["gates"], "pass": gates["pass"]}

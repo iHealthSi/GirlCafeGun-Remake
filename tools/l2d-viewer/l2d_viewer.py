@@ -438,8 +438,6 @@ def export_args(body):
     key = body.get("key")
     if not isinstance(key, str) or not catalog.valid_key(key):
         raise ValueError("bad model key")
-    if key_format(key) != "live2d":
-        raise ValueError("the loop video export is for Live2D models only")
     out = []
     for k, (lo, hi, typ) in EXPORT_LIMITS.items():
         v = body.get(k)
@@ -463,6 +461,9 @@ def export_args(body):
         out += ["--hide", ",".join(hide)]
     if body.get("keepScenery") is True:
         out += ["--no-auto-hide"]
+    for k, flag in (("background", "--no-background"), ("logo", "--no-logo"), ("effects", "--no-effects")):
+        if body.get(k) is False:
+            out.append(flag)
     return out
 
 
@@ -1003,6 +1004,9 @@ def main():
     s.add_argument("--hide", default="", help="comma list of drawable ids to hide (scenery)")
     s.add_argument("--no-auto-hide", action="store_true", help="keep drawables the scenery rule would hide")
     s.add_argument("--keep-frames", action="store_true")
+    s.add_argument("--no-background", action="store_true", help="Spine card or title: the girl alone, no scene")
+    s.add_argument("--no-logo", action="store_true", help="title: leave the logo out")
+    s.add_argument("--no-effects", action="store_true", help="title: leave the petals and light out")
     s.add_argument("--warmup-periods", type=int, default=8,
                    help="minimum clip periods of physics warm-up; the warm-up then goes on until the physics repeats")
     s.add_argument("--warmup-max-loops", type=int, default=256,

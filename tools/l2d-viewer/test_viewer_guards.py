@@ -42,6 +42,12 @@ class ExportArgs(unittest.TestCase):
         self.assertEqual(flags[0], "--hide")
         self.assertEqual(len(flags[1].split(",")), 900)
 
+    def test_spine_scene_flags(self):
+        # Spine models, cards and titles export too; their scene parts are switched off one by one
+        self.assertEqual(l2d_viewer.export_args({"key": "title/sky", "background": True, "logo": False, "effects": False}),
+                         ["--no-logo", "--no-effects"])
+        self.assertEqual(l2d_viewer.export_args({"key": "girl04/2da3022", "background": False}), ["--no-background"])
+
     def test_defaults_left_out(self):
         self.assertEqual(l2d_viewer.export_args({"key": "girl04/l2d8001", "seconds": 0, "width": None}), [])
 
