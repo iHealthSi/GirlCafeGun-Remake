@@ -9,6 +9,7 @@
 //               default (every RGBA value equal); --seam-max-diff N allows values to differ by up to N
 //   margin      the drawing never touches the frame edge (nothing cut off)
 //   background  the background is exactly transparent (alpha 0) over a real share of the frame
+//   (--opaque: a Spine card or title scene fills the frame; margin and background are then only reported)
 //   tearing     INFO only, not a gate: frames with more large detached pieces than the frame with the fewest
 //               (alpha > 32). It cannot tell a torn strand from a design part that leaves the body
 //   motion      the loop moves (frames differ), so it is not a still
@@ -140,8 +141,9 @@ gate("seam", first && last && maxd <= seamMax, { maxDiff: maxd, allowedMaxDiff: 
   meanDiff: +mean.toFixed(4), valuesOver8: big });
 
 const mg = Math.min(minX, minY, W - 1 - maxX, H - 1 - maxY);
-gate("margin", maxX >= 0 && mg >= 2, { minMarginPx: mg, box: [minX, minY, maxX, maxY] });
-gate("background", zeroMin >= 0.2, { minTransparentShare: +zeroMin.toFixed(3) });
+const OPAQUE = process.argv.includes("--opaque");
+(OPAQUE ? info : gate)("margin", ...(OPAQUE ? [] : [maxX >= 0 && mg >= 2]), { minMarginPx: mg, box: [minX, minY, maxX, maxY] });
+(OPAQUE ? info : gate)("background", ...(OPAQUE ? [] : [zeroMin >= 0.2]), { minTransparentShare: +zeroMin.toFixed(3) });
 
 // A torn strand of hair is a big piece floating free (the broken earlier render had a 12,400 px islet at 1712 px
 // wide, from the scrambled moc3, which unity_l2d.py now unscrambles). Only detached pieces of at least 0.1 % of
@@ -184,7 +186,7 @@ if (webm) {
   const tags = Object.fromEntries(Object.entries(st.tags || {}).map(([k, v]) => [k.toLowerCase(), v]));
   const alpha = String(tags.alpha_mode) === "1";
   gate("webm", st.codec_name === "vp9" && alpha && st.width === W && st.height === H && Number(st.nb_read_frames) === N
-    && decoded === N && zRatio >= 0.5 && drift <= SHARE_DRIFT_MAX,
+    && decoded === N && (OPAQUE || zRatio >= 0.5) && drift <= SHARE_DRIFT_MAX,
     { codec: st.codec_name, alphaMode: alpha, width: st.width, height: st.height, frames: Number(st.nb_read_frames),
       decodedFrames: decoded, decodedMinTransparentShare: +zMin.toFixed(3),
       minTransparentKept: +zRatio.toFixed(3), maxSolidShareDrift: +drift.toFixed(4),

@@ -1,9 +1,9 @@
-// Renders a Live2D idle loop to PNG frames with a fixed time step, in headless Microsoft Edge (Playwright).
+// Renders a Live2D or Spine idle loop to PNG frames with a fixed time step, in headless Microsoft Edge (Playwright).
 // Called by export.py; the viewer server must already serve /web, /fw, /core, /shaders and /models.
 //
 //   node tools/l2d-viewer/render.mjs --job job.json
 //
-// job.json: {url, base, model3, motion, fps, frames, warmup (minimum, s), warmupMaxLoops, maxSeconds, width, height,
+// job.json: {kind: "live2d"|"spine", key (spine), scene (spine: {background, logo, effects}), url, base, model3, motion, fps, frames, warmup (minimum, s), warmupMaxLoops, maxSeconds, width, height,
 //            hide: [ids], autoHide: bool, margin, out, playwright}
 // Writes <out>/f_00000.png .. f_<frames>.png (one extra frame for the seam check), <out>/render.json.
 // Every number printed comes from the page; nothing is tuned per model.
@@ -32,7 +32,9 @@ async function openPage(browser, w, h) {
   page.on("response", (r) => { if (r.status() >= 400 && !r.url().endsWith("favicon.ico")) errors.push("HTTP " + r.status() + " " + r.url()); });
   await page.goto(job.url + "/web/render.html");
   await page.waitForFunction(() => window.__ready === true, null, { timeout: 30000 });
-  const info = await page.evaluate(([b, m, w, h]) => window.__r.load(b, m, w, h), [job.base, job.model3, w, h]);
+  const info = job.kind === "spine"
+    ? await page.evaluate(([k, w, h, o]) => window.__r.loadSpine(k, w, h, o), [job.key, w, h, job.scene || {}])
+    : await page.evaluate(([b, m, w, h]) => window.__r.load(b, m, w, h), [job.base, job.model3, w, h]);
   return { page, info, errors };
 }
 
@@ -52,6 +54,13 @@ async function prepare(page, info) {
   const ok = await page.evaluate(([m, fps]) => window.__r.setClip(m, fps), [job.motion, job.fps]);
   if (!ok) throw new Error("no motion " + job.motion);
   const dt = 1 / job.fps;
+  if (job.kind === "spine") {
+    // a Spine clip is an exact loop; particles restart every video length, and warm up for whole video lengths
+    // longer than their oldest particle lives, so frame 0 is clip time 0 and the state of frame `frames` again
+    const warm = info.particles ? (Math.ceil((info.particleWarmup * job.fps) / job.frames) + 1) * job.frames : 0;
+    await page.evaluate(([f, n]) => { window.__r.particlePeriod(f); return window.__r.tick(n); }, [job.frames, warm]);
+    return { hide, auto, warm };
+  }
   await page.evaluate((n) => window.__r.tick(n), Math.round(job.warmup * job.fps));
   return { hide, auto };
 }
@@ -68,7 +77,7 @@ try {
   // warm-up goes on loop by loop until the state repeats (cap job.warmupMaxLoops), pass B warms up as long, and the
   // video holds a whole number of cycles, so its last frame meets its first. 0 = no repeat within the cap.
   const MAX_P = 16;
-  const search = await A.page.evaluate(([maxLoops, maxP]) => {
+  const search = job.kind === "spine" ? { loops: 0, period: 1 } : await A.page.evaluate(([maxLoops, maxP]) => {
     const N = window.__r.N, snap = () => Array.from(window.__model.core.parameters.values);
     const hist = [snap()];
     for (let k = 1; k <= maxLoops; k++) {
@@ -139,7 +148,7 @@ try {
   }
   if (B.errors.length) throw new Error("page errors: " + B.errors.join(" | "));
   const info = { width: W, height: H, fps: job.fps, frames, physicsPeriod, loopSteps, settleLoops,
-                 warmup: job.warmup + settleLoops * loopSteps / job.fps, motion: job.motion,
+                 warmup: job.kind === "spine" ? (prepA.warm || 0) / job.fps : job.warmup + settleLoops * loopSteps / job.fps, motion: job.motion,
                  view, content: box, hidden: prepA.hide, sceneryRule: prepA.auto, params: B.info.params,
                  drawables: B.info.drawables, repairs: B.info.repairs, seconds: (Date.now() - t0) / 1000 };
   fs.writeFileSync(path.join(job.out, "render.json"), JSON.stringify(info, null, 1));

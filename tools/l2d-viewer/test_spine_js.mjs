@@ -1,6 +1,8 @@
 // Checks of the page's Spine player (web/spine.js) on small hand-made skeletons, with the values the Spine 3.8 JSON
 // format defines. Run: node tools/l2d-viewer/test_spine_js.mjs   (test_spine.py runs it too). Last line: SPINE JS OK.
 import { parseAtlas, SkeletonData, Skeleton, Animation, computeWorldVertices } from "./web/spine.js";
+import { evalCurve, evalGradient, ParticleSystem } from "./web/particles.js";
+import { evalRigCurve } from "./web/rig-model.js";
 
 let failed = 0;
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
@@ -116,6 +118,38 @@ function skeleton(json) { return new Skeleton(new SkeletonData(json, atlas)); }
   const r = s.slots[0].attachment;
   // the original image's top-left corner of a region packed turned lands at the packed rect's bottom-left (u, v2)
   check("rotated region: image top-left at the page's (u, v2)", near(r.uvs[2], tu.u) && near(r.uvs[3], tu.v2));
+}
+
+{ // particles.js: curves, gradients, emission, limit velocity
+  check("curve constant", evalCurve({ m: 0, s: 2, n: 5 }, 0.5, 0.3) === 2);
+  check("curve random between constants", near(evalCurve({ m: 3, s: 10, n: 2 }, 0, 0.25), 4));
+  const lin = { m: 1, s: 2, n: 0, c: [[0, 0, 1, 1], [1, 1, 1, 1]] };
+  check("curve hermite with straight slopes is linear", near(evalCurve(lin, 0.3, 0), 0.6), evalCurve(lin, 0.3, 0));
+  const g = { m: 1, a: [1, 1, 1, 1], b: [1, 1, 1, 1], g: { c: [[0, 1, 0, 0], [1, 0, 0, 1]], a: [[0, 0], [0.5, 1], [1, 0]], fixed: false } };
+  const c = evalGradient(g, 0.25, 0);
+  check("gradient colour and alpha keys", near(c[0], 0.75) && near(c[2], 0.25) && near(c[3], 0.5), c);
+  const C = (s) => ({ m: 0, s, n: s });
+  const def = { name: "t", group: "front", pos: [0, 0, 0], rot: [0, 0, 0, 1], scale: [1, 1, 1], ownScale: [1, 1, 1], scaling: 0,
+    duration: 1, loop: true, prewarm: false, speed: 1, init: { life: C(5), speed: C(10), size: C(1), sizeY: C(1), size3D: false,
+      rot: C(0), flip: 0, color: { m: 0, a: [1, 1, 1, 1], b: [1, 1, 1, 1] }, gravity: C(0), max: 1000 },
+    shape: { on: true, type: 5, angle: 0, radius: 1, thick: 1, arc: 360, length: 0, pos: [0, 0, 0], rot: [0, 0, 0], scale: [0, 0, 0], randDir: 0, sphDir: 0 },
+    rate: C(4), bursts: [{ t: 0, n: C(3), cycles: 1, every: 0.01, p: 1 }], render: { mode: 0, tint: [1, 1, 1, 1], blend: "alpha" },
+    mods: { limit: { mag: C(2), dampen: 1, sep: false } } };
+  const ps = new ParticleSystem(def, 72, null, 1);
+  ps.update(1.95);
+  check("rate 4/s for 1.95 s plus a burst of 3 each second", ps.parts.length >= 13 && ps.parts.length <= 14, ps.parts.length);
+  const sp = Math.hypot(...ps.parts[0].v);
+  check("limit velocity with dampen 1 holds the limit", near(sp, 2), sp);
+  const z = ps.parts.map((p) => p.p[2]);
+  check("box shape emits along +Z", z.every((v) => v > 0));
+}
+
+{ // rig-model.js: Unity streamed curves (cubic per key in the time since the key), constants
+  const c = { k: [[-3.4e38, 0, 0, 0, 1], [0, 0, 0, 2, 1], [1, 0, 0, 0, 3]] };
+  check("rig curve: key before the start holds its value", near(evalRigCurve(c, -0.5), 1));
+  check("rig curve: cubic from the key time", near(evalRigCurve(c, 0.25), 1.5));
+  check("rig curve: last key", near(evalRigCurve(c, 1.5), 3));
+  check("rig curve: constant", evalRigCurve({ v: 7 }, 3) === 7);
 }
 
 console.log(failed ? "SPINE JS FAIL " + failed : "SPINE JS OK");

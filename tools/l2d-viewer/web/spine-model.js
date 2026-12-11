@@ -1,6 +1,7 @@
 // A Spine model (or a title screen: pictures + a Spine model) with the members the page uses on a Live2D model:
 // play, update, draw, bounds, motions, hidden layers, release. Layers are the skeleton's slots.
 import { parseAtlas, SkeletonData, Skeleton, Animation, Renderer, loadTexture, computeWorldVertices } from "/web/spine.js";
+import { ParticleScene } from "/web/particles.js";
 
 const renderers = new WeakMap();
 const QUAD_UV = new Float32Array([0, 1, 0, 0, 1, 0, 1, 1]), QUAD_IDX = new Uint16Array([0, 1, 2, 2, 3, 0]);
@@ -21,9 +22,14 @@ export class SpineModel {
         for (const im of list || []) {
           const t = await loadTexture(gl, im.url);
           m.textures.push(t.tex);
-          m.images.push({ ...im, layer, tex: t.tex });
+          m.images.push({ ...im, logo: im.layer === "logo", layer, tex: t.tex });
         }
       }
+    }
+    m.particles = null;
+    if (m.scene && m.scene.particlesUrl) {       // the Sky title's petals and light (particles.js)
+      const u = m.scene.particlesUrl;
+      try { m.particles = await ParticleScene.load(gl, u, u.slice(0, u.lastIndexOf("/") + 1)); } catch (e) { m.particles = null; }
     }
     m.motions = {};
     m.motionMeta = {};
@@ -74,6 +80,7 @@ export class SpineModel {
   }
 
   update(dt) {
+    if (this.particles && this.showEffects !== false) this.particles.update(dt);
     if (this.cur) this.cur.t += dt;
     if (this.prev) { this.prev.t += dt; this.prev.mixT += dt; if (this.prev.mixT >= this.prev.mixDur) this.prev = null; }
     this.pose();
@@ -92,6 +99,16 @@ export class SpineModel {
     if (this.prev) this.prev.anim.apply(s, at(this.prev), 1);
     if (this.cur) this.cur.anim.apply(s, at(this.cur), this.prev ? Math.min(1, this.prev.mixT / this.prev.mixDur) : 1);
     s.updateWorld();
+  }
+
+  // exact clip clock for the loop export (render.html): the pose of clip time t, the particles one step of dt on
+  stepClip(name, t, dt) {
+    const anim = this.motions[name];
+    if (!anim) return;
+    this.cur = { anim, t, loop: true };
+    this.prev = null;
+    if (this.particles && this.showEffects !== false) this.particles.update(dt);
+    this.pose();
   }
 
   snapshot() { return { cur: this.cur && { ...this.cur }, prev: this.prev && { ...this.prev } }; }
@@ -127,7 +144,7 @@ export class SpineModel {
 
   // the box of the whole current animation (sampled 12 times), not of one frame: some animations grow from a dot
   bounds(skip) {
-    if (this.scene) { const [w, h] = this.scene.frame; return { x0: -w / 2, x1: w / 2, y0: -h / 2, y1: h / 2 }; }
+    if (this.scene && this.showBackground !== false) { const [w, h] = this.scene.frame; return { x0: -w / 2, x1: w / 2, y0: -h / 2, y1: h / 2 }; }
     if (!this.cur || !(this.cur.anim.duration > 0)) return this.frameBounds(skip);
     const keep = this.snapshot(), d = this.cur.anim.duration;
     let box = null;
@@ -164,7 +181,8 @@ export class SpineModel {
   draw(view, w, h) {
     const r = this.r, gl = this.gl;
     r.begin(view, w, h);
-    if (this.scene) {                  // a title screen shows what the phone screen shows: crop to the frame
+    // with its background, a title or a card shows what the screen shows: crop to the frame
+    if (this.scene && this.showBackground !== false) {
       const [fw, fh] = this.scene.frame;
       const X = (x) => ((x - view.x0) / (view.x1 - view.x0)) * w, Y = (y) => ((y - view.y0) / (view.y1 - view.y0)) * h;
       const x0 = Math.max(0, Math.floor(X(-fw / 2))), y0 = Math.max(0, Math.floor(Y(-fh / 2)));
@@ -174,6 +192,8 @@ export class SpineModel {
     }
     const showBack = this.showBackground !== false, showLogo = this.showLogo !== false;
     if (showBack) for (const im of this.images) if (im.layer === "back") this.drawImage(im);
+    const fx = this.particles && this.showEffects !== false;
+    if (fx) this.particles.draw(r, "back");
     const s = this.skel;
     if (s) {
       let clip = null;
@@ -200,7 +220,8 @@ export class SpineModel {
       }
       if (clip) r.clipEnd();
     }
-    if (showLogo) for (const im of this.images) if (im.layer === "front") this.drawImage(im);
+    if (fx) this.particles.draw(r, "front");
+    for (const im of this.images) if (im.layer === "front" && (im.logo ? showLogo : showBack)) this.drawImage(im);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.disable(gl.SCISSOR_TEST);
     gl.bindVertexArray(null);          // the Live2D renderer sets attributes without a vertex array of its own
@@ -209,5 +230,6 @@ export class SpineModel {
   release() {
     for (const t of this.textures) this.gl.deleteTexture(t);
     this.textures = [];
+    if (this.particles) { this.particles.release(this.gl); this.particles = null; }
   }
 }

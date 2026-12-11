@@ -155,9 +155,23 @@ def model_keys(args):
 
 
 def key_format(key):
-    """live2d, spine or title."""
+    """live2d, spine, title or rig (a Unity sprite rig, unity_rig.py)."""
     import spine_catalog
+    if spine_catalog.is_rig_key(key):
+        return "rig"
     return "title" if spine_catalog.is_title_key(key) else "spine" if spine_catalog.is_spine_key(key) else "live2d"
+
+
+def rig_current(out, bundle):
+    """True when out holds this rig extractor version's output of the current bundle."""
+    import unity_rig
+    try:
+        with open(os.path.join(out, "extract.json"), encoding="utf-8") as f:
+            rep = json.load(f)
+        return rep.get("extractorVersion") == unity_rig.VERSION and rep.get("type") == "rig" \
+            and os.path.getmtime(os.path.join(out, "extract.json")) >= os.path.getmtime(bundle)
+    except (OSError, ValueError):
+        return False
 
 
 def spine_current(out, bundle):
@@ -211,6 +225,10 @@ def is_current(args, key, choices=None):
     patches applied (patching.in_sync)."""
     out = model_dir(args, key)
     fmt = key_format(key)
+    if fmt == "rig":
+        import spine_catalog
+        bundle = spine_catalog.picture_bundle(bundle_roots(args), spine_catalog.RIGS[key])
+        return bool(bundle) and rig_current(out, bundle)
     if fmt == "spine":
         import spine_catalog
         bundle = spine_catalog.bundle_path(bundle_roots(args), key)
@@ -328,6 +346,24 @@ def ensure_spine(args, key, fmt, force=False):
     import spine_catalog
     import unity_spine
     out = model_dir(args, key)
+    if fmt == "rig":
+        import unity_rig
+        bundle = spine_catalog.picture_bundle(bundle_roots(args), spine_catalog.RIGS[key])
+        if not bundle:
+            raise FileNotFoundError("no rig bundle %s in %s" % (key, bundle_roots(args)))
+        with _extract_lock, _cache_lock(out):
+            if force or not rig_current(out, bundle):
+                tmp = out + ".tmp"
+                shutil.rmtree(tmp, ignore_errors=True)
+                try:
+                    unity_rig.extract(bundle, tmp)
+                except BaseException:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    raise
+                shutil.rmtree(out, ignore_errors=True)
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                os.replace(tmp, out)
+        return out
     if fmt == "title":
         sk = title_spine(key)
         if sk:
@@ -351,6 +387,15 @@ def ensure_spine(args, key, fmt, force=False):
             shutil.rmtree(out, ignore_errors=True)
             os.makedirs(os.path.dirname(out), exist_ok=True)
             os.replace(tmp, out)
+        # an animated card's background scene (spine_catalog.extract_card_scene); "card.none" = no background
+        card = os.path.join(out, "card.json")
+        try:
+            current = load_json(card).get("version") == spine_catalog.CARD_VERSION
+        except (OSError, ValueError):
+            current = False
+        if not current and not os.path.isfile(os.path.join(out, "card.none")):
+            if spine_catalog.extract_card_scene(bundle_roots(args), key, out) is None:
+                open(os.path.join(out, "card.none"), "w").close()
     return out
 
 
@@ -363,10 +408,15 @@ def spine_payload(args, key, d):
     """GET /api/model of a Spine model or a title screen: the files the page's Spine player loads. A title names
     the Spine model of its girls (base, skeleton, atlas) and its pictures."""
     rep = load_json(os.path.join(d, "extract.json"))
+    if rep.get("type") == "rig":              # a Unity sprite rig: web/rig-model.js loads rig.json
+        return {"key": key, "format": "rig", "base": "/models/" + key + "/", "extract": rep,
+                "spine": {"animations": rep["animations"]}, "behaviour": spine_behaviour(sorted(rep["animations"]))}
     if rep.get("type") == "title":
         scene = rep["scene"]
         for im in scene["back"] + scene["front"]:
             im["url"] = "/models/" + key + "/" + im["file"]
+        if scene.get("particles"):
+            scene["particlesUrl"] = "/models/" + key + "/" + scene["particles"]
         sp = scene.get("spine")
         out = {"key": key, "format": "title", "extract": rep, "scene": scene}
         if sp:
@@ -379,8 +429,14 @@ def spine_payload(args, key, d):
         return out
     names = sorted(rep["animations"])
     first = [n for n in names if re.search(r"stand|idle", n, re.I)] or names[:1]
-    return {"key": key, "format": "spine", "base": "/models/" + key + "/", "spine": rep, "extract": rep,
-            "behaviour": spine_behaviour(first[:1])}
+    out = {"key": key, "format": "spine", "base": "/models/" + key + "/", "spine": rep, "extract": rep,
+           "behaviour": spine_behaviour(first[:1])}
+    if os.path.isfile(os.path.join(d, "card.json")):          # an animated card: its background and place
+        scene = load_json(os.path.join(d, "card.json"))
+        for im in scene["back"] + scene["front"]:
+            im["url"] = "/models/" + key + "/" + im["file"]
+        out["scene"] = scene
+    return out
 
 
 def spine_behaviour(idle):
@@ -421,8 +477,6 @@ def export_args(body):
     key = body.get("key")
     if not isinstance(key, str) or not catalog.valid_key(key):
         raise ValueError("bad model key")
-    if key_format(key) != "live2d":
-        raise ValueError("the loop video export is for Live2D models only")
     out = []
     for k, (lo, hi, typ) in EXPORT_LIMITS.items():
         v = body.get(k)
@@ -446,6 +500,9 @@ def export_args(body):
         out += ["--hide", ",".join(hide)]
     if body.get("keepScenery") is True:
         out += ["--no-auto-hide"]
+    for k, flag in (("background", "--no-background"), ("logo", "--no-logo"), ("effects", "--no-effects")):
+        if body.get(k) is False:
+            out.append(flag)
     return out
 
 
@@ -986,6 +1043,9 @@ def main():
     s.add_argument("--hide", default="", help="comma list of drawable ids to hide (scenery)")
     s.add_argument("--no-auto-hide", action="store_true", help="keep drawables the scenery rule would hide")
     s.add_argument("--keep-frames", action="store_true")
+    s.add_argument("--no-background", action="store_true", help="Spine card or title: the girl alone, no scene")
+    s.add_argument("--no-logo", action="store_true", help="title: leave the logo out")
+    s.add_argument("--no-effects", action="store_true", help="title: leave the petals and light out")
     s.add_argument("--warmup-periods", type=int, default=8,
                    help="minimum clip periods of physics warm-up; the warm-up then goes on until the physics repeats")
     s.add_argument("--warmup-max-loops", type=int, default=256,

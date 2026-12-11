@@ -31,6 +31,13 @@ def write_table(path, header, rows, types=None):
 
 
 class Keys(unittest.TestCase):
+    def test_rig_keys(self):
+        import l2d_viewer
+        self.assertEqual(l2d_viewer.key_format("girl14/2da3008"), "rig")
+        self.assertEqual(l2d_viewer.key_format("title/oldlogin"), "rig")
+        self.assertEqual(l2d_viewer.key_format("girl14/2da01"), "spine")
+        self.assertFalse(spine_catalog.is_spine_key("girl03/2da3022"))
+
     def test_spine_and_title_keys(self):
         for k in ("girl01/2da5001", "girl1002/2da01", "girl1001/2daqiqiu", "title/snow", "girl04/l2d01"):
             self.assertTrue(catalog.valid_key(k), k)
@@ -148,6 +155,57 @@ class RealData(unittest.TestCase):
         bg = sc["back"][0]
         self.assertTrue(bg["w"] >= 1560 and bg["h"] >= 720)          # the picture covers the screen
         self.assertTrue(os.path.isfile(os.path.join(self.out, "logo.png")))
+
+    def test_sprite_rig(self):
+        import unity_rig
+        rep = unity_rig.extract(os.path.join(DATA, "2danimation", "girl14_2da3008.u"), self.out)
+        self.assertEqual((rep["type"], rep["renderers"], rep["skinned"], rep["animators"]), ("rig", 36, 34, 1))
+        with open(os.path.join(self.out, "rig.json"), encoding="utf-8") as f:
+            rig = json.load(f)
+        self.assertEqual(rig["clips"][0]["duration"], 2.0)
+        self.assertTrue(all(t >= 0 for t in rig["animators"][0]["targets"]))
+        sp = rig["sprites"][0]
+        uv = sp["uv"]
+        self.assertTrue(all(0 <= u <= 1 for u in uv) and max(uv) > 0)      # made from the positions (no uv stream)
+        self.assertEqual(len(sp["w"]), 2 * len(sp["v"]))                  # 4 weights per vertex (x, y each)
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "page-0.png")))
+        with self.assertRaises(unity_rig.NotRig):
+            unity_rig.extract(os.path.join(DATA, "2danimation", "girl1002_2da01.u"), os.path.join(self.out, "no"))
+
+    def test_sky_particles(self):
+        import unity_particles
+        rep = unity_particles.extract(DATA, "ui/ui_login_prefab.u", "eftParent4", self.out)
+        names = [s["name"] for s in rep["systems"]]
+        self.assertEqual(len(names), 26)
+        self.assertEqual(sum(n.startswith("yinghua_big") for n in names), 9)      # the cherry petals
+        petal = next(s for s in rep["systems"] if s["name"] == "yinghua_big (8)")
+        self.assertEqual(petal["scaling"], 2)
+        self.assertAlmostEqual(petal["mods"]["limit"]["mag"]["s"], 2.0)
+        self.assertEqual(petal["render"]["blend"], "add")
+        for s in rep["systems"]:
+            self.assertTrue(os.path.isfile(os.path.join(self.out, s["render"]["tex"])))
+        self.assertEqual({s["group"] for s in rep["systems"]}, {"front", "back"})
+
+    def test_card_pictures(self):
+        one = spine_catalog.card_pictures(DATA, "girl01/2da3005")
+        self.assertEqual([(p[0], p[5]) for p in one], [("l2dbg/bg_l2d_girl013005_png.u", False)])
+        self.assertEqual(one[0][3:5], (1080.0, 1920.0))
+        # the room behind, the props over the Spine (Top, Canvas sorting order 15)
+        two = spine_catalog.card_pictures(DATA, "girl04/2da3022")
+        self.assertEqual([(p[0], p[5]) for p in two], [("l2dbg/bg_l2d_girl0430222_png.u", False),
+                                                       ("l2dbg/bg_l2d_girl0430221_png.u", True)])
+        # over pictures by sorting order: the boy on the bicycle (5) under the chain guard (9), which is a small one
+        three = spine_catalog.card_pictures(DATA, "girl09/2da3022")
+        self.assertEqual([p[6] for p in three], [0, 5, 9])
+        self.assertLess(three[2][3], 1080)
+        self.assertEqual(spine_catalog.card_pictures(DATA, "girl1002/2da01"), [])
+
+    def test_card_layout(self):
+        x, y, s, src = spine_catalog.card_layout("girl08/2da3022", 1900)
+        self.assertTrue(src.startswith("measured"))
+        self.assertAlmostEqual(s, 1.0, delta=0.05)
+        self.assertEqual(spine_catalog.card_layout("girl99/2da3999", 1000), (0.0, 0.0, spine_catalog.HALF_BOARD, "rule [INFER]"))
+        self.assertEqual(spine_catalog.card_layout("girl99/2da3999", 1800)[2], 1.0)
 
 
 if __name__ == "__main__":

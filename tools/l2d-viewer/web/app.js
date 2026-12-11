@@ -1,6 +1,7 @@
 // GCG Live2D viewer page: catalog, the model as the game plays it, saving and export.
 import { L2DModel } from "/web/runtime.js";
 import { SpineModel } from "/web/spine-model.js";
+import { RigModel } from "/web/rig-model.js";
 
 const $ = (s) => document.querySelector(s);
 const state = { catalog: null, key: null, model: null, info: null, view: null, fit: null, mode: "game",
@@ -24,7 +25,7 @@ async function loadCatalog() {
 }
 
 function badge(m) {
-  const spine = m.format === "spine" ? '<span class="badge sp">Spine</span>' : "";
+  const spine = m.format === "spine" ? '<span class="badge sp">Spine</span>' : m.format === "rig" ? '<span class="badge sp">Sprites</span>' : "";
   if (m.kind === "Live2D card") return '<span class="badge l2d">Live2D card</span>';
   if (m.kind === "Animated card") return '<span class="badge l2d">Animated card</span>' + spine;
   if (m.kind === "Dress-up skin") return '<span class="badge skin">Dress-up</span>' + spine;
@@ -95,7 +96,8 @@ async function openModel(key, keepLayers = false) {
   // info.model3 is the composed model file: the game's files plus the model's applied patches (patching.py)
   let model;
   try {
-    model = info.format === "spine" || info.format === "title" ? await SpineModel.load(gl, info)
+    model = info.format === "rig" ? await RigModel.load(gl, info)
+      : info.format === "spine" || info.format === "title" ? await SpineModel.load(gl, info)
       : await L2DModel.load(gl, info.base, info.model3, "/shaders/");
   } catch (e) {
     if (state.key === key) $("#empty").textContent = "Error loading " + key + ": " + (e && e.message || e);
@@ -127,8 +129,10 @@ async function openModel(key, keepLayers = false) {
   state.scenery = model.drawableBoxes().filter((b) => Math.max(Math.abs(b.x0), Math.abs(b.x1), Math.abs(b.y0), Math.abs(b.y1)) > lim).map((b) => b.i);
   document.body.classList.toggle("spine", isSpine(model));
   document.body.classList.toggle("titlescene", !!model.scene);
+  document.body.classList.toggle("haslogo", !!(model.images && model.images.some((im) => im.logo)));
+  document.body.classList.toggle("hasfx", !!model.particles);
   // a patch switch reloads the same model with other textures or clips: the drawable ids stay, so the layer choices do
-  state.userHidden = keep ? keep.hidden : new Set();
+  state.userHidden = keep ? keep.hidden : new Set(model.defaultHidden || []);
   state.highlight = null;
   state.layerOpen = keep ? keep.open : new Set();
   buildLayers();
@@ -137,7 +141,7 @@ async function openModel(key, keepLayers = false) {
   const bor = info.extract && info.extract.borrowed;
   const donor = bor && state.catalog.models.find((m) => m.key === bor.from);
   const borLine = bor ? ` · clips of ${esc(donor ? donor.name : bor.from)} (${esc(bor.from.split("/")[1])})` : "";
-  const spLine = info.spine ? ` · Spine ${esc(info.spine.spine)}` : "";
+  const spLine = info.format === "rig" ? ` · Unity sprite rig (${info.extract.renderers} sprites, ${info.extract.animators} animators)` : info.spine ? ` · Spine ${esc(info.spine.spine)}` : "";
   $("#info").innerHTML = `<h2>${esc(meta.name)}</h2><div>${esc(meta.girlName)} · ${meta.key}${meta.card ? " · card " + meta.card : ""}${meta.kind ? " · " + esc(meta.kind) : ""}${borLine}${spLine}</div>`;
   $("#drivingRow").style.display = state.beh.idleR && state.beh.idleR.length ? "" : "none";
   renderPatches((info.extract && info.extract.patches) || []);
@@ -555,14 +559,13 @@ function applyOptions() {
   if (!m) return;
   m.physicsOn = $("#optPhysics").checked;
   m.hidden = new Set([...($("#optScenery").checked ? [] : state.scenery), ...state.userHidden]);
-  if (isSpine(m)) { m.showBackground = $("#optTitleBg").checked; m.showLogo = $("#optTitleLogo").checked; }
-  $("#btnExport").disabled = isSpine(m);
-  $("#btnExport").title = isSpine(m) ? "The loop video export is for Live2D models only" : "";
+  if (isSpine(m)) { m.showBackground = $("#optTitleBg").checked; m.showLogo = $("#optTitleLogo").checked; m.showEffects = $("#optTitleFx").checked; }
   const bg = $("#optBg").value;
   stage.classList.toggle("checker", bg === "checker");
   stage.style.background = bg === "checker" ? "" : bg;
 }
-for (const id of ["#optPhysics", "#optScenery", "#optBg", "#optTitleBg", "#optTitleLogo"]) $(id).onchange = applyOptions;
+for (const id of ["#optPhysics", "#optScenery", "#optBg", "#optTitleBg", "#optTitleLogo", "#optTitleFx"]) $(id).onchange = applyOptions;
+$("#optTitleBg").addEventListener("change", fitView);      // the frame of a title or card, or the model alone
 $("#optDriving").onchange = () => { state.idleIdx = 0; if (state.mode === "game") { state.next = null; startIdle(); } };
 $("#optScenery").addEventListener("change", fitView);
 document.querySelectorAll("#mode button").forEach((b) => b.onclick = () => {
@@ -625,15 +628,19 @@ $("#btnExport").onclick = async () => {
   const body = { key: state.key, seconds: Number($("#expSec").value), height: Number($("#expH").value) };
   if (state.mode === "clip" && state.cur) body.motion = state.cur;
   if ($("#optScenery").checked) body.keepScenery = true;
-  if (state.userHidden.size) body.hide = [...state.userHidden].map((i) => state.model.drawableIds[i]);   // Layers panel
+  const ids = isSpine(state.model) ? state.model.slotIds : state.model.drawableIds;
+  if (state.userHidden.size) body.hide = [...state.userHidden].map((i) => ids[i]);   // Layers panel
+  if (isSpine(state.model)) {
+    body.background = $("#optTitleBg").checked; body.logo = $("#optTitleLogo").checked; body.effects = $("#optTitleFx").checked;
+  }
   const job = await (await fetch("/api/export", { method: "POST", body: JSON.stringify(body) })).json();
   if (job.error) { box.className = "bad"; setBar(100, "Export not started", job.error); finish(); return; }
   // stages: setup 0-3 %, measure and warm-up 3-20 % (length unknown: moving bar), frames 20-80 %, encode 80-95 %, checks 95-100 %
   const progress = (log) => {
     const L = log.split("\n"); let pct = 2, stage = "Preparing model", sub = "", wait = true, m;
     for (const l of L) {
-      if (l.startsWith("EXTRACT")) { pct = 3; stage = "Measuring and warming up hair physics"; sub = l.replace(/^EXTRACT /, ""); wait = true; }
-      else if (l.startsWith("STAGE render")) { pct = 3; stage = "Measuring and warming up hair physics"; wait = true; }
+      if (l.startsWith("EXTRACT")) { pct = 3; stage = "Measuring and warming up"; sub = l.replace(/^EXTRACT /, ""); wait = true; }
+      else if (l.startsWith("STAGE render")) { pct = 3; stage = "Measuring and warming up"; wait = true; }
       else if ((m = /^FRAME (\d+)\/(\d+)/.exec(l))) { const f = +m[1] / +m[2]; pct = 20 + 60 * f; stage = "Rendering frames"; sub = m[1] + " of " + m[2] + " frames"; wait = false; }
       else if (l.startsWith("RENDER OK")) { pct = 80; stage = "Encoding video"; sub = ""; wait = true; }
       else if ((m = /^ENCODING (\d+)\/(\d+)/.exec(l))) { pct = 80 + 15 * Math.min(1, +m[1] / +m[2]); stage = "Encoding video"; sub = m[1] + " of " + m[2] + " frames"; wait = false; }

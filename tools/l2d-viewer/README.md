@@ -2,8 +2,9 @@
 
 A local page that shows every Live2D model of Girl Cafe Gun the way the game plays it: the idle sequence, the touch
 reactions, look-at and hair physics. It also saves a model as standard Cubism files and exports a seamless loop
-video with a transparent background. It also plays the game's Spine animations (dress-up skins, animated cards, the
-title girls) and shows the four title screens as the phone shows them.
+video with a transparent background. It also plays the game's Spine animations (dress-up skins, animated cards with
+their backgrounds, the title girls), the four Unity sprite-rig animations, and shows the four title screens as the
+phone shows them, with the Sky title's cherry petals and light.
 
 This folder holds code only. It reads the game data you already have; no game picture, model or table is in the
 repository.
@@ -35,7 +36,7 @@ Other commands (same `--data` and `--apk`):
 | `prepare [--force] [--clear]` | unpacks every model once (about 8 min for 343 models), so the page opens each one at once |
 | `list [--girl 04] [--find TEXT]` | the catalog, one model per line: key, girl, model name, kind |
 | `extract girl04/l2d8001 [--out DIR] [--no-patches]` | standard Cubism files: model3, moc3, physics3, motion3 per clip, textures (with the model's patches: open the `.patched.model3.json` when there is one) |
-| `export girl04/l2d8001 [--out DIR] [--seconds 6] [--height 1600]` | loop video (.webm, VP9 with alpha) and a gate report |
+| `export girl04/l2d8001 [--out DIR] [--seconds 6] [--height 1600]` | loop video (.webm, VP9 with alpha) and a gate report; any key (Spine, rig, `title/sky`); Spine scenes: `--no-background`, `--no-logo`, `--no-effects` |
 | `patches list \| status KEY \| apply KEY ID \| revert KEY ID \| default KEY \| check ID --key KEY` | asset fixes applied after unpacking ([PATCHES.md](PATCHES.md)) |
 | `check DIR` | files-only check of an export folder |
 | `setup --framework-src DIR` | builds the Live2D framework for the page (see Setup) |
@@ -114,15 +115,34 @@ blink), affection bands other than 26 to 55, the day/night loop switch.
   - Animated card: the card whose `L2dCardId` is `girlNN_S3xxx` (the card prefab loads `girlNN_2da3xxx`), else the
     card `xxx` of that girl [INFER]. No name found: "Spine N".
   - Title animation: `girl1002_2da01..03`, the girls of the snow, sky and shards titles.
+- **Animated cards** show their card: the background picture of the card prefab (`l2dcard/girlNN_s3xxx_prefab.u`,
+  ImgCard, from `l2dbg/`) under the Spine, and the prefab's pictures over it (Top, Girl, Che, MT, "ImgCard (1)": a
+  Canvas with override sorting, drawn by its sorting order; girl09/2da3022 has a boy on a bicycle in front of her).
+  The game places the Spine in C#; here the place comes from `card_layouts.json`: `fit_cards.py` fits the Spine's
+  first frame into the card's static art (`cardbig/`). Clear fits have scale 1 or 1.9424 (1080 / 556); a card
+  without a clear fit takes that rule at the card centre [INFER]. Option "Background picture" shows the girl alone.
 - **Title screens** (section at the top): hall, sky, snow and shards as `title_screens.lua` of the phone build sets
   them: background picture covering a 19.5:9 phone screen, the Spine girls at the prefab's place and scale, the logo.
-  The view is cropped to the screen. Options: title background, title logo. The sky title's cherry petals (particle
-  systems) are not drawn. The hall girls picture uses a place measured on a phone screenshot (`spine_catalog.py`).
-- "As in game" loops the model's stand (or idle) animation; "One clip" plays any animation. Layers are the slots.
-  Screenshot and model .zip work; the loop video export is for Live2D models only.
-- Not shown: the 4 bundles of `2danimation/` that are Unity sprite rigs, not Spine (`bglogin02_2da`, an old title
-  that `UI_Login.lua` no longer loads; `girl03_2da3022`, `girl10_2da80011`, `girl14_2da3008`); the backgrounds of the
-  animated cards (`l2dbg/`).
+  The view is cropped to the screen. Options: background picture, title logo, petals and light. The hall girls
+  picture uses a place measured on a phone screenshot (`spine_catalog.py`).
+- **Sky title particles**: the 26 particle systems of `UI_Login` `PnlBGEffect/eftParent4` (cherry petals, light rays,
+  haze, flares), read by `unity_particles.py` and played by `web/particles.js` (own code: rate and burst emission, box
+  and cone shapes, start values, gravity, velocity and limit velocity over lifetime, size, rotation and colour over
+  lifetime, texture sheets, billboard and stretched quads, prewarm). The "back" group draws behind the girls, the rest
+  in front. The tint of the Kingsoft particle shaders is taken as doubled, like Unity's legacy particle shaders
+  [INFER]; with it the rays match the phone shot best.
+- **Sprite rigs**: the 4 bundles of `2danimation/` that hold a Unity scene, not a Spine skeleton: `girl03_2da3022`,
+  `girl10_2da80011` (a fish), `girl14_2da3008` and `bglogin02_2da` (an old title that `UI_Login.lua` no longer loads;
+  listed as "Old title"). Badge "Sprites". `unity_rig.py` reads transforms, SpriteRenderers, the sprite meshes and
+  their 2D Animation SpriteSkin bones, and each Animator's default clip; `web/rig-model.js` plays them. Each bundle
+  holds every root object twice (one copy with its Animators, one still copy): the animated copy shows, the still
+  copy starts unticked in Layers. Some bglogin02 clips name bones that have moved since (Unity skips those too).
+- "As in game" loops the model's stand (or idle) animation; "One clip" plays any animation. Layers are the slots (a
+  rig: its sprites). Screenshot, model .zip and the loop video export work for all of them.
+- Loop video of a Spine model, card, title or rig: the clip is an exact loop (no physics). A card or title exports its
+  scene (no transparent background: the margin and background gates then only report). The particles restart every
+  video length with the same random numbers after a warm-up of whole video lengths, so the last frame meets the first;
+  in this mode a system's particle cap becomes a rate cap (cap / mean lifetime).
 - The Spine player (`web/spine.js`) is written for this tool from the published Spine 3.8 JSON format; it holds no
   Esoteric Software runtime code (the Spine runtimes need a Spine Editor licence). It does what the game's skeletons
   use: all bone inherit modes, IK (one and two bones, softness, stretch), transform and path constraints, weighted
@@ -138,9 +158,12 @@ blink), affection bands other than 26 to 55, the day/night loop switch.
 | `patching.py`, `patches/` | the patch framework (find, apply, revert, compose, check) and the patches; `PATCHES.md` |
 | `base_models.py` | base-body measurements used by the two patches: donor outfit, rest values, skin stats and recolour |
 | `unity_spine.py` | Spine bundle -> skeleton .json, .atlas, page PNGs; title pictures |
-| `spine_catalog.py` | Spine keys (`girlNN/2daXX`, `title/<name>`), their names, the title screen layouts |
+| `spine_catalog.py` | Spine and rig keys (`girlNN/2daXX`, `title/<name>`), their names, the title screen layouts, the animated card scenes |
+| `fit_cards.py`, `card_layouts.json` | the Spine place on each animated card, fitted to the card art (run by hand; numpy) |
+| `unity_particles.py` | Unity particle systems of a prefab -> particles.json + textures |
+| `unity_rig.py` | Unity sprite rig -> rig.json + texture pages |
 | `l2d_viewer.py` | the commands and the page server |
-| `web/` | the page; `runtime.js` drives the Cubism framework (exact-time clip evaluation for exports, look-at, picking), `core-shim.js` lets framework 5-r.5 run on Core 5.1; `spine.js` is the Spine player, `spine-model.js` gives it the members the page uses on a Live2D model |
+| `web/` | the page; `runtime.js` drives the Cubism framework (exact-time clip evaluation for exports, look-at, picking), `core-shim.js` lets framework 5-r.5 run on Core 5.1; `spine.js` is the Spine player, `spine-model.js` gives it the members the page uses on a Live2D model, `particles.js` plays particle systems, `rig-model.js` plays sprite rigs |
 | `export.py`, `render.mjs`, `gates.mjs` | export: headless Edge renders frames at exact clip times, ffmpeg encodes VP9 with alpha, the gates check the result |
 | `build_framework.mjs` | framework TypeScript -> browser modules |
 
