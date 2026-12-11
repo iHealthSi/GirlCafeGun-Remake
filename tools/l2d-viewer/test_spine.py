@@ -1,0 +1,154 @@
+"""Spine models and title screens of the viewer: keys, names from the tables, atlas pages, the page's Spine player
+(test_spine_js.mjs under Node) and, with GCG_DATA, a real bundle and a real title.
+
+    python -m unittest discover -s tools/l2d-viewer -p "test_*.py"
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import catalog          # noqa: E402
+import spine_catalog    # noqa: E402
+
+DATA = os.environ.get("GCG_DATA", "")
+
+
+def write_table(path, header, rows, types=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\t".join(types or ["STR"] * len(header)) + "\n")
+        f.write("\t".join(["note"] * len(header)) + "\n")
+        f.write("\t".join(header) + "\n")
+        for r in rows:
+            f.write("\t".join(str(r.get(h, "")) for h in header) + "\n")
+
+
+class Keys(unittest.TestCase):
+    def test_spine_and_title_keys(self):
+        for k in ("girl01/2da5001", "girl1002/2da01", "girl1001/2daqiqiu", "title/snow", "girl04/l2d01"):
+            self.assertTrue(catalog.valid_key(k), k)
+        for k in ("girl01/2da5001/..", "../girl01/2da5001", "title/Snow", "title/a/b", "girl01\\2da01", "bglogin02/2da"):
+            self.assertFalse(catalog.valid_key(k), k)
+        self.assertTrue(spine_catalog.is_spine_key("girl09/2da7001"))
+        self.assertFalse(spine_catalog.is_spine_key("girl09/l2d7001"))
+        self.assertTrue(spine_catalog.is_title_key("title/hall"))
+        self.assertFalse(spine_catalog.is_title_key("title/nope"))
+
+
+class Atlas(unittest.TestCase):
+    def test_pages(self):
+        import unity_spine
+        text = "\na.png\nsize: 4,4\nformat: RGBA8888\nr1\n  rotate: false\n  xy: 0, 0\n\nb.png\nsize: 4,4\nr2\n  xy: 1, 1\n"
+        self.assertEqual(unity_spine.atlas_pages(text), ["a.png", "b.png"])
+
+
+class Names(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.mkdtemp()
+        L = {"_GirlInfo.9.GirlName": "Shi Wuxia", "_GirlInfo.16.GirlName": "Yui",
+             "item.SuitItem08": "Sekhmet's Embrace · Yui", "item.SuitItem09": "Time Weaver · Shi Wuxia",
+             "ui.SuitItem08": "Sekhmet's Embrace", "ui.SuitItem09": "Time Weaver",
+             "item.cc_card22": "Birthday - Shi Wuxia", "cloth22": "Birthday"}
+        with open(os.path.join(self.t, "lang.json"), "w", encoding="utf-8") as f:
+            json.dump(L, f)
+        write_table(os.path.join(self.t, "girl", "girlinfo.txt"), ["GirlId", "GirlCode"], [{"GirlId": 9}, {"GirlId": 16}])
+        # the game's own rows: SuitItem08 and 09 swapped in ClothName, right in ModelName (girl/SpineSuit.txt)
+        write_table(os.path.join(self.t, "girl", "spinesuit.txt"), ["GirlId", "Nul", "SuitId", "ModelId", "ClothName", "ModelName"], [
+            {"GirlId": 9, "ModelId": 5001, "ClothName": "item.SuitItem08", "ModelName": "ui.SuitItem09"},
+            {"GirlId": 16, "ModelId": 7001, "ClothName": "item.SuitItem09", "ModelName": "ui.SuitItem08"}])
+        write_table(os.path.join(self.t, "item", "charactercard.txt"),
+                    ["Genre", "Detail", "Particular", "Level", "DescriptionIndex", "ClothName", "L2dCardId", "ModelId"], [
+                        {"Genre": 1, "Detail": 9, "Particular": 22, "Level": 4, "DescriptionIndex": "cc_card22",
+                         "ClothName": "cloth22", "L2dCardId": "Girl09_S3022", "ModelId": 22}])
+        catalog._cache.clear()
+
+    def tearDown(self):
+        shutil.rmtree(self.t, ignore_errors=True)
+        catalog._cache.clear()
+
+    def test_skin_names_use_model_name(self):
+        nm = spine_catalog.names(self.t)
+        self.assertEqual(nm["girl09/2da5001"]["name"], "Time Weaver")
+        self.assertEqual(nm["girl16/2da7001"]["name"], "Sekhmet's Embrace")
+        self.assertEqual(nm["girl09/2da5001"]["kind"], "Dress-up skin")
+
+    def test_moving_card_and_titles(self):
+        nm = spine_catalog.names(self.t)
+        self.assertEqual(nm["girl09/2da3022"]["kind"], "Animated card")
+        self.assertEqual(nm["girl09/2da3022"]["card"], "1-9-22-4")
+        self.assertEqual(nm["girl1002/2da01"]["kind"], "Title animation")
+
+    def test_live2d_skin_wins_over_hidden_skin_card(self):
+        # Particular 71 rows are hidden skin cards titled "Official Dress - Rococo" for every girl
+        write_table(os.path.join(self.t, "item", "charactercard.txt"),
+                    ["Genre", "Detail", "Particular", "Level", "DescriptionIndex", "ClothName", "L2dCardId", "ModelId"], [
+                        {"Genre": 1, "Detail": 16, "Particular": 71, "Level": 4, "DescriptionIndex": "cc_official",
+                         "ClothName": "item.SuitItem09", "ModelId": 7001}])
+        catalog._cache.clear()
+        nm = catalog.names(self.t)
+        self.assertEqual(nm["girl16/l2d7001"]["kind"], "Dress-up skin")
+        self.assertEqual(nm["girl16/l2d7001"]["name"], "Sekhmet's Embrace")
+
+
+class Player(unittest.TestCase):
+    def test_spine_js(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not on PATH")
+        p = subprocess.run([node, os.path.join(HERE, "test_spine_js.mjs")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("SPINE JS OK", p.stdout)
+
+
+@unittest.skipUnless(DATA and os.path.isdir(os.path.join(DATA, "2danimation")), "set GCG_DATA for the real data")
+class RealData(unittest.TestCase):
+    def setUp(self):
+        self.out = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.out, ignore_errors=True)
+
+    def test_scan_leaves_out_sprite_rigs(self):
+        keys = {g + "/" + s for g, s, _ in spine_catalog.scan(DATA, self.out)}
+        self.assertIn("girl1002/2da01", keys)
+        self.assertNotIn("girl03/2da3022", keys)      # a Unity sprite rig, no Spine skeleton
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "spine-index.json")))
+
+    def test_extract_title_girls(self):
+        import unity_spine
+        rep = unity_spine.extract(os.path.join(DATA, "2danimation", "girl1002_2da01.u"), os.path.join(self.out, "m"))
+        self.assertTrue(rep["spine"].startswith("3.8"))
+        self.assertIn("idle", rep["animations"])
+        self.assertEqual(rep["warnings"], [])
+        for p in rep["pages"]:
+            self.assertTrue(os.path.isfile(os.path.join(self.out, "m", p)))
+        with open(os.path.join(self.out, "m", rep["skeleton"]), encoding="utf-8-sig") as f:
+            j = json.load(f)
+        self.assertIn("ailin_zx", {b["name"] for b in j["bones"]})   # the bone title_screens.lua lifts
+
+    def test_not_spine(self):
+        import unity_spine
+        with self.assertRaises(unity_spine.NotSpine):
+            unity_spine.extract(os.path.join(DATA, "2danimation", "girl03_2da3022.u"), os.path.join(self.out, "x"))
+
+    def test_title_scene(self):
+        rep = spine_catalog.extract_title(DATA, "snow", self.out)
+        sc = rep["scene"]
+        self.assertEqual(sc["frame"], [1560.0, 720.0])
+        self.assertEqual(sc["spine"]["key"], "girl1002/2da01")
+        self.assertAlmostEqual(sc["spine"]["scale"], 1.33)
+        self.assertEqual([im["file"] for im in sc["back"]], ["bg.png"])
+        bg = sc["back"][0]
+        self.assertTrue(bg["w"] >= 1560 and bg["h"] >= 720)          # the picture covers the screen
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "logo.png")))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,246 @@
+"""Spine models (2danimation/) and the title screens, for the viewer's catalog.
+
+Keys: a Spine bundle 2danimation/girlNN_2daXXX.u is "girlNN/2daXXX"; a title screen is "title/<name>".
+
+Names come from the game tables:
+  * girl/SpineSuit.txt (dress-up skins): GirlId + ModelId -> girlNN_2da<ModelId> (or l2d<ModelId>, a Live2D skin;
+    catalog.names handles those). 13-DRESS-AUDIT.md section 4 names this link [INFER]; the bundle names match.
+  * item/charactercard.txt L2dCardId "girlNN_S3xxx": the moving card art. The card prefab
+    (l2dcard/girlNN_s3xxx_prefab.u) depends only on its background picture l2dbg/bg_l2d_girlNN3xxx; the moving part
+    is the Spine bundle girlNN_2da3xxx (measured 2026-12-11: no l2d/girlNN/l2d3xxx.u exists for these cards).
+  * girl1002_2da01..03: the girls of the login titles (component ShowConcertModel, suit = the number), as placed by
+    release/client/title_screens.lua.
+
+Title screens as the phone build shows them (title_screens.lua P.cfg, login prefab UI_Login: reference canvas
+1280 x 720 matched by height, Spine RectTransform at (-15.5, -106.76) with ShowConcertModel.Scale 133 and the
+SkeletonData scale 0.01, logo ImgLogo 848 x 292 at (-317, 222)). The frame is the 19.5:9 screen of the Galaxy S24+
+(1560 x 720 canvas units). Background pictures cover the frame. The logo's end size 0.68 was measured on the phone by
+the PC port (pc-remake Titles.cs). Not drawn: the sky title's cherry petals (particle systems of the prefab).
+"""
+import json
+import os
+import re
+
+import catalog
+
+SPINE_FILE = re.compile(r"^(girl\d+)_(2da[0-9a-z_]+)\.u$", re.I)
+FRAME = (1560.0, 720.0)
+TITLE_VERSION = 2   # bump when a title's layout changes: cached titles are made again
+LOGO = {"sprite": "login_bg_title_Mul", "bundle": "ui_tx/ui_login.u", "size": (848.0, 292.0), "scale": 0.68}
+SPINE_RECT = (-15.5, -106.76)
+TITLES = {
+    "hall": {"name": "Hall", "hall": True, "logo": (-17.85, -36.0)},
+    "sky": {"name": "Sky", "texture": "bg/bg_login04_png.u", "suit": 2, "animation": "Mgirl01_stand",
+            "logo": (-317.0, 222.0)},
+    "snow": {"name": "Snow", "texture": "bg/bg_login03_png.u", "suit": 1, "animation": "idle",
+             "position": (-50.5, -42.5), "logo": (300.0, 212.0),
+             # title_screens.lua: Irene's bones lifted so her feet stand on the snow (file units, absolute)
+             "bones": {"ailin_zx": 1483.21, "ailin_50": 1103.13, "ailin_55": 1119.71}},
+    "shards": {"name": "Shards", "texture": "bg/bg_login05_png.u", "suit": 3, "animation": "Mgirl09_stand",
+               "scale": 83.0, "position": (0.0, 0.0), "logo": (300.0, 212.0)},
+}
+# hall title: Image1 (bg_login1) stretched over the screen; Image2 (bg_login2, the girls): the prefab rect (bottom
+# centre anchor, (-23, 358), 2279 x 1080) carries a scale the converted prefab does not hold, so the place is measured
+# on the phone shot pc-remake/work/logs/phone-ref/phone-title-hall.png (2026-12-11, scale and offset search,
+# correlation 0.93): centre (-23, 4), size 1529 x 765 in canvas units.
+HALL = [("bg/bg_login1_png.u", "bg1.png", "stretch", None), ("bg/bg_login2_png.u", "bg2.png", "rect", (-23.0, 364.0, 1529.0, 765.0))]
+
+
+def is_spine_key(key):
+    return bool(re.match(r"^girl\d+/2da", key or ""))
+
+
+def is_title_key(key):
+    return bool(re.match(r"^title/[a-z]+$", key or "")) and key.split("/")[1] in TITLES
+
+
+def bundle_path(bundles, key):
+    """2danimation bundle of a Spine key, in the first root that has it."""
+    girl, suit = key.split("/")
+    for b in catalog.roots_of(bundles):
+        p = os.path.join(b, "2danimation", "%s_%s.u" % (girl, suit))
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def picture_bundle(bundles, rel):
+    for b in catalog.roots_of(bundles):
+        p = os.path.join(b, *rel.split("/"))
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def scan(bundles, cache):
+    """(girl, suit, path) of every Spine bundle (sprite rigs left out). Whether a bundle holds a skeleton is read
+    once and kept in <cache>/spine-index.json by file name, size and time (about 1.3 s for all 124 bundles)."""
+    idx_path = os.path.join(cache, "spine-index.json")
+    try:
+        with open(idx_path, encoding="utf-8") as fh:
+            idx = json.load(fh)
+    except (OSError, ValueError):
+        idx = {}
+    changed, seen, out = False, set(), []
+    for b in catalog.roots_of(bundles):
+        d = os.path.join(b, "2danimation")
+        if not os.path.isdir(d):
+            continue
+        for f in sorted(os.listdir(d)):
+            m = SPINE_FILE.match(f)
+            if not m or (m.group(1), m.group(2)) in seen:
+                continue
+            p = os.path.join(d, f)
+            st = os.stat(p)
+            sig = "%d:%d" % (st.st_size, int(st.st_mtime))
+            ent = idx.get(p)
+            if not ent or ent.get("sig") != sig:
+                import unity_spine
+                try:
+                    ok = unity_spine.is_spine(p)
+                except Exception:
+                    ok = False
+                idx[p] = ent = {"sig": sig, "spine": ok}
+                changed = True
+            if ent["spine"]:
+                seen.add((m.group(1), m.group(2)))
+                out.append((m.group(1).lower(), m.group(2).lower(), p))
+    if changed:
+        os.makedirs(cache, exist_ok=True)
+        with open(idx_path + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump(idx, fh, indent=0)
+        os.replace(idx_path + ".tmp", idx_path)
+    out.sort(key=lambda r: (catalog.girl_id(r[0]), r[1]))
+    return out
+
+
+def names(tables):
+    """{key: {name, kind, card, outfit}} for Spine keys, from SpineSuit and the card table."""
+    L = catalog.lang(catalog.find_ci(tables, "lang.json"))
+    out = {}
+    for r in catalog.read_table(catalog.find_ci(tables, "girl/spinesuit.txt"), must="GirlId"):
+        try:
+            g, mid = int(r["GirlId"]), int(r["ModelId"])
+        except (KeyError, ValueError):
+            continue
+        # ModelName ("ui.SuitItemNN") is the skin's short name; ClothName swaps SuitItem08 and 09 (catalog.names)
+        out.setdefault("girl%02d/2da%d" % (g, mid), {
+            "name": L.get(r.get("ModelName", ""), "") or L.get(r.get("ClothName", ""), "") or r.get("Nul", ""),
+            "outfit": L.get(r.get("ClothName", ""), ""), "kind": "Dress-up skin", "suit": r.get("SuitId", "")})
+    for r in catalog.read_table(catalog.find_ci(tables, "item/charactercard.txt"), must="ModelId"):
+        lc = re.match(r"girl(\d+)_S(3\d+)$", r.get("L2dCardId", ""), re.I)
+        if r.get("Genre") != "1" or not lc:
+            continue
+        key = "girl%02d/2da%s" % (int(lc.group(1)), lc.group(2))
+        prev = out.get(key)
+        lvl = int(r.get("Level") or 0)
+        if prev and prev.get("kind") == "Animated card" and prev.get("_lvl", -1) >= lvl:
+            continue
+        out[key] = {"name": L.get("item." + r.get("DescriptionIndex", ""), "") or L.get(r.get("ClothName", ""), ""),
+                    "outfit": L.get(r.get("ClothName", ""), ""), "kind": "Animated card",
+                    "card": "%s-%s-%s-%s" % (r["Genre"], r["Detail"], r["Particular"], r["Level"]), "_lvl": lvl}
+    for n, t in TITLES.items():
+        if "suit" in t:
+            out["girl1002/2da%02d" % t["suit"]] = {"name": "Title girls (%s)" % t["name"], "kind": "Title animation"}
+    for v in out.values():
+        v.pop("_lvl", None)
+    return out
+
+
+def card_by_particular(tables):
+    """{(girl, particular): (card title, outfit, card id)} of the highest level card row: names a 2da3xxx bundle that
+    no L2dCardId names (3xxx -> card xxx, the bundle naming of the moving card art) [INFER]."""
+    L = catalog.lang(catalog.find_ci(tables, "lang.json"))
+    out = {}
+    for r in catalog.read_table(catalog.find_ci(tables, "item/charactercard.txt"), must="ModelId"):
+        if r.get("Genre") != "1":
+            continue
+        try:
+            k, lvl = (int(r["Detail"]), int(r["Particular"])), int(r.get("Level") or 0)
+        except (KeyError, ValueError):
+            continue
+        if k not in out or out[k][3] < lvl:
+            out[k] = (L.get("item." + r.get("DescriptionIndex", ""), ""), L.get(r.get("ClothName", ""), ""),
+                      "%s-%s-%s-%s" % (r["Genre"], r["Detail"], r["Particular"], r["Level"]), lvl)
+    return out
+
+
+def models(bundles, cache, tables, girl_names):
+    """Catalog rows of the Spine models and the title screens (same fields as catalog.build's rows)."""
+    nm = names(tables)
+    byp = card_by_particular(tables)
+    rows = []
+    for girl, suit, path in scan(bundles, cache):
+        key = girl + "/" + suit
+        info = dict(nm.get(key, {}))
+        num = re.match(r"2da(\d+)$", suit)
+        if not info and num and 3000 <= int(num.group(1)) < 4000:
+            c = byp.get((catalog.girl_id(girl), int(num.group(1)) - 3000))
+            if c:
+                info = {"name": c[0] or c[1], "outfit": c[1], "kind": "Animated card", "card": c[2]}
+        gname = girl_names.get(girl, {}).get("name", girl)
+        name = info.get("name") or "Spine %s" % suit[3:]
+        if info.get("kind") == "Animated card":
+            short = catalog.outfit_name(name, gname, girl_names.get(girl, {}).get("nick", ""))
+            name = short if short != name else (info.get("outfit") or name)
+        rows.append({
+            "key": key, "girl": girl, "suit": suit, "modelId": int(num.group(1)) if num else -1, "girlName": gname,
+            "name": name.replace("​", ""), "outfit": info.get("outfit", ""), "kind": info.get("kind") or "Spine",
+            "card": info.get("card", ""), "bytes": os.path.getsize(path), "format": "spine",
+            "extracted": os.path.isfile(os.path.join(cache, "models", key, "extract.json")),
+            "thumb": os.path.isfile(os.path.join(cache, "thumbs", key + ".png")),
+        })
+    for n, t in TITLES.items():
+        key = "title/" + n
+        rows.append({"key": key, "girl": "title", "suit": n, "modelId": -1, "girlName": "Title screens",
+                     "name": t["name"], "outfit": "", "kind": "Title screen", "card": "", "bytes": 0, "format": "title",
+                     "extracted": os.path.isfile(os.path.join(cache, "models", key, "extract.json")),
+                     "thumb": os.path.isfile(os.path.join(cache, "thumbs", key + ".png"))})
+    return rows
+
+
+# ------------------------------------------------------------------------------------------------ titles
+def extract_title(bundles, name, out_dir):
+    """Pictures of one title (background, logo) into out_dir, with extract.json describing the scene."""
+    import unity_spine
+    t = TITLES[name]
+    os.makedirs(out_dir, exist_ok=True)
+    fw, fh = FRAME
+    images = []
+    if t.get("hall"):
+        for rel, fn, how, rect in HALL:
+            p = picture_bundle(bundles, rel)
+            if not p:
+                continue
+            w, h = unity_spine.picture(p, os.path.join(out_dir, fn))
+            if how == "stretch":
+                images.append({"file": fn, "x": 0, "y": 0, "w": fw, "h": fh})
+            else:   # anchored at the bottom centre; rect = anchoredPosition x, y and size
+                x, y, rw, rh = rect
+                images.append({"file": fn, "x": x, "y": -fh / 2 + y, "w": rw, "h": rh})
+    else:
+        p = picture_bundle(bundles, t["texture"])
+        if p:
+            w, h = unity_spine.picture(p, os.path.join(out_dir, "bg.png"))
+            k = max(fw / w, fh / h)                      # cover the screen, keep the picture's shape
+            images.append({"file": "bg.png", "x": 0, "y": 0, "w": w * k, "h": h * k})
+    front = []
+    lp = picture_bundle(bundles, LOGO["bundle"])
+    if lp:
+        try:
+            unity_spine.picture(lp, os.path.join(out_dir, "logo.png"), LOGO["sprite"])
+            x, y = t["logo"]
+            front.append({"file": "logo.png", "x": x, "y": y, "w": LOGO["size"][0] * LOGO["scale"],
+                          "h": LOGO["size"][1] * LOGO["scale"], "layer": "logo"})
+        except FileNotFoundError:
+            pass
+    scene = {"frame": [fw, fh], "back": images, "front": front}
+    if "suit" in t:
+        px, py = t.get("position", SPINE_RECT)
+        scene["spine"] = {"key": "girl1002/2da%02d" % t["suit"], "x": px, "y": py,
+                          "scale": t.get("scale", 133.0) * 0.01, "animation": t["animation"],
+                          "bones": t.get("bones", {})}
+    rep = {"type": "title", "name": t["name"], "scene": scene, "extractorVersion": TITLE_VERSION}
+    with open(os.path.join(out_dir, "extract.json"), "w", encoding="utf-8") as f:
+        json.dump(rep, f, ensure_ascii=False, indent=1)
+    return rep

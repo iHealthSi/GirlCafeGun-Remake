@@ -18,7 +18,9 @@ import json
 import os
 import re
 
-KEY_RE = re.compile(r"^girl\d{2,3}/l2d[0-9a-z_]+$")
+# girlNN/l2dXX: a Live2D bundle (l2d/girlNN/); girlNN/2daXX: a Spine bundle (2danimation/girlNN_2daXX.u);
+# title/<name>: a title screen (spine_catalog.TITLES)
+KEY_RE = re.compile(r"^(girl\d{2,4}/(l2d|2da)[0-9a-z_]+|title/[a-z]+)$")
 
 
 def valid_key(key):
@@ -27,7 +29,8 @@ def valid_key(key):
 
 # ------------------------------------------------------------------------------------------------ table reading
 def read_lines(path):
-    raw = open(path, "rb").read()
+    with open(path, "rb") as f:
+        raw = f.read()
     for enc in ("utf-8-sig", "gbk"):
         try:
             return raw.decode(enc).splitlines()
@@ -82,7 +85,8 @@ def lang(path):
     def load():
         if not path or not os.path.isfile(path):
             return {}
-        return json.load(open(path, encoding="utf-8"))
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
     return cached(("lang", path), load)
 
 
@@ -152,9 +156,11 @@ def names(tables, lang_path=None, cards_path=None):
             except (KeyError, ValueError):
                 continue
             key = "girl%02d/l2d%02d" % (g, mid) if mid < 100 else "girl%02d/l2d%d" % (g, mid)
-            if key in out:
-                continue
-            out[key] = {"name": L.get(r.get("ClothName", ""), "") or r.get("Nul", key), "kind": "Dress-up skin",
+            # a skin wins over the card rows of its model: those are hidden skin cards (Particular 71, 72) titled
+            # "Official Dress - Rococo" for every girl. ModelName ("ui.SuitItemNN") is the skin's own short name;
+            # ClothName swaps the names of SuitItem08 and 09 (girls 9 and 16) in the game's text.
+            name = L.get(r.get("ModelName", ""), "") or L.get(r.get("ClothName", ""), "") or r.get("Nul", key)
+            out[key] = {"name": name, "outfit": L.get(r.get("ClothName", ""), ""), "kind": "Dress-up skin",
                         "suit": r.get("SuitId", "")}
         for v in out.values():
             v.pop("_lvl", None)
@@ -225,7 +231,7 @@ def build(bundles, cache, tables):
         info = nm.get(key, {})
         girl_name = nm.get(girl, {}).get("name", girl)
         name = info.get("name")
-        if name and info.get("kind") in ("Card", "Live2D card", "Dress-up skin"):
+        if name and info.get("kind") in ("Card", "Live2D card"):     # a skin's name is already the short one
             short = outfit_name(name, girl_name, nm.get(girl, {}).get("nick", ""))
             # a title with another girl's name ("Official Dress - Rococo" on a card of Cornelia; "Cat Ears- Carol",
             # an older English name of Kaanal): the card's own outfit name
@@ -243,7 +249,10 @@ def build(bundles, cache, tables):
             "bytes": os.path.getsize(path),
             "extracted": os.path.isfile(os.path.join(cache, "models", key, "extract.json")),
             "thumb": os.path.isfile(os.path.join(cache, "thumbs", key + ".png")),
+            "format": "live2d",
         })
+    import spine_catalog                       # imports this module: import it here, not at the top
+    models += spine_catalog.models(bundles, cache, tables, nm)
     girls = {}
     for m in models:
         girls.setdefault(m["girl"], {"girl": m["girl"], "name": m["girlName"], "count": 0})
