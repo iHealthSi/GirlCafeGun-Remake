@@ -25,13 +25,15 @@ import catalog
 
 SPINE_FILE = re.compile(r"^(girl\d+)_(2da[0-9a-z_]+)\.u$", re.I)
 FRAME = (1560.0, 720.0)
-TITLE_VERSION = 2   # bump when a title's layout changes: cached titles are made again
+TITLE_VERSION = 3   # bump when a title's layout changes: cached titles are made again
 LOGO = {"sprite": "login_bg_title_Mul", "bundle": "ui_tx/ui_login.u", "size": (848.0, 292.0), "scale": 0.68}
 SPINE_RECT = (-15.5, -106.76)
 TITLES = {
     "hall": {"name": "Hall", "hall": True, "logo": (-17.85, -36.0)},
     "sky": {"name": "Sky", "texture": "bg/bg_login04_png.u", "suit": 2, "animation": "Mgirl01_stand",
-            "logo": (-317.0, 222.0)},
+            "logo": (-317.0, 222.0),
+            # UI_Login PnlBGEffect/eftParent4: cherry petals, light rays and haze (unity_particles.py)
+            "effects": ("ui/ui_login_prefab.u", "eftParent4")},
     "snow": {"name": "Snow", "texture": "bg/bg_login03_png.u", "suit": 1, "animation": "idle",
              "position": (-50.5, -42.5), "logo": (300.0, 212.0),
              # title_screens.lua: Irene's bones lifted so her feet stand on the snow (file units, absolute)
@@ -235,6 +237,14 @@ def extract_title(bundles, name, out_dir):
         except FileNotFoundError:
             pass
     scene = {"frame": [fw, fh], "back": images, "front": front}
+    if t.get("effects"):
+        rel, root = t["effects"]
+        pb = picture_bundle(bundles, rel)
+        if pb:
+            import unity_particles
+            rep = unity_particles.extract(pb[: -len(rel)].rstrip("/\\"), rel, root, out_dir)
+            if rep["systems"]:
+                scene["particles"] = "particles.json"
     if "suit" in t:
         px, py = t.get("position", SPINE_RECT)
         scene["spine"] = {"key": "girl1002/2da%02d" % t["suit"], "x": px, "y": py,

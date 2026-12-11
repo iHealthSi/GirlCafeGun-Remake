@@ -376,6 +376,8 @@ def spine_payload(args, key, d):
         scene = rep["scene"]
         for im in scene["back"] + scene["front"]:
             im["url"] = "/models/" + key + "/" + im["file"]
+        if scene.get("particles"):
+            scene["particlesUrl"] = "/models/" + key + "/" + scene["particles"]
         sp = scene.get("spine")
         out = {"key": key, "format": "title", "extract": rep, "scene": scene}
         if sp:

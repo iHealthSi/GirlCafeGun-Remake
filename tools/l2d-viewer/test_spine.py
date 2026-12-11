@@ -149,6 +149,20 @@ class RealData(unittest.TestCase):
         self.assertTrue(bg["w"] >= 1560 and bg["h"] >= 720)          # the picture covers the screen
         self.assertTrue(os.path.isfile(os.path.join(self.out, "logo.png")))
 
+    def test_sky_particles(self):
+        import unity_particles
+        rep = unity_particles.extract(DATA, "ui/ui_login_prefab.u", "eftParent4", self.out)
+        names = [s["name"] for s in rep["systems"]]
+        self.assertEqual(len(names), 26)
+        self.assertEqual(sum(n.startswith("yinghua_big") for n in names), 9)      # the cherry petals
+        petal = next(s for s in rep["systems"] if s["name"] == "yinghua_big (8)")
+        self.assertEqual(petal["scaling"], 2)
+        self.assertAlmostEqual(petal["mods"]["limit"]["mag"]["s"], 2.0)
+        self.assertEqual(petal["render"]["blend"], "add")
+        for s in rep["systems"]:
+            self.assertTrue(os.path.isfile(os.path.join(self.out, s["render"]["tex"])))
+        self.assertEqual({s["group"] for s in rep["systems"]}, {"front", "back"})
+
     def test_card_pictures(self):
         one = spine_catalog.card_pictures(DATA, "girl01/2da3005")
         self.assertEqual([(p[0], p[5]) for p in one], [("l2dbg/bg_l2d_girl013005_png.u", False)])

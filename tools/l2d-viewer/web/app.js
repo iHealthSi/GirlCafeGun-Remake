@@ -128,6 +128,7 @@ async function openModel(key, keepLayers = false) {
   document.body.classList.toggle("spine", isSpine(model));
   document.body.classList.toggle("titlescene", !!model.scene);
   document.body.classList.toggle("haslogo", !!(model.images && model.images.some((im) => im.logo)));
+  document.body.classList.toggle("hasfx", !!model.particles);
   // a patch switch reloads the same model with other textures or clips: the drawable ids stay, so the layer choices do
   state.userHidden = keep ? keep.hidden : new Set();
   state.highlight = null;
@@ -556,14 +557,14 @@ function applyOptions() {
   if (!m) return;
   m.physicsOn = $("#optPhysics").checked;
   m.hidden = new Set([...($("#optScenery").checked ? [] : state.scenery), ...state.userHidden]);
-  if (isSpine(m)) { m.showBackground = $("#optTitleBg").checked; m.showLogo = $("#optTitleLogo").checked; }
+  if (isSpine(m)) { m.showBackground = $("#optTitleBg").checked; m.showLogo = $("#optTitleLogo").checked; m.showEffects = $("#optTitleFx").checked; }
   $("#btnExport").disabled = isSpine(m);
   $("#btnExport").title = isSpine(m) ? "The loop video export is for Live2D models only" : "";
   const bg = $("#optBg").value;
   stage.classList.toggle("checker", bg === "checker");
   stage.style.background = bg === "checker" ? "" : bg;
 }
-for (const id of ["#optPhysics", "#optScenery", "#optBg", "#optTitleBg", "#optTitleLogo"]) $(id).onchange = applyOptions;
+for (const id of ["#optPhysics", "#optScenery", "#optBg", "#optTitleBg", "#optTitleLogo", "#optTitleFx"]) $(id).onchange = applyOptions;
 $("#optTitleBg").addEventListener("change", fitView);      // the frame of a title or card, or the model alone
 $("#optDriving").onchange = () => { state.idleIdx = 0; if (state.mode === "game") { state.next = null; startIdle(); } };
 $("#optScenery").addEventListener("change", fitView);
