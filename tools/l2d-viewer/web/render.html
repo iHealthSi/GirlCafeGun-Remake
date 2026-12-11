@@ -13,6 +13,7 @@
 // Export page, driven by render.mjs through window.__r: deterministic frames with a fixed time step.
 import { L2DModel } from "/web/runtime.js";
 import { SpineModel } from "/web/spine-model.js";
+import { RigModel } from "/web/rig-model.js";
 
 const canvas = document.getElementById("c");
 let gl = null, model = null, spine = false;
@@ -33,7 +34,7 @@ window.__r = {
     gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false, stencil: true });
     const info = await (await fetch("/api/model/" + key)).json();
     if (info.error) throw new Error(info.error);
-    model = await SpineModel.load(gl, info);
+    model = info.format === "rig" ? await RigModel.load(gl, info) : await SpineModel.load(gl, info);
     model.showBackground = opt.background !== false;
     model.showLogo = opt.logo !== false;
     model.showEffects = opt.effects !== false;
@@ -44,7 +45,11 @@ window.__r = {
              particleWarmup: model.particles ? model.particles.warmupSeconds() : 0 };
   },
   hide(ids) {
-    if (spine) { model.hidden = new Set(ids.map((id) => model.slotIds.indexOf(id)).filter((i) => i >= 0)); return model.hidden.size; }
+    if (spine) {
+      const want = ids.map((id) => model.slotIds.indexOf(id)).filter((i) => i >= 0);
+      model.hidden = new Set([...want, ...(model.defaultHidden || [])]);   // a rig's second copies stay out
+      return want.length;
+    }
     model.hidden = new Set(ids.map((id) => model.drawableIds.indexOf(id)).filter((i) => i >= 0));
     return model.hidden.size;
   },

@@ -48,12 +48,23 @@ TITLES = {
 HALL = [("bg/bg_login1_png.u", "bg1.png", "stretch", None), ("bg/bg_login2_png.u", "bg2.png", "rect", (-23.0, 364.0, 1529.0, 765.0))]
 
 
+# The 2danimation bundles that hold a Unity sprite rig (SpriteRenderers skinned to bones, Animators), not a Spine
+# skeleton: scan() finds exactly these four (2026-12-11). unity_rig.py reads them, web/rig-model.js plays them.
+RIGS = {"girl03/2da3022": "2danimation/girl03_2da3022.u", "girl10/2da80011": "2danimation/girl10_2da80011.u",
+        "girl14/2da3008": "2danimation/girl14_2da3008.u", "title/oldlogin": "2danimation/bglogin02_2da.u"}
+RIG_TITLE = "Old title (bglogin02, not loaded by the game)"
+
+
+def is_rig_key(key):
+    return key in RIGS
+
+
 def is_spine_key(key):
-    return bool(re.match(r"^girl\d+/2da", key or ""))
+    return bool(re.match(r"^girl\d+/2da", key or "")) and key not in RIGS
 
 
 def is_title_key(key):
-    return bool(re.match(r"^title/[a-z]+$", key or "")) and key.split("/")[1] in TITLES
+    return bool(re.match(r"^title/[a-z]+$", key or "")) and key.split("/")[1] in TITLES and key not in RIGS
 
 
 def bundle_path(bundles, key):
@@ -172,7 +183,9 @@ def models(bundles, cache, tables, girl_names):
     nm = names(tables)
     byp = card_by_particular(tables)
     rows = []
-    for girl, suit, path in scan(bundles, cache):
+    rigs = [(k.split("/")[0], k.split("/")[1], picture_bundle(bundles, rel)) for k, rel in RIGS.items()
+            if not k.startswith("title/")]
+    for girl, suit, path in scan(bundles, cache) + [r for r in rigs if r[2]]:
         key = girl + "/" + suit
         info = dict(nm.get(key, {}))
         num = re.match(r"2da(\d+)$", suit)
@@ -181,21 +194,24 @@ def models(bundles, cache, tables, girl_names):
             if c:
                 info = {"name": c[0] or c[1], "outfit": c[1], "kind": "Animated card", "card": c[2]}
         gname = girl_names.get(girl, {}).get("name", girl)
-        name = info.get("name") or "Spine %s" % suit[3:]
+        name = info.get("name") or ("Sprites %s" if key in RIGS else "Spine %s") % suit[3:]
         if info.get("kind") == "Animated card":
             short = catalog.outfit_name(name, gname, girl_names.get(girl, {}).get("nick", ""))
             name = short if short != name else (info.get("outfit") or name)
         rows.append({
             "key": key, "girl": girl, "suit": suit, "modelId": int(num.group(1)) if num else -1, "girlName": gname,
-            "name": name.replace("​", ""), "outfit": info.get("outfit", ""), "kind": info.get("kind") or "Spine",
-            "card": info.get("card", ""), "bytes": os.path.getsize(path), "format": "spine",
+            "name": name.replace("​", ""), "outfit": info.get("outfit", ""),
+            "kind": info.get("kind") or ("Sprite rig" if key in RIGS else "Spine"),
+            "card": info.get("card", ""), "bytes": os.path.getsize(path), "format": "rig" if key in RIGS else "spine",
             "extracted": os.path.isfile(os.path.join(cache, "models", key, "extract.json")),
             "thumb": os.path.isfile(os.path.join(cache, "thumbs", key + ".png")),
         })
-    for n, t in TITLES.items():
+    titles = [(n, t["name"], "title") for n, t in TITLES.items()]
+    titles += [(k.split("/")[1], RIG_TITLE, "rig") for k, rel in RIGS.items() if k.startswith("title/") and picture_bundle(bundles, rel)]
+    for n, title, fmt in titles:
         key = "title/" + n
         rows.append({"key": key, "girl": "title", "suit": n, "modelId": -1, "girlName": "Title screens",
-                     "name": t["name"], "outfit": "", "kind": "Title screen", "card": "", "bytes": 0, "format": "title",
+                     "name": title, "outfit": "", "kind": "Title screen", "card": "", "bytes": 0, "format": fmt,
                      "extracted": os.path.isfile(os.path.join(cache, "models", key, "extract.json")),
                      "thumb": os.path.isfile(os.path.join(cache, "thumbs", key + ".png"))})
     return rows

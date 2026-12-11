@@ -1,6 +1,7 @@
 // GCG Live2D viewer page: catalog, the model as the game plays it, saving and export.
 import { L2DModel } from "/web/runtime.js";
 import { SpineModel } from "/web/spine-model.js";
+import { RigModel } from "/web/rig-model.js";
 
 const $ = (s) => document.querySelector(s);
 const state = { catalog: null, key: null, model: null, info: null, view: null, fit: null, mode: "game",
@@ -24,7 +25,7 @@ async function loadCatalog() {
 }
 
 function badge(m) {
-  const spine = m.format === "spine" ? '<span class="badge sp">Spine</span>' : "";
+  const spine = m.format === "spine" ? '<span class="badge sp">Spine</span>' : m.format === "rig" ? '<span class="badge sp">Sprites</span>' : "";
   if (m.kind === "Live2D card") return '<span class="badge l2d">Live2D card</span>';
   if (m.kind === "Animated card") return '<span class="badge l2d">Animated card</span>' + spine;
   if (m.kind === "Dress-up skin") return '<span class="badge skin">Dress-up</span>' + spine;
@@ -95,7 +96,8 @@ async function openModel(key, keepLayers = false) {
   // info.model3 is the composed model file: the game's files plus the model's applied patches (patching.py)
   let model;
   try {
-    model = info.format === "spine" || info.format === "title" ? await SpineModel.load(gl, info)
+    model = info.format === "rig" ? await RigModel.load(gl, info)
+      : info.format === "spine" || info.format === "title" ? await SpineModel.load(gl, info)
       : await L2DModel.load(gl, info.base, info.model3, "/shaders/");
   } catch (e) {
     if (state.key === key) $("#empty").textContent = "Error loading " + key + ": " + (e && e.message || e);
@@ -130,7 +132,7 @@ async function openModel(key, keepLayers = false) {
   document.body.classList.toggle("haslogo", !!(model.images && model.images.some((im) => im.logo)));
   document.body.classList.toggle("hasfx", !!model.particles);
   // a patch switch reloads the same model with other textures or clips: the drawable ids stay, so the layer choices do
-  state.userHidden = keep ? keep.hidden : new Set();
+  state.userHidden = keep ? keep.hidden : new Set(model.defaultHidden || []);
   state.highlight = null;
   state.layerOpen = keep ? keep.open : new Set();
   buildLayers();
@@ -139,7 +141,7 @@ async function openModel(key, keepLayers = false) {
   const bor = info.extract && info.extract.borrowed;
   const donor = bor && state.catalog.models.find((m) => m.key === bor.from);
   const borLine = bor ? ` · clips of ${esc(donor ? donor.name : bor.from)} (${esc(bor.from.split("/")[1])})` : "";
-  const spLine = info.spine ? ` · Spine ${esc(info.spine.spine)}` : "";
+  const spLine = info.format === "rig" ? ` · Unity sprite rig (${info.extract.renderers} sprites, ${info.extract.animators} animators)` : info.spine ? ` · Spine ${esc(info.spine.spine)}` : "";
   $("#info").innerHTML = `<h2>${esc(meta.name)}</h2><div>${esc(meta.girlName)} · ${meta.key}${meta.card ? " · card " + meta.card : ""}${meta.kind ? " · " + esc(meta.kind) : ""}${borLine}${spLine}</div>`;
   $("#drivingRow").style.display = state.beh.idleR && state.beh.idleR.length ? "" : "none";
   renderPatches((info.extract && info.extract.patches) || []);

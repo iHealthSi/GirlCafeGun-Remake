@@ -155,9 +155,23 @@ def model_keys(args):
 
 
 def key_format(key):
-    """live2d, spine or title."""
+    """live2d, spine, title or rig (a Unity sprite rig, unity_rig.py)."""
     import spine_catalog
+    if spine_catalog.is_rig_key(key):
+        return "rig"
     return "title" if spine_catalog.is_title_key(key) else "spine" if spine_catalog.is_spine_key(key) else "live2d"
+
+
+def rig_current(out, bundle):
+    """True when out holds this rig extractor version's output of the current bundle."""
+    import unity_rig
+    try:
+        with open(os.path.join(out, "extract.json"), encoding="utf-8") as f:
+            rep = json.load(f)
+        return rep.get("extractorVersion") == unity_rig.VERSION and rep.get("type") == "rig" \
+            and os.path.getmtime(os.path.join(out, "extract.json")) >= os.path.getmtime(bundle)
+    except (OSError, ValueError):
+        return False
 
 
 def spine_current(out, bundle):
@@ -211,6 +225,10 @@ def is_current(args, key, choices=None):
     patches applied (patching.in_sync)."""
     out = model_dir(args, key)
     fmt = key_format(key)
+    if fmt == "rig":
+        import spine_catalog
+        bundle = spine_catalog.picture_bundle(bundle_roots(args), spine_catalog.RIGS[key])
+        return bool(bundle) and rig_current(out, bundle)
     if fmt == "spine":
         import spine_catalog
         bundle = spine_catalog.bundle_path(bundle_roots(args), key)
@@ -328,6 +346,24 @@ def ensure_spine(args, key, fmt, force=False):
     import spine_catalog
     import unity_spine
     out = model_dir(args, key)
+    if fmt == "rig":
+        import unity_rig
+        bundle = spine_catalog.picture_bundle(bundle_roots(args), spine_catalog.RIGS[key])
+        if not bundle:
+            raise FileNotFoundError("no rig bundle %s in %s" % (key, bundle_roots(args)))
+        with _extract_lock, _cache_lock(out):
+            if force or not rig_current(out, bundle):
+                tmp = out + ".tmp"
+                shutil.rmtree(tmp, ignore_errors=True)
+                try:
+                    unity_rig.extract(bundle, tmp)
+                except BaseException:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    raise
+                shutil.rmtree(out, ignore_errors=True)
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                os.replace(tmp, out)
+        return out
     if fmt == "title":
         sk = title_spine(key)
         if sk:
@@ -372,6 +408,9 @@ def spine_payload(args, key, d):
     """GET /api/model of a Spine model or a title screen: the files the page's Spine player loads. A title names
     the Spine model of its girls (base, skeleton, atlas) and its pictures."""
     rep = load_json(os.path.join(d, "extract.json"))
+    if rep.get("type") == "rig":              # a Unity sprite rig: web/rig-model.js loads rig.json
+        return {"key": key, "format": "rig", "base": "/models/" + key + "/", "extract": rep,
+                "spine": {"animations": rep["animations"]}, "behaviour": spine_behaviour(sorted(rep["animations"]))}
     if rep.get("type") == "title":
         scene = rep["scene"]
         for im in scene["back"] + scene["front"]:

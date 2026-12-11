@@ -31,6 +31,13 @@ def write_table(path, header, rows, types=None):
 
 
 class Keys(unittest.TestCase):
+    def test_rig_keys(self):
+        import l2d_viewer
+        self.assertEqual(l2d_viewer.key_format("girl14/2da3008"), "rig")
+        self.assertEqual(l2d_viewer.key_format("title/oldlogin"), "rig")
+        self.assertEqual(l2d_viewer.key_format("girl14/2da01"), "spine")
+        self.assertFalse(spine_catalog.is_spine_key("girl03/2da3022"))
+
     def test_spine_and_title_keys(self):
         for k in ("girl01/2da5001", "girl1002/2da01", "girl1001/2daqiqiu", "title/snow", "girl04/l2d01"):
             self.assertTrue(catalog.valid_key(k), k)
@@ -148,6 +155,22 @@ class RealData(unittest.TestCase):
         bg = sc["back"][0]
         self.assertTrue(bg["w"] >= 1560 and bg["h"] >= 720)          # the picture covers the screen
         self.assertTrue(os.path.isfile(os.path.join(self.out, "logo.png")))
+
+    def test_sprite_rig(self):
+        import unity_rig
+        rep = unity_rig.extract(os.path.join(DATA, "2danimation", "girl14_2da3008.u"), self.out)
+        self.assertEqual((rep["type"], rep["renderers"], rep["skinned"], rep["animators"]), ("rig", 36, 34, 1))
+        with open(os.path.join(self.out, "rig.json"), encoding="utf-8") as f:
+            rig = json.load(f)
+        self.assertEqual(rig["clips"][0]["duration"], 2.0)
+        self.assertTrue(all(t >= 0 for t in rig["animators"][0]["targets"]))
+        sp = rig["sprites"][0]
+        uv = sp["uv"]
+        self.assertTrue(all(0 <= u <= 1 for u in uv) and max(uv) > 0)      # made from the positions (no uv stream)
+        self.assertEqual(len(sp["w"]), 2 * len(sp["v"]))                  # 4 weights per vertex (x, y each)
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "page-0.png")))
+        with self.assertRaises(unity_rig.NotRig):
+            unity_rig.extract(os.path.join(DATA, "2danimation", "girl1002_2da01.u"), os.path.join(self.out, "no"))
 
     def test_sky_particles(self):
         import unity_particles

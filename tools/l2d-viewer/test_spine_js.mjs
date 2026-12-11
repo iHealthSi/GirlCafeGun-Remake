@@ -2,6 +2,7 @@
 // format defines. Run: node tools/l2d-viewer/test_spine_js.mjs   (test_spine.py runs it too). Last line: SPINE JS OK.
 import { parseAtlas, SkeletonData, Skeleton, Animation, computeWorldVertices } from "./web/spine.js";
 import { evalCurve, evalGradient, ParticleSystem } from "./web/particles.js";
+import { evalRigCurve } from "./web/rig-model.js";
 
 let failed = 0;
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
@@ -141,6 +142,14 @@ function skeleton(json) { return new Skeleton(new SkeletonData(json, atlas)); }
   check("limit velocity with dampen 1 holds the limit", near(sp, 2), sp);
   const z = ps.parts.map((p) => p.p[2]);
   check("box shape emits along +Z", z.every((v) => v > 0));
+}
+
+{ // rig-model.js: Unity streamed curves (cubic per key in the time since the key), constants
+  const c = { k: [[-3.4e38, 0, 0, 0, 1], [0, 0, 0, 2, 1], [1, 0, 0, 0, 3]] };
+  check("rig curve: key before the start holds its value", near(evalRigCurve(c, -0.5), 1));
+  check("rig curve: cubic from the key time", near(evalRigCurve(c, 0.25), 1.5));
+  check("rig curve: last key", near(evalRigCurve(c, 1.5), 3));
+  check("rig curve: constant", evalRigCurve({ v: 7 }, 3) === 7);
 }
 
 console.log(failed ? "SPINE JS FAIL " + failed : "SPINE JS OK");
