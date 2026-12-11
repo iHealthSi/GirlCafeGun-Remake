@@ -111,13 +111,18 @@ class _cache_lock:
 
     def __init__(self, folder, wait=300.0):
         self.path, self.wait = folder + ".lock", wait
+        self.token = "%d-%s" % (os.getpid(), os.urandom(8).hex())
 
     def __enter__(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         t0 = time.time()
         while True:
             try:
-                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                try:
+                    os.write(fd, self.token.encode("ascii"))
+                finally:
+                    os.close(fd)
                 return self
             except FileExistsError:
                 try:
@@ -131,14 +136,56 @@ class _cache_lock:
                 time.sleep(0.2)
 
     def __exit__(self, *exc):
+        # remove the lock only when it is still ours: a stale-lock takeover by another process wrote its own token
         try:
-            os.remove(self.path)
-        except OSError:
+            with open(self.path, "r", encoding="ascii") as f:
+                mine = f.read() == self.token
+            if mine:
+                os.remove(self.path)
+        except (OSError, ValueError):
             pass
 
 
 def model_keys(args):
-    return [g + "/" + s for g, s, _ in catalog.scan(bundle_roots(args))]
+    """Every key the page lists: Live2D models, Spine models, title screens (in that order)."""
+    import spine_catalog
+    return ([g + "/" + s for g, s, _ in catalog.scan(bundle_roots(args))]
+            + [g + "/" + s for g, s, _ in spine_catalog.scan(bundle_roots(args), args.cache)]
+            + ["title/" + n for n in spine_catalog.TITLES])
+
+
+def key_format(key):
+    """live2d, spine or title."""
+    import spine_catalog
+    return "title" if spine_catalog.is_title_key(key) else "spine" if spine_catalog.is_spine_key(key) else "live2d"
+
+
+def spine_current(out, bundle):
+    """True when out holds this Spine extractor version's output of the current bundle."""
+    import unity_spine
+    try:
+        with open(os.path.join(out, "extract.json"), encoding="utf-8") as f:
+            rep = json.load(f)
+        return rep.get("extractorVersion") == unity_spine.EXTRACTOR_VERSION \
+            and os.path.getmtime(os.path.join(out, "extract.json")) >= os.path.getmtime(bundle)
+    except (OSError, ValueError):
+        return False
+
+
+def title_current(out):
+    """True when out holds a title made with the current layout (spine_catalog.TITLE_VERSION)."""
+    import spine_catalog
+    try:
+        with open(os.path.join(out, "extract.json"), encoding="utf-8") as f:
+            return json.load(f).get("extractorVersion") == spine_catalog.TITLE_VERSION
+    except (OSError, ValueError):
+        return False
+
+
+def title_spine(key):
+    import spine_catalog
+    t = spine_catalog.TITLES[key.split("/")[1]]
+    return "girl1002/2da%02d" % t["suit"] if "suit" in t else None
 
 
 def stale_layout(rep):
@@ -163,6 +210,14 @@ def is_current(args, key, choices=None):
     """True when the model's cache folder is current: extractor output of the current bundle, and the wanted
     patches applied (patching.in_sync)."""
     out = model_dir(args, key)
+    fmt = key_format(key)
+    if fmt == "spine":
+        import spine_catalog
+        bundle = spine_catalog.bundle_path(bundle_roots(args), key)
+        return bool(bundle) and spine_current(out, bundle)
+    if fmt == "title":
+        sk = title_spine(key)
+        return title_current(out) and (not sk or is_current(args, sk))
     bundle = catalog.find_bundle(bundle_roots(args), key)
     if not bundle or not extract_current(out, bundle):
         return False
@@ -243,6 +298,9 @@ def ensure_extracted(args, key, force=False):
     """Extract the bundle of key (girlNN/l2dSUIT) into the cache once, then bring its patches to the wanted set
     (patching.sync: base bodies get their outfit's clips, Lida's base body its skin tone; PATCHES.md). Returns the
     folder; patching.model_record(folder) is what to show."""
+    fmt = key_format(key)
+    if fmt != "live2d":
+        return ensure_spine(args, key, fmt, force)
     import unity_l2d
     bundle = catalog.find_bundle(bundle_roots(args), key)
     if not bundle:
@@ -264,8 +322,77 @@ def ensure_extracted(args, key, force=False):
     return out
 
 
+def ensure_spine(args, key, fmt, force=False):
+    """Extract a Spine model (unity_spine) or a title screen (its pictures, and the Spine model of its girls) into
+    the cache once. Spine models have no patches. Returns the folder."""
+    import spine_catalog
+    import unity_spine
+    out = model_dir(args, key)
+    if fmt == "title":
+        sk = title_spine(key)
+        if sk:
+            ensure_spine(args, sk, "spine", force)
+        with _extract_lock, _cache_lock(out):
+            if force or not title_current(out):
+                spine_catalog.extract_title(bundle_roots(args), key.split("/")[1], out)
+        return out
+    bundle = spine_catalog.bundle_path(bundle_roots(args), key)
+    if not bundle:
+        raise FileNotFoundError("no Spine bundle %s in %s" % (key, bundle_roots(args)))
+    with _extract_lock, _cache_lock(out):
+        if force or not spine_current(out, bundle):
+            tmp = out + ".tmp"
+            shutil.rmtree(tmp, ignore_errors=True)
+            try:
+                unity_spine.extract(bundle, tmp)
+            except BaseException:
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise
+            shutil.rmtree(out, ignore_errors=True)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            os.replace(tmp, out)
+    return out
+
+
+def load_json(path, encoding="utf-8"):
+    with open(path, encoding=encoding) as f:
+        return json.load(f)
+
+
+def spine_payload(args, key, d):
+    """GET /api/model of a Spine model or a title screen: the files the page's Spine player loads. A title names
+    the Spine model of its girls (base, skeleton, atlas) and its pictures."""
+    rep = load_json(os.path.join(d, "extract.json"))
+    if rep.get("type") == "title":
+        scene = rep["scene"]
+        for im in scene["back"] + scene["front"]:
+            im["url"] = "/models/" + key + "/" + im["file"]
+        sp = scene.get("spine")
+        out = {"key": key, "format": "title", "extract": rep, "scene": scene}
+        if sp:
+            srep = load_json(os.path.join(model_dir(args, sp["key"]), "extract.json"))
+            out.update({"base": "/models/" + sp["key"] + "/", "spine": srep})
+            anims = [sp["animation"]] if sp["animation"] in srep["animations"] else sorted(srep["animations"])[:1]
+        else:
+            anims = []
+        out["behaviour"] = spine_behaviour(anims)
+        return out
+    names = sorted(rep["animations"])
+    first = [n for n in names if re.search(r"stand|idle", n, re.I)] or names[:1]
+    return {"key": key, "format": "spine", "base": "/models/" + key + "/", "spine": rep, "extract": rep,
+            "behaviour": spine_behaviour(first[:1])}
+
+
+def spine_behaviour(idle):
+    """A Spine model plays its stand (or idle, else first) animation in a loop; no table drives Spine touches."""
+    return {"source": "spine", "idle": [[{"clip": idle[0], "weight": 1}]] if idle else [], "idleR": [],
+            "actions": [], "look": [], "clipInfo": {}}
+
+
 def model_payload(args, key, d):
     """What GET /api/model and POST /api/patch answer: the composed model record (extract.json + patches)."""
+    if key_format(key) != "live2d":
+        return spine_payload(args, key, d)
     rep = patching.model_record(d)
     rep.setdefault("patches", [])
     anim = json.load(open(os.path.join(d, "animator.json"), encoding="utf-8"))
@@ -294,6 +421,8 @@ def export_args(body):
     key = body.get("key")
     if not isinstance(key, str) or not catalog.valid_key(key):
         raise ValueError("bad model key")
+    if key_format(key) != "live2d":
+        raise ValueError("the loop video export is for Live2D models only")
     out = []
     for k, (lo, hi, typ) in EXPORT_LIMITS.items():
         v = body.get(k)
@@ -507,6 +636,8 @@ class Handler(BaseHTTPRequestHandler):
             key, pid, on = body.get("key"), body.get("id"), body.get("on")
             if not isinstance(key, str) or not catalog.valid_key(key):
                 return self.send_json(400, {"error": "bad model key"})
+            if key_format(key) != "live2d":
+                return self.send_json(400, {"error": "Spine models and title screens have no patches"})
             if not isinstance(pid, str) or pid not in {p.id for p in patching.all_patches()}:
                 return self.send_json(400, {"error": "unknown patch"})
             if on not in (True, False, None):
@@ -628,15 +759,22 @@ def cmd_extract(args):
               % (args.key, args.out, len(rep["motions"]), rep["physicsSettings"], len(rep["warnings"])))
         return 0
     import unity_l2d
+    import unity_spine
     try:
         d = ensure_extracted(args, args.key, force=True)
-    except (FileNotFoundError, unity_l2d.NoModelError) as e:
+    except (FileNotFoundError, unity_l2d.NoModelError, unity_spine.NotSpine) as e:
         sys.exit("FAIL: %s" % e)
     if args.out:
         if os.path.exists(args.out) and os.listdir(args.out):
             sys.exit("FAIL: --out %s is not empty" % args.out)
         shutil.copytree(d, args.out, dirs_exist_ok=True)
         d = args.out
+    if key_format(args.key) != "live2d":
+        rep = load_json(os.path.join(d, "extract.json"))
+        what = ("Spine %s, %d animations, %d pages, %d warnings" % (rep["spine"], len(rep["animations"]), len(rep["pages"]),
+                len(rep["warnings"]))) if rep.get("type") == "spine" else "title screen pictures"
+        print("EXTRACT OK %s -> %s (%s)" % (args.key, d, what))
+        return 0
     rep = patching.model_record(d)
     applied = [p["id"] for p in rep.get("patches", []) if p.get("state") == "applied"]
     print("EXTRACT OK %s -> %s (%d motions, %d physics settings, %d warnings; model file %s; patches: %s)"

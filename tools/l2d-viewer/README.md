@@ -2,7 +2,8 @@
 
 A local page that shows every Live2D model of Girl Cafe Gun the way the game plays it: the idle sequence, the touch
 reactions, look-at and hair physics. It also saves a model as standard Cubism files and exports a seamless loop
-video with a transparent background.
+video with a transparent background. It also plays the game's Spine animations (dress-up skins, animated cards, the
+title girls) and shows the four title screens as the phone shows them.
 
 This folder holds code only. It reads the game data you already have; no game picture, model or table is in the
 repository.
@@ -104,6 +105,29 @@ allow them in this repository, so put them in `work/vendor/` yourself, once:
 Not shown: voice audio (only the voice event name), the blink and breathing the game adds in C# (the clips already
 blink), affection bands other than 26 to 55, the day/night loop switch.
 
+### Spine models and title screens
+
+- **Spine models**: every Spine bundle of `2danimation/` (120 in the EN 1.0.9 data, all Spine 3.8 JSON). Badge
+  "Spine". Names from the tables:
+  - Dress-up skin: `girl/SpineSuit.txt` row with this girl and `ModelId` (its `ModelName` text; `ClothName` swaps two
+    skin names in the game's text). 30 of the 48 skins are Spine, 18 are Live2D; all 48 are listed.
+  - Animated card: the card whose `L2dCardId` is `girlNN_S3xxx` (the card prefab loads `girlNN_2da3xxx`), else the
+    card `xxx` of that girl [INFER]. No name found: "Spine N".
+  - Title animation: `girl1002_2da01..03`, the girls of the snow, sky and shards titles.
+- **Title screens** (section at the top): hall, sky, snow and shards as `title_screens.lua` of the phone build sets
+  them: background picture covering a 19.5:9 phone screen, the Spine girls at the prefab's place and scale, the logo.
+  The view is cropped to the screen. Options: title background, title logo. The sky title's cherry petals (particle
+  systems) are not drawn. The hall girls picture uses a place measured on a phone screenshot (`spine_catalog.py`).
+- "As in game" loops the model's stand (or idle) animation; "One clip" plays any animation. Layers are the slots.
+  Screenshot and model .zip work; the loop video export is for Live2D models only.
+- Not shown: the 4 bundles of `2danimation/` that are Unity sprite rigs, not Spine (`bglogin02_2da`, an old title
+  that `UI_Login.lua` no longer loads; `girl03_2da3022`, `girl10_2da80011`, `girl14_2da3008`); the backgrounds of the
+  animated cards (`l2dbg/`).
+- The Spine player (`web/spine.js`) is written for this tool from the published Spine 3.8 JSON format; it holds no
+  Esoteric Software runtime code (the Spine runtimes need a Spine Editor licence). It does what the game's skeletons
+  use: all bone inherit modes, IK (one and two bones, softness, stretch), transform and path constraints, weighted
+  meshes, deform, draw order, clipping (stencil), normal, additive, multiply and screen blending, two-colour tint.
+
 ## How it works
 
 | File | Job |
@@ -113,8 +137,10 @@ blink), affection bands other than 26 to 55, the day/night loop switch.
 | `catalog.py` | names and kinds; the in-game behaviour resolved to clips that exist in the bundle |
 | `patching.py`, `patches/` | the patch framework (find, apply, revert, compose, check) and the patches; `PATCHES.md` |
 | `base_models.py` | base-body measurements used by the two patches: donor outfit, rest values, skin stats and recolour |
+| `unity_spine.py` | Spine bundle -> skeleton .json, .atlas, page PNGs; title pictures |
+| `spine_catalog.py` | Spine keys (`girlNN/2daXX`, `title/<name>`), their names, the title screen layouts |
 | `l2d_viewer.py` | the commands and the page server |
-| `web/` | the page; `runtime.js` drives the Cubism framework (exact-time clip evaluation for exports, look-at, picking), `core-shim.js` lets framework 5-r.5 run on Core 5.1 |
+| `web/` | the page; `runtime.js` drives the Cubism framework (exact-time clip evaluation for exports, look-at, picking), `core-shim.js` lets framework 5-r.5 run on Core 5.1; `spine.js` is the Spine player, `spine-model.js` gives it the members the page uses on a Live2D model |
 | `export.py`, `render.mjs`, `gates.mjs` | export: headless Edge renders frames at exact clip times, ffmpeg encodes VP9 with alpha, the gates check the result |
 | `build_framework.mjs` | framework TypeScript -> browser modules |
 
@@ -165,3 +191,4 @@ export request, and runs one export at a time.
 
 Without game data only the synthetic tests run. Set `GCG_DATA` (and `GCG_APK` for the card table) to run the tests
 on real models; `L2D_REFERENCE` (the girl04/l2d00 folder of an independent extraction) adds the byte comparison.
+`test_spine.py` runs `node test_spine_js.mjs` (the Spine player's maths on small skeletons) when Node is on `PATH`.

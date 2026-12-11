@@ -130,7 +130,9 @@ def discovery_errors():
 def load_choices(cache):
     try:
         with open(os.path.join(cache, CHOICES), encoding="utf-8") as f:
-            return json.load(f).get("models", {})
+            models = json.load(f)
+        models = models.get("models", {}) if isinstance(models, dict) else {}
+        return models if isinstance(models, dict) else {}
     except (OSError, ValueError):
         return {}
 

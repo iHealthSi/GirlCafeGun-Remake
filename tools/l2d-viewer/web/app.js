@@ -1,5 +1,6 @@
 // GCG Live2D viewer page: catalog, the model as the game plays it, saving and export.
 import { L2DModel } from "/web/runtime.js";
+import { SpineModel } from "/web/spine-model.js";
 
 const $ = (s) => document.querySelector(s);
 const state = { catalog: null, key: null, model: null, info: null, view: null, fit: null, mode: "game",
@@ -7,7 +8,9 @@ const state = { catalog: null, key: null, model: null, info: null, view: null, f
   scenery: [], lastVoice: "", t: 0, userHidden: new Set(), highlight: null, layerOpen: new Set() };
 const canvas = $("#cv"), overlay = $("#overlay"), stage = $("#stage");
 window.__viewer = state; // for tests and the browser console
-const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
+// stencil: Spine clipping attachments (spine.js) mask with stencil bit 0
+const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true, stencil: true });
+const isSpine = (m) => m && m.kind === "spine";
 const FADE = 0.3; // Live2DModel.Play default cross-fade (research: NextMotionCfg time = 0.3f)
 
 // ------------------------------------------------------------------------------------------------ catalog
@@ -20,22 +23,25 @@ async function loadCatalog() {
   if (want && state.catalog.models.some((m) => m.key === want)) openModel(want);
 }
 
-function badge(kind) {
-  if (kind === "Live2D card") return '<span class="badge l2d">Live2D card</span>';
-  if (kind === "Dress-up skin") return '<span class="badge skin">Dress-up</span>';
-  return "";
+function badge(m) {
+  const spine = m.format === "spine" ? '<span class="badge sp">Spine</span>' : "";
+  if (m.kind === "Live2D card") return '<span class="badge l2d">Live2D card</span>';
+  if (m.kind === "Animated card") return '<span class="badge l2d">Animated card</span>' + spine;
+  if (m.kind === "Dress-up skin") return '<span class="badge skin">Dress-up</span>' + spine;
+  return spine;
 }
 
 // Playable girls are girl01-girl99 (3 or more models each; custom Neptune, girl27, has 2); the other characters,
-// girl101 and up, have 1 or 2 models. Two sections, each in catalog order.
+// girl101 and up, have 1 or 2 models. Title screens first, then the two sections, each in catalog order.
 const isMainGirl = (g) => Number(g.girl.slice(4)) < 100;
 
 function renderList() {
   const q = $("#search").value.trim().toLowerCase();
   const side = $("#side");
   side.innerHTML = "";
-  const sections = [["Girls", state.catalog.girls.filter(isMainGirl)],
-                    ["Other characters", state.catalog.girls.filter((g) => !isMainGirl(g))]];
+  const sections = [["Title screens", state.catalog.girls.filter((g) => g.girl === "title")],
+                    ["Girls", state.catalog.girls.filter(isMainGirl)],
+                    ["Other characters", state.catalog.girls.filter((g) => g.girl !== "title" && !isMainGirl(g))]];
   for (const [title, girls] of sections) {
     const shown = girls.map((g) => [g, state.catalog.models.filter((m) => m.girl === g.girl &&
       (!q || [m.key, m.name, m.outfit, m.girlName, m.card, m.kind].join(" ").toLowerCase().includes(q)))])
@@ -59,7 +65,7 @@ function renderGirl(side, g, ms, q) {
     row.className = "m" + (m.key === state.key ? " on" : "");
     row.dataset.key = m.key;
     row.innerHTML = (m.thumb ? `<img loading="lazy" src="/api/thumb/${m.key}" alt="">` : '<div class="ph"></div>') +
-      `<div class="t"><b>${esc(m.name)}</b><span>${m.suit}${badge(m.kind)}</span></div>`;
+      `<div class="t"><b>${esc(m.name)}</b><span>${esc(m.suit)}${badge(m)}</span></div>`;
     row.onclick = () => openModel(m.key);
     d.appendChild(row);
   }
@@ -89,7 +95,8 @@ async function openModel(key, keepLayers = false) {
   // info.model3 is the composed model file: the game's files plus the model's applied patches (patching.py)
   let model;
   try {
-    model = await L2DModel.load(gl, info.base, info.model3, "/shaders/");
+    model = info.format === "spine" || info.format === "title" ? await SpineModel.load(gl, info)
+      : await L2DModel.load(gl, info.base, info.model3, "/shaders/");
   } catch (e) {
     if (state.key === key) $("#empty").textContent = "Error loading " + key + ": " + (e && e.message || e);
     return;
@@ -103,19 +110,23 @@ async function openModel(key, keepLayers = false) {
   state.loadedFor = { key, model };
   state.info = info;
   state.beh = info.behaviour;
-  // look-at parameters from the game table (x/y by name; range from the table, else the parameter range)
-  const P = model.core.parameters;
-  model.lookParams = (state.beh.look || []).map((l) => {
-    const i = model.paramIds.indexOf(l.param);
-    if (i < 0) return null;
-    const lim = l.limit || [P.minimumValues[i], P.maximumValues[i]];
-    return { id: l.param, axis: /_X$/.test(l.param) ? "x" : "y", min: lim[0], max: lim[1], dir: l.dir || 1 };
-  }).filter(Boolean);
-  if (!model.lookParams.length) model.lookParams = null;
+  if (!isSpine(model)) {
+    // look-at parameters from the game table (x/y by name; range from the table, else the parameter range)
+    const P = model.core.parameters;
+    model.lookParams = (state.beh.look || []).map((l) => {
+      const i = model.paramIds.indexOf(l.param);
+      if (i < 0) return null;
+      const lim = l.limit || [P.minimumValues[i], P.maximumValues[i]];
+      return { id: l.param, axis: /_X$/.test(l.param) ? "x" : "y", min: lim[0], max: lim[1], dir: l.dir || 1 };
+    }).filter(Boolean);
+    if (!model.lookParams.length) model.lookParams = null;
+  }
   // scenery: drawables far outside the model canvas (the card room), same rule as the export
   model.update(0);
   const c = model.canvasInfo(), lim = 3 * Math.max(c.w, c.h);
   state.scenery = model.drawableBoxes().filter((b) => Math.max(Math.abs(b.x0), Math.abs(b.x1), Math.abs(b.y0), Math.abs(b.y1)) > lim).map((b) => b.i);
+  document.body.classList.toggle("spine", isSpine(model));
+  document.body.classList.toggle("titlescene", !!model.scene);
   // a patch switch reloads the same model with other textures or clips: the drawable ids stay, so the layer choices do
   state.userHidden = keep ? keep.hidden : new Set();
   state.highlight = null;
@@ -126,9 +137,10 @@ async function openModel(key, keepLayers = false) {
   const bor = info.extract && info.extract.borrowed;
   const donor = bor && state.catalog.models.find((m) => m.key === bor.from);
   const borLine = bor ? ` · clips of ${esc(donor ? donor.name : bor.from)} (${esc(bor.from.split("/")[1])})` : "";
-  $("#info").innerHTML = `<h2>${esc(meta.name)}</h2><div>${esc(meta.girlName)} · ${meta.key}${meta.card ? " · card " + meta.card : ""}${meta.kind ? " · " + esc(meta.kind) : ""}${borLine}</div>`;
+  const spLine = info.spine ? ` · Spine ${esc(info.spine.spine)}` : "";
+  $("#info").innerHTML = `<h2>${esc(meta.name)}</h2><div>${esc(meta.girlName)} · ${meta.key}${meta.card ? " · card " + meta.card : ""}${meta.kind ? " · " + esc(meta.kind) : ""}${borLine}${spLine}</div>`;
   $("#drivingRow").style.display = state.beh.idleR && state.beh.idleR.length ? "" : "none";
-  renderPatches(info.extract.patches || []);
+  renderPatches((info.extract && info.extract.patches) || []);
   renderClips();
   state.idleIdx = 0;
   state.cur = null;
@@ -284,6 +296,7 @@ function drawableBox(id) {
 }
 
 function drawableBoxAt(i) {
+  if (isSpine(state.model)) return state.model.slotBox(i);
   const v = state.model.core.drawables.vertexPositions[i];
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (let j = 0; j < v.length; j += 2) { x0 = Math.min(x0, v[j]); x1 = Math.max(x1, v[j]); y0 = Math.min(y0, v[j + 1]); y1 = Math.max(y1, v[j + 1]); }
@@ -454,7 +467,12 @@ function drawAreas() {
 // mesh; a part's tick does it for everything under it. Hidden meshes stay hidden in screenshots and leave the loop
 // export too (body.hide). Hovering a row outlines it on the canvas.
 function buildLayers() {
-  const core = state.model.core, P = core.parts, D = core.drawables;
+  // a Spine model: its slots, in setup draw order, with no folders
+  const core = isSpine(state.model)
+    ? { parts: { count: 0, ids: [], parentIndices: [] },
+        drawables: { count: state.model.slotIds.length, ids: state.model.slotIds, parentPartIndices: state.model.slotIds.map(() => -1) } }
+    : state.model.core;
+  const P = core.parts, D = core.drawables;
   const kids = Array.from({ length: P.count }, () => ({ parts: [], meshes: [] }));
   const root = { parts: [], meshes: [] };
   for (let i = 0; i < P.count; i++) (P.parentIndices[i] >= 0 ? kids[P.parentIndices[i]] : root).parts.push(i);
@@ -463,7 +481,7 @@ function buildLayers() {
   const collect = (p) => under[p] || (under[p] = [...kids[p].meshes, ...kids[p].parts.flatMap(collect)]);
   for (let p = 0; p < P.count; p++) collect(p);
   state.layers = { P, D, kids, root, under };
-  $("#layercount").textContent = P.count + " parts, " + D.count + " meshes";
+  $("#layercount").textContent = isSpine(state.model) ? D.count + " slots" : P.count + " parts, " + D.count + " meshes";
   renderLayers();
 }
 
@@ -537,11 +555,14 @@ function applyOptions() {
   if (!m) return;
   m.physicsOn = $("#optPhysics").checked;
   m.hidden = new Set([...($("#optScenery").checked ? [] : state.scenery), ...state.userHidden]);
+  if (isSpine(m)) { m.showBackground = $("#optTitleBg").checked; m.showLogo = $("#optTitleLogo").checked; }
+  $("#btnExport").disabled = isSpine(m);
+  $("#btnExport").title = isSpine(m) ? "The loop video export is for Live2D models only" : "";
   const bg = $("#optBg").value;
   stage.classList.toggle("checker", bg === "checker");
   stage.style.background = bg === "checker" ? "" : bg;
 }
-for (const id of ["#optPhysics", "#optScenery", "#optBg"]) $(id).onchange = applyOptions;
+for (const id of ["#optPhysics", "#optScenery", "#optBg", "#optTitleBg", "#optTitleLogo"]) $(id).onchange = applyOptions;
 $("#optDriving").onchange = () => { state.idleIdx = 0; if (state.mode === "game") { state.next = null; startIdle(); } };
 $("#optScenery").addEventListener("change", fitView);
 document.querySelectorAll("#mode button").forEach((b) => b.onclick = () => {
@@ -737,16 +758,20 @@ const STEP_DT = 1 / 60, HIST_MAX = 900;
 const hist = { frames: [], idx: -1, model: null };
 let pendingStep = 0;
 function snapshot(m) {
-  hist.frames.push({ p: Float32Array.from(m.core.parameters.values), o: Float32Array.from(m.core.parts.opacities), t: state.t });
+  hist.frames.push(isSpine(m) ? { s: m.snapshot(), t: state.t }
+    : { p: Float32Array.from(m.core.parameters.values), o: Float32Array.from(m.core.parts.opacities), t: state.t });
   if (hist.frames.length > HIST_MAX) hist.frames.shift();
   hist.idx = hist.frames.length - 1;
 }
 function restore(m, i) {
   const f = hist.frames[i];
-  m.core.parameters.values.set(f.p);
-  m.core.parts.opacities.set(f.o);
-  m.core.update();
-  if (m.hidden.size) for (const k of m.hidden) m.core.drawables.opacities[k] = 0;
+  if (isSpine(m)) m.restore(f.s);
+  else {
+    m.core.parameters.values.set(f.p);
+    m.core.parts.opacities.set(f.o);
+    m.core.update();
+    if (m.hidden.size) for (const k of m.hidden) m.core.drawables.opacities[k] = 0;
+  }
   state.t = f.t;
   hist.idx = i;
 }
@@ -796,6 +821,7 @@ function frame(now) {
       if (!state.dragBack.ids.some((id) => id in m.extra)) state.dragBack = null;
     }
     if (advance) { m.update(dt); snapshot(m); }
+    else if (isSpine(m)) m.pose();      // paused: the same frame again (draw skips hidden slots itself)
     else {
       // Paused: no update() runs, so rebuild the drawables from the stored parameters here. That is what makes a
       // layer tick (m.hidden) take effect on the frozen frame, hide or show.
