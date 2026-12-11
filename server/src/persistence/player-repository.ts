@@ -337,6 +337,7 @@ import {
 import {
   isNativeFixedHouseObjectId,
   completeHouseRooms,
+  HOUSE_ROOM_IDS,
   type HouseChanges,
   type HouseData,
   type HouseRoomState,
@@ -7579,8 +7580,9 @@ function applyCafeStaff(player: Player, rows: unknown, now: number): number[][][
   const waitersBefore = cafeWaiterIds(player);
   player.cafe.roomGirlsList = normalized;
   player.cafe.rooms = completeHouseRooms(player.cafe.rooms);
+  // The three staff rows are Cafe, Rest and Dorm (rooms 1, 2, 6, the first three); the backyard (room 5) has none.
   for (const [index, room] of player.cafe.rooms.entries())
-    room.girlIds = normalized[index]!.map((girl) => girl.girlId);
+    room.girlIds = (normalized[index] ?? []).map((girl) => girl.girlId);
   for (const girlId of cafeWaiterIds(player))
     if (!waitersBefore.has(girlId)) girlMissionProgress(player, "waiter", girlId, now);
   return normalized.map((row) => row.map(({ girlId, modelId }) => [girlId, modelId]));
@@ -8213,14 +8215,14 @@ export class PlayerRepository {
         Number.isSafeInteger(value) && value >= 0 && value <= 0xffff_ffff;
       const comfortBefore = cafeComfort(player, catalog);
       const furniture = (player.cafe.furniture ??= []);
-      const rooms = (player.cafe.rooms ??= [1, 2, 6].map((roomId) => ({
+      const rooms = (player.cafe.rooms ??= HOUSE_ROOM_IDS.map((roomId) => ({
         roomId,
         girlIds: [],
         friendGirlId: 0,
         themeId: 0,
         furnitureIds: [],
       })));
-      for (const roomId of [1, 2, 6])
+      for (const roomId of HOUSE_ROOM_IDS)
         if (!rooms.some((room) => room.roomId === roomId))
           rooms.push({
             roomId,
@@ -8311,7 +8313,7 @@ export class PlayerRepository {
       }
       const changedRooms = new Set<number>();
       for (const change of changes.rooms) {
-        if (![1, 2, 6].includes(change.roomId) || changedRooms.has(change.roomId))
+        if (!HOUSE_ROOM_IDS.includes(change.roomId) || changedRooms.has(change.roomId))
           throw new HouseOperationError("invalid_room");
         changedRooms.add(change.roomId);
         const room = rooms.find((room) => room.roomId === change.roomId)!;

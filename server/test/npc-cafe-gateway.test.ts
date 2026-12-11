@@ -128,7 +128,7 @@ describe("café visits to NPC cafés", () => {
       const house = decodeFields(firstBytes(fields, 3)!);
       expect(firstNumber(house, 1)).toBe(roleIds[2]);
       // HouseCache rooms (field 4): 1, 2 and 6.
-      expect(house.filter(({ fieldNumber }) => fieldNumber === 4)).toHaveLength(3);
+      expect(house.filter(({ fieldNumber }) => fieldNumber === 4)).toHaveLength(4);
       const cafe = decodeFields(firstBytes(fields, 4)!);
       expect(firstNumber(cafe, 1)).toBeGreaterThanOrEqual(1); // level
       // CafePb roomgirlslist (field 7): exactly three wraps.

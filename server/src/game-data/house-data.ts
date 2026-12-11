@@ -18,12 +18,20 @@ export interface HouseRoomState {
   furnitureIds: number[];
 }
 
-/** GetGirlinWhichArea returns unassigned unless all three native areas exist,
- * including the locked bedrooms. Always restore the complete structural set. */
+/**
+ * The client builds one NCafeArea per room record (NCafeDataController.Areas, filled only from the room list):
+ * 1 Cafe, 2 Rest, 6 Dorm, 5 Outdoor (backyard; last, so code that reads the first three by position keeps working). GetGirlinWhichArea returns unassigned unless the native areas
+ * exist, including the locked bedrooms. The backyard exterior switch (NCafeSceneController.OnAddDiyObj ->
+ * Place2Area(item, parent, Scene.Area)) dereferences GetArea(5) with no null check when it runs in the
+ * backyard (APK 0.1.3 libil2cpp 0x1d68594; phone 2026-12-11: NullReferenceException, both backyards drawn,
+ * game stuck until a restart). Always restore the complete structural set.
+ */
+export const HOUSE_ROOM_IDS: readonly number[] = Object.freeze([1, 2, 6, 5]);
+
 export function completeHouseRooms(
   rooms: readonly HouseRoomState[] = [],
 ): HouseRoomState[] {
-  return [1, 2, 6].map(
+  return HOUSE_ROOM_IDS.map(
     (roomId) =>
       rooms.find((room) => room.roomId === roomId) ?? {
         roomId,

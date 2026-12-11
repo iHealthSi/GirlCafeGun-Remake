@@ -16,7 +16,7 @@ function repeatedMessages(payload: Buffer, number: number): Buffer[] {
 
 describe("optional cafe profile projection", () => {
   it("keeps the legacy house response byte-identical when furniture is absent", () => {
-    const legacy = "0807120e08072202080122020802220208061a00";
+    const legacy = "080712120807220208012202080222020806220208051a00";
     expect(makeHouseInfoResponse(7).toString("hex")).toBe(legacy);
     expect(makeHouseInfoResponse(7, []).toString("hex")).toBe(legacy);
   });
@@ -66,7 +66,7 @@ describe("optional cafe profile projection", () => {
     expect(firstNumber(decodeFields(house), 1)).toBe(7);
     expect(
       repeatedMessages(house, 4).map((room) => firstNumber(decodeFields(room), 1)),
-    ).toEqual([1, 2, 6]);
+    ).toEqual([1, 2, 6, 5]);
     expect(firstBytes(outer, 3)).toEqual(Buffer.alloc(0));
     expect(repeatedMessages(house, 5)).toEqual([]);
 
