@@ -176,28 +176,37 @@ function regionOffsets(att) {
   const r = att.region;
   const rsx = (att.width / r.ow) * att.scaleX, rsy = (att.height / r.oh) * att.scaleY;
   const lx = (-att.width / 2) * att.scaleX + r.ox * rsx, ly = (-att.height / 2) * att.scaleY + r.oy * rsy;
-  const rot = r.rotate === 90 || r.rotate === 270;
   const lx2 = lx + r.w * rsx, ly2 = ly + r.h * rsy;              // size is the unrotated, trimmed size
   const c = Math.cos(att.rotation * DEG), s = Math.sin(att.rotation * DEG);
   const pts = [[lx, ly], [lx, ly2], [lx2, ly2], [lx2, ly]];
   att.offset = new Float32Array(8);
   pts.forEach(([x, y], i) => { att.offset[i * 2] = x * c - y * s + att.x; att.offset[i * 2 + 1] = x * s + y * c + att.y; });
-  // page UVs of the same corners; a region packed rotated 90 degrees has its image turned clockwise on the page
-  const { u, v, u2, v2 } = r;
-  att.uvs = rot ? Float32Array.from([u2, v2, u, v2, u, v, u2, v]) : Float32Array.from([u, v2, u, v, u2, v, u2, v2]);
+  // page UVs of the same corners (trimmed image: bottom-left, top-left, top-right, bottom-right; y down)
+  att.uvs = Float32Array.from([...pageUV(r, 0, r.h), ...pageUV(r, 0, 0), ...pageUV(r, r.w, 0), ...pageUV(r, r.w, r.h)]);
+}
+
+// Page UV of a point of the trimmed image (tx, ty in pixels, y down). The packer turns a region's image by 0, 90,
+// 180 or 270 degrees ("rotate: true" = 90): at 90 the image's x runs up the page and its y to the right; at 270 the
+// image's x runs down and its y to the left; at 180 both are reversed. The packed rect is w x h (h x w turned).
+function pageUV(r, tx, ty) {
+  let px, py;
+  switch (r.rotate) {
+    case 90: px = ty; py = r.w - tx; break;
+    case 180: px = r.w - tx; py = r.h - ty; break;
+    case 270: px = r.h - ty; py = tx; break;
+    default: px = tx; py = ty;
+  }
+  return [(r.x + px) / r.page.w, (r.y + py) / r.page.h];
 }
 
 // mesh UVs: the JSON's are 0..1 over the original (untrimmed) image; map them onto the page
+// (the trimmed image sits in the original at offset ox from the left and oy from the bottom)
 function meshUVs(r, ruv) {
-  const out = new Float32Array(ruv.length), pw = r.page.w, ph = r.page.h;
-  if (r.rotate === 90 || r.rotate === 270) {
-    const u = r.u - (r.oh - r.oy - r.h) / pw, v = r.v - (r.ow - r.ox - r.w) / ph;
-    const w = r.oh / pw, h = r.ow / ph;
-    for (let i = 0; i < ruv.length; i += 2) { out[i] = u + ruv[i + 1] * w; out[i + 1] = v + h - ruv[i] * h; }
-    return out;
+  const out = new Float32Array(ruv.length), top = r.oh - r.oy - r.h;
+  for (let i = 0; i < ruv.length; i += 2) {
+    const [u, v] = pageUV(r, ruv[i] * r.ow - r.ox, ruv[i + 1] * r.oh - top);
+    out[i] = u; out[i + 1] = v;
   }
-  const u = r.u - r.ox / pw, v = r.v - (r.oh - r.oy - r.h) / ph, w = r.ow / pw, h = r.oh / ph;
-  for (let i = 0; i < ruv.length; i += 2) { out[i] = u + ruv[i] * w; out[i + 1] = v + ruv[i + 1] * h; }
   return out;
 }
 

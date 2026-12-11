@@ -120,6 +120,39 @@ function skeleton(json) { return new Skeleton(new SkeletonData(json, atlas)); }
   check("rotated region: image top-left at the page's (u, v2)", near(r.uvs[2], tu.u) && near(r.uvs[3], tu.v2));
 }
 
+{ // atlas regions packed turned 180 and 270 degrees: a mesh corner lands where the turn puts it
+  const at = parseAtlas(`
+p.png
+size: 100,100
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+r180
+  rotate: 180
+  xy: 10, 20
+  size: 30, 40
+  orig: 30, 40
+  offset: 0, 0
+  index: -1
+r270
+  rotate: 270
+  xy: 50, 50
+  size: 30, 40
+  orig: 30, 40
+  offset: 0, 0
+  index: -1
+`);
+  const mk = (name) => ({ type: "mesh", path: name, uvs: [0, 0, 1, 0, 1, 1], triangles: [0, 1, 2], hull: 3, vertices: [0, 0, 1, 0, 1, 1], width: 30, height: 40 });
+  const d = new SkeletonData({ bones: [{ name: "root" }], slots: [{ name: "a", bone: "root", attachment: "m" }, { name: "b", bone: "root", attachment: "m" }],
+    skins: [{ name: "default", attachments: { a: { m: mk("r180") }, b: { m: mk("r270") } } }] }, at);
+  const s = new Skeleton(d), u1 = s.slots[0].attachment.uvs, u2 = s.slots[1].attachment.uvs;
+  // image top-left (0, 0): at 180 the packed rect's bottom-right (40, 60); at 270 the packed rect's top-right (90, 50)
+  check("180: image top-left at the page's bottom-right of the rect", near(u1[0], 0.4) && near(u1[1], 0.6), [u1[0], u1[1]]);
+  check("270: image top-left at the page's top-right of the rect", near(u2[0], 0.9) && near(u2[1], 0.5), [u2[0], u2[1]]);
+  // image top-right (1, 0): at 270 it is the rect's bottom-right (90, 80)
+  check("270: image top-right at the rect's bottom-right", near(u2[2], 0.9) && near(u2[3], 0.8), [u2[2], u2[3]]);
+}
+
 { // particles.js: curves, gradients, emission, limit velocity
   check("curve constant", evalCurve({ m: 0, s: 2, n: 5 }, 0.5, 0.3) === 2);
   check("curve random between constants", near(evalCurve({ m: 3, s: 10, n: 2 }, 0, 0.25), 4));
