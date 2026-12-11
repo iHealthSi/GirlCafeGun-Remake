@@ -21,7 +21,7 @@ export class SpineModel {
         for (const im of list || []) {
           const t = await loadTexture(gl, im.url);
           m.textures.push(t.tex);
-          m.images.push({ ...im, layer, tex: t.tex });
+          m.images.push({ ...im, logo: im.layer === "logo", layer, tex: t.tex });
         }
       }
     }
@@ -127,7 +127,7 @@ export class SpineModel {
 
   // the box of the whole current animation (sampled 12 times), not of one frame: some animations grow from a dot
   bounds(skip) {
-    if (this.scene) { const [w, h] = this.scene.frame; return { x0: -w / 2, x1: w / 2, y0: -h / 2, y1: h / 2 }; }
+    if (this.scene && this.showBackground !== false) { const [w, h] = this.scene.frame; return { x0: -w / 2, x1: w / 2, y0: -h / 2, y1: h / 2 }; }
     if (!this.cur || !(this.cur.anim.duration > 0)) return this.frameBounds(skip);
     const keep = this.snapshot(), d = this.cur.anim.duration;
     let box = null;
@@ -164,7 +164,8 @@ export class SpineModel {
   draw(view, w, h) {
     const r = this.r, gl = this.gl;
     r.begin(view, w, h);
-    if (this.scene) {                  // a title screen shows what the phone screen shows: crop to the frame
+    // with its background, a title or a card shows what the screen shows: crop to the frame
+    if (this.scene && this.showBackground !== false) {
       const [fw, fh] = this.scene.frame;
       const X = (x) => ((x - view.x0) / (view.x1 - view.x0)) * w, Y = (y) => ((y - view.y0) / (view.y1 - view.y0)) * h;
       const x0 = Math.max(0, Math.floor(X(-fw / 2))), y0 = Math.max(0, Math.floor(Y(-fh / 2)));
@@ -200,7 +201,7 @@ export class SpineModel {
       }
       if (clip) r.clipEnd();
     }
-    if (showLogo) for (const im of this.images) if (im.layer === "front") this.drawImage(im);
+    for (const im of this.images) if (im.layer === "front" && (im.logo ? showLogo : showBack)) this.drawImage(im);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.disable(gl.SCISSOR_TEST);
     gl.bindVertexArray(null);          // the Live2D renderer sets attributes without a vertex array of its own

@@ -244,3 +244,157 @@ def extract_title(bundles, name, out_dir):
     with open(os.path.join(out_dir, "extract.json"), "w", encoding="utf-8") as f:
         json.dump(rep, f, ensure_ascii=False, indent=1)
     return rep
+
+
+# ------------------------------------------------------------------------------------------------ animated cards
+# An animated card shows its Spine over the card's background picture (l2dbg/), as the card prefab
+# (l2dcard/girlNN_s3xxx_prefab.u) does: ImgCard, the background, is stretched over the 1080 x 1920 card. The game places
+# the Spine in C# (Live2DMgr.ShowCard). Some cards stack more pictures over the Spine (Top, Girl, Che, MT,
+# "ImgCard (1)": a Canvas with override sorting, or a sibling named Top): card_pictures reads them in that order. Here the place comes from card_layouts.json (fit_cards.py: each Spine's first
+# frame fitted into the card's static art, cardbig/girlNN_cardXX). The clear fits (offset under 120, score 0.88 or more)
+# all have scale 1 (skeleton drawn in card units) or 1.9424 (skeleton drawn on a 556 x 988 board, 1080 / 556); a fit
+# that is not clear gives way to that rule: 1.9424 for a skeleton less than 1350 high, else 1, at the card centre [INFER].
+CARD = (1080.0, 1920.0)
+HALF_BOARD = 1080.0 / 556.0
+CARD_VERSION = 2   # bump when card scenes change: card.json is made again
+
+
+def card_layouts():
+    def load():
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "card_layouts.json"), encoding="utf-8") as f:
+                return json.load(f).get("cards", {})
+        except (OSError, ValueError):
+            return {}
+    return catalog.cached(("card_layouts",), load)
+
+
+def _card_prefab_pictures(bundles, prefab):
+    """[(l2dbg bundle, x, y, w, h, front, order)] of a card prefab's root children, in card units (y up, centre 0).
+    The UI Image scripts carry no typetree: m_Sprite is the PPtr at byte 68 of the 96-byte Image data."""
+    import struct
+    import UnityPy
+    env = UnityPy.load(prefab)
+    objs = {o.path_id: o for o in env.objects}
+    first = next(iter(objs.values()))
+    ext = [e.path.lower() for e in first.assets_file.externals]
+    deps = []
+    for o in env.objects:
+        if o.type.name == "AssetBundle":
+            deps = [d for d in o.read().m_Dependencies if d.startswith("l2dbg/")]
+    cabs = {}
+    for dep in deps:
+        path = picture_bundle(bundles, dep)
+        if not path:
+            continue
+        for f in UnityPy.load(path).files.values():
+            for inner in getattr(f, "files", {}):
+                cabs["archive:/%s/%s" % (inner.lower(), inner.lower())] = dep
+    root = None
+    for o in env.objects:
+        if o.type.name == "RectTransform":
+            t = o.read_typetree()
+            if t["m_Father"]["m_PathID"] == 0:
+                root = t
+    rows = []
+    for ch in (root or {}).get("m_Children", []):
+        to = objs.get(ch["m_PathID"])
+        if not to or to.type.name != "RectTransform":
+            continue
+        t = to.read_typetree()
+        go = objs[t["m_GameObject"]["m_PathID"]].read_typetree()
+        if not go["m_IsActive"]:
+            continue
+        sprite, canvas = None, None
+        for c in go["m_Component"]:
+            co = objs.get(c["component"]["m_PathID"])
+            if not co:
+                continue
+            if co.type.name == "Canvas":
+                ct = co.read_typetree()
+                if ct.get("m_OverrideSorting"):
+                    canvas = ct.get("m_SortingOrder", 0)
+            elif co.type.name == "MonoBehaviour" and sprite is None:
+                b = co.get_raw_data()
+                if len(b) >= 80:
+                    fid, pid = struct.unpack_from("<iq", b, 68)
+                    if pid and 1 <= fid <= len(ext) and ext[fid - 1] in cabs:
+                        sprite = cabs[ext[fid - 1]]
+        if sprite:
+            s = t["m_LocalScale"]["x"]
+            rows.append({"bundle": sprite, "name": go["m_Name"], "canvas": canvas,
+                         "x": t["m_AnchoredPosition"]["x"], "y": t["m_AnchoredPosition"]["y"],
+                         "w": t["m_SizeDelta"]["x"] * s, "h": t["m_SizeDelta"]["y"] * s, "s": s})
+    base = next((r for r in rows if r["name"].startswith("ImgCard") and r["canvas"] is None), None)
+    if not base:
+        return []
+    k = CARD[0] / base["w"]
+    out = []
+    for r in rows:
+        front = r is not base
+        out.append((r["bundle"], round((r["x"] - base["x"]) * k, 2), round((r["y"] - base["y"]) * k, 2),
+                    round(r["w"] * k, 2), round(r["h"] * k, 2), front, r["canvas"] or 0))
+    return out
+
+
+def card_pictures(bundles, key):
+    """The pictures of an animated card: [(l2dbg bundle, x, y, w, h, front, order)], the background first, then the
+    pictures over the Spine by sorting order; [] when the card has none."""
+    girl, suit = key.split("/")
+    num = suit[3:]
+    if not re.match(r"3\d{3}$", num):
+        return []
+    pref = picture_bundle(bundles, "l2dcard/%s_s%s_prefab.u" % (girl, num))
+    if pref:
+        try:
+            pics = _card_prefab_pictures(bundles, pref)
+        except Exception:
+            pics = []
+        if pics:
+            back = [p for p in pics if not p[5]]
+            front = sorted((p for p in pics if p[5]), key=lambda p: p[6])
+            return back + front
+    nn = int(num) - 3000
+    for name in ("bg_l2d_%s%s_png.u" % (girl, num), "bg_l2d_%scard%02d_png.u" % (girl, nn), "bg_l2d_%s%02d_png.u" % (girl, nn)):
+        if picture_bundle(bundles, "l2dbg/" + name):
+            return [("l2dbg/" + name, 0.0, 0.0, CARD[0], CARD[1], False, 0)]
+    return []
+
+
+def card_background(bundles, key):
+    """The l2dbg bundle of an animated card's background picture, or None."""
+    pics = card_pictures(bundles, key)
+    return pics[0][0] if pics else None
+
+
+def card_layout(key, skeleton_height):
+    """(x, y, scale, source) of the Spine on the card."""
+    f = card_layouts().get(key)
+    if f and abs(f["x"]) < 120 and abs(f["y"]) < 120 and f["score"] >= 0.88:
+        return f["x"], f["y"], f["scale"], "measured (score %.2f)" % f["score"]
+    return 0.0, 0.0, (HALF_BOARD if (skeleton_height or 0) < 1350 else 1.0), "rule [INFER]"
+
+
+def extract_card_scene(bundles, key, model_dir):
+    """Write card.json and its pictures (card-bg.png, card-over-N.png) into the Spine model's folder when the card has
+    a background; returns the scene or None."""
+    import unity_spine
+    pics = card_pictures(bundles, key)
+    if not pics:
+        return None
+    with open(os.path.join(model_dir, "extract.json"), encoding="utf-8") as f:
+        rep = json.load(f)
+    back, front, n = [], [], 0
+    for bundle, x, y, w, h, is_front, _order in pics:
+        name = "card-bg.png" if not back and not is_front else "card-over-%d.png" % n
+        if name != "card-bg.png":
+            n += 1
+        unity_spine.picture(picture_bundle(bundles, bundle), os.path.join(model_dir, name))
+        (front if is_front else back).append({"file": name, "x": x, "y": y, "w": w, "h": h, "source": bundle})
+    x, y, s, src = card_layout(key, (rep.get("size") or [0, 0])[1])
+    scene = {"frame": list(CARD), "back": back, "front": front,
+             "spine": {"key": key, "x": x, "y": y, "scale": s, "bones": {}}, "background": back[0]["source"] if back else None,
+             "layout": src, "version": CARD_VERSION}
+    with open(os.path.join(model_dir, "card.json"), "w", encoding="utf-8") as f:
+        json.dump(scene, f, indent=1)
+    return scene

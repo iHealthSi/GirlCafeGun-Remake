@@ -351,6 +351,15 @@ def ensure_spine(args, key, fmt, force=False):
             shutil.rmtree(out, ignore_errors=True)
             os.makedirs(os.path.dirname(out), exist_ok=True)
             os.replace(tmp, out)
+        # an animated card's background scene (spine_catalog.extract_card_scene); "card.none" = no background
+        card = os.path.join(out, "card.json")
+        try:
+            current = load_json(card).get("version") == spine_catalog.CARD_VERSION
+        except (OSError, ValueError):
+            current = False
+        if not current and not os.path.isfile(os.path.join(out, "card.none")):
+            if spine_catalog.extract_card_scene(bundle_roots(args), key, out) is None:
+                open(os.path.join(out, "card.none"), "w").close()
     return out
 
 
@@ -379,8 +388,14 @@ def spine_payload(args, key, d):
         return out
     names = sorted(rep["animations"])
     first = [n for n in names if re.search(r"stand|idle", n, re.I)] or names[:1]
-    return {"key": key, "format": "spine", "base": "/models/" + key + "/", "spine": rep, "extract": rep,
-            "behaviour": spine_behaviour(first[:1])}
+    out = {"key": key, "format": "spine", "base": "/models/" + key + "/", "spine": rep, "extract": rep,
+           "behaviour": spine_behaviour(first[:1])}
+    if os.path.isfile(os.path.join(d, "card.json")):          # an animated card: its background and place
+        scene = load_json(os.path.join(d, "card.json"))
+        for im in scene["back"] + scene["front"]:
+            im["url"] = "/models/" + key + "/" + im["file"]
+        out["scene"] = scene
+    return out
 
 
 def spine_behaviour(idle):

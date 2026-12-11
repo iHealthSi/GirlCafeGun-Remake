@@ -127,6 +127,7 @@ async function openModel(key, keepLayers = false) {
   state.scenery = model.drawableBoxes().filter((b) => Math.max(Math.abs(b.x0), Math.abs(b.x1), Math.abs(b.y0), Math.abs(b.y1)) > lim).map((b) => b.i);
   document.body.classList.toggle("spine", isSpine(model));
   document.body.classList.toggle("titlescene", !!model.scene);
+  document.body.classList.toggle("haslogo", !!(model.images && model.images.some((im) => im.logo)));
   // a patch switch reloads the same model with other textures or clips: the drawable ids stay, so the layer choices do
   state.userHidden = keep ? keep.hidden : new Set();
   state.highlight = null;
@@ -563,6 +564,7 @@ function applyOptions() {
   stage.style.background = bg === "checker" ? "" : bg;
 }
 for (const id of ["#optPhysics", "#optScenery", "#optBg", "#optTitleBg", "#optTitleLogo"]) $(id).onchange = applyOptions;
+$("#optTitleBg").addEventListener("change", fitView);      // the frame of a title or card, or the model alone
 $("#optDriving").onchange = () => { state.idleIdx = 0; if (state.mode === "game") { state.next = null; startIdle(); } };
 $("#optScenery").addEventListener("change", fitView);
 document.querySelectorAll("#mode button").forEach((b) => b.onclick = () => {

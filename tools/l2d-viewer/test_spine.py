@@ -149,6 +149,27 @@ class RealData(unittest.TestCase):
         self.assertTrue(bg["w"] >= 1560 and bg["h"] >= 720)          # the picture covers the screen
         self.assertTrue(os.path.isfile(os.path.join(self.out, "logo.png")))
 
+    def test_card_pictures(self):
+        one = spine_catalog.card_pictures(DATA, "girl01/2da3005")
+        self.assertEqual([(p[0], p[5]) for p in one], [("l2dbg/bg_l2d_girl013005_png.u", False)])
+        self.assertEqual(one[0][3:5], (1080.0, 1920.0))
+        # the room behind, the props over the Spine (Top, Canvas sorting order 15)
+        two = spine_catalog.card_pictures(DATA, "girl04/2da3022")
+        self.assertEqual([(p[0], p[5]) for p in two], [("l2dbg/bg_l2d_girl0430222_png.u", False),
+                                                       ("l2dbg/bg_l2d_girl0430221_png.u", True)])
+        # over pictures by sorting order: the boy on the bicycle (5) under the chain guard (9), which is a small one
+        three = spine_catalog.card_pictures(DATA, "girl09/2da3022")
+        self.assertEqual([p[6] for p in three], [0, 5, 9])
+        self.assertLess(three[2][3], 1080)
+        self.assertEqual(spine_catalog.card_pictures(DATA, "girl1002/2da01"), [])
+
+    def test_card_layout(self):
+        x, y, s, src = spine_catalog.card_layout("girl08/2da3022", 1900)
+        self.assertTrue(src.startswith("measured"))
+        self.assertAlmostEqual(s, 1.0, delta=0.05)
+        self.assertEqual(spine_catalog.card_layout("girl99/2da3999", 1000), (0.0, 0.0, spine_catalog.HALF_BOARD, "rule [INFER]"))
+        self.assertEqual(spine_catalog.card_layout("girl99/2da3999", 1800)[2], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
