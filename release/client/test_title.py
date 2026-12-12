@@ -69,9 +69,12 @@ function tbClass:Globals() return P, IMAGE, roll, alive, parts, scene, pick, log
 
 # The extra art of the titles, and the clients of the steps below.
 ART = {'snow': ('BG/bg_login03.png', 1), 'shards': ('BG/bg_login05.png', 3)}
+# The old title needs the Login_Effect prefab and its backdrop sprite; every client below has them unless it says
+# rig = false (no prefab), rig = 'raises', backdrop = false or instantiate = 'raises'.
 ALL = "textures = { ['BG/bg_login03.png'] = true, ['BG/bg_login05.png'] = true }, suits = { true, true, true }"
 NO_SUIT_1 = "textures = { ['BG/bg_login03.png'] = true, ['BG/bg_login05.png'] = true }, suits = { false, true, true }"
-FULL = {'hall', 'sky', 'snow', 'shards'}
+TITLES = ('hall', 'sky', 'snow', 'shards', 'old')
+FULL = set(TITLES)
 CLIENTS = [
     # label, mocked client, titles it can draw
     ('all art, Spine loads on', ALL, FULL),
@@ -86,14 +89,23 @@ CLIENTS = [
     ('all art, Load keeps a standing model', ALL + ", guard = true", FULL),
     ('no snow animation, Load keeps a standing model', NO_SUIT_1 + ", guard = true", FULL - {'snow'}),
     ('no shards texture', "textures = { ['BG/bg_login03.png'] = true }, suits = { true, true, true }", FULL - {'shards'}),
-    ('no extra art', "textures = {}, suits = { false, true, false }", {'hall', 'sky'}),
-    ('texture loader raises', ALL + ", loader = 'raises'", {'hall', 'sky'}),
-    ('texture loader returns a destroyed object', ALL + ", loader = 'dead'", {'hall', 'sky'}),
+    ('no extra art', "textures = {}, suits = { false, true, false }, rig = false", {'hall', 'sky'}),
+    # The old title loads no texture: the texture loader does not matter to it, the rest of Game.LuaUtils does.
+    ('texture loader raises', ALL + ", loader = 'raises'", {'hall', 'sky', 'old'}),
+    ('texture loader returns a destroyed object', ALL + ", loader = 'dead'", {'hall', 'sky', 'old'}),
     ('no texture loader', ALL + ", loader = 'absent'", {'hall', 'sky'}),
-    ('prefab without Spine', ALL + ", spine = 'none'", {'hall', 'sky'}),
+    ('prefab without Spine', ALL + ", spine = 'none'", {'hall', 'sky', 'old'}),
     ('Spine without a RectTransform', ALL + ", rect = false", FULL),
     # Its picture cannot be read, so no title of the table is known to be its own: the scene joins as one more.
-    ('prefab without a RawImage on Image3', ALL + ", image = false", {'hall', 'prefab'}),
+    ('prefab without a RawImage on Image3', ALL + ", image = false", {'hall', 'prefab', 'old'}),
+    ('no old title prefab', ALL + ", rig = false", FULL - {'old'}),
+    ('old title prefab load raises', ALL + ", rig = 'raises'", FULL - {'old'}),
+    ('old title without its backdrop', ALL + ", backdrop = false", FULL - {'old'}),
+    # SetRendererSprite finds no Sprite in the bg bundle (it holds a Texture2D only): one is made from the texture.
+    ('old title backdrop only as a texture', "textures = { ['BG/bg_login03.png'] = true, ['BG/bg_login05.png'] = true, "
+     "['BG/bg_login02.png'] = true }, suits = { true, true, true }, backdrop = false", FULL),
+    ('old title Instantiate raises', ALL + ", instantiate = 'raises'", FULL - {'old'}),
+    ('old title, canvas size unreadable', ALL + ", canvas = false", FULL),
     ('prefab with another picture, no sky texture', ALL + ", picture = 'bg_login02'", FULL - {'sky'} | {'prefab'}),
 ]
 
@@ -125,7 +137,48 @@ local Random = setmetatable({}, { __index = function(_, key)
   if world.random == 'text' then return 'n/a' end
   return table.remove(rolls, 1)
 end })
+-- The old title: Prefab() loads Login_Effect, Instantiate makes a copy whose root SpriteRenderer has no sprite
+-- until SetRendererSprite; its parts are SpriteRenderers with their own orders.
+instances = {}
+function Prefab(path)
+  events.prefabLoads = events.prefabLoads + 1
+  assert(path == 'Assets/_Game/AssetBundle/2D Animation/bglogin02_2da/Login_Effect', path)
+  if world.rig == 'raises' then error('no such prefab') end
+  if world.rig == false then return nil end
+  return unity('Login_Effect')
+end
+function typeof(t) return t end
+local function instance(prefab)
+  local o = unity(prefab.name .. '(Clone)')
+  o.root = { sprite = nil, sortingLayerID = 0, sortingOrder = 0 }
+  o.parts = { o.root }
+  for i = 1, 3 do o.parts[#o.parts + 1] = { sortingLayerID = 0, sortingOrder = i * 10 } end
+  o.transform = { localPosition = 'prefab', localScale = 'prefab', localRotation = 'prefab' }
+  function o.transform:SetParent(p) self.parent = p end
+  function o:GetComponent(kind) assert(kind == 'SpriteRenderer'); return self.root end
+  function o:GetComponentsInChildren(kind, all)
+    assert(kind == U3D.SpriteRenderer and all == true)
+    local list = { Length = #self.parts }
+    for i, r in ipairs(self.parts) do list[i - 1] = r end
+    return list
+  end
+  instances[#instances + 1] = o
+  return o
+end
 U3D = { Vector2 = function(x, y) return { x = x, y = y } end,
+  Vector3 = function(x, y, z) return { x = x, y = y, z = z } end,
+  Quaternion = { identity = 'identity' }, SpriteRenderer = 'SpriteRenderer',
+  Rect = function(x, y, w, h) return { x = x, y = y, width = w, height = h } end,
+  Sprite = { Create = function(tex, rect, pivot, ppu)
+    assert(rect.width == 1920 and rect.height == 1440 and pivot.x == 0.5 and pivot.y == 0.5 and ppu == 100)
+    events.spritesMade = events.spritesMade + 1
+    return unity(tex.name .. ' sprite')
+  end },
+  Screen = { width = 2340, height = 1080 },
+  GameObject = { Instantiate = function(prefab)
+    if world.instantiate == 'raises' then error('Instantiate failed') end
+    return instance(prefab)
+  end },
   Object = { DestroyImmediate = function(o) o.destroyed = true end },
   AndroidJavaClass = function() return { CallStatic = function(_, method)
     if method == 'prepareAccount' then events.prepared = events.prepared + 1 end end } end }
@@ -134,6 +187,7 @@ GameManager = {}
 local function texture(path)
   local name = path:match('([^/]+)%.png$')
   textures[path] = textures[path] or unity(name)
+  textures[path].width, textures[path].height = 1920, 1440
   return textures[path]
 end
 local LuaUtils = { LoadTexture2D = function(path)
@@ -145,10 +199,14 @@ local LuaUtils = { LoadTexture2D = function(path)
     return gone
   end
   if world.textures[path] then return texture(path) end
+end, SetRendererSprite = function(object, path)
+  events.backdrops = events.backdrops + 1
+  if world.backdrop ~= false then object.root.sprite = unity(path) end
 end }
 local current
 Game = { Localization = { Lang = 'en_US' }, LangType = { en_US = 'en_US', ko_KR = 'ko_KR' },
   Utils = { TryOpenGM = function() return false end,
+    setLayer = function(object, layer) object.layer = layer end,
     SetAndModifyBackground = function(root, path, asset, ratio)
       assert(root == current.pRoot and path == 'PnlBGEffect/Image3')
       events.background = { asset = asset, ratio = ratio }
@@ -203,7 +261,18 @@ local function concert()
 end
 -- A login screen as the prefab loads it: the scene objects are on, the hall objects are off.
 local function screen()
-  local s = setmetatable({ ImgLogoRect = {}, pRoot = {}, raw = { texture = unity(world.picture or 'bg_login04') }, objects = {
+  -- The login canvas: 720 high, 1560 wide on the 2340 x 1080 phone; sorting layer 3, order 40 (stand-ins).
+  local root = { gameObject = { layer = 5 } }
+  root.transform = root
+  function root:GetComponent(kind)
+    if kind == 'RectTransform' then
+      if world.canvas == false then error('no RectTransform') end
+      return { rect = { width = 1560, height = 720 } }
+    end
+    if kind == 'Canvas' then return { sortingLayerID = 3, sortingOrder = 40 } end
+  end
+  local logo = { sizeDelta = U3D.Vector2(848, 292), localScale = U3D.Vector3(0.75, 0.75, 1) }
+  local s = setmetatable({ ImgLogoRect = logo, pRoot = root, raw = { texture = unity(world.picture or 'bg_login04') }, objects = {
     ['PnlBGEffect/Image1'] = object(false), ['PnlBGEffect/Image2'] = object(false),
     ['PnlBGEffect/Image3'] = object(true), ['PnlBGEffect/eftParent4'] = object(true) } },
     { __index = tbClass })
@@ -240,6 +309,27 @@ local function describe(s)
   local logo = at ~= nil and ((at.x == 1 and at.y == 2) or (at.x == -17.85 and at.y == -36))
   for i = 1, 3 do if s['PnlBGEffectParent' .. i].gameObject.activeSelf then effects = effects + 1 end end
   local spine = o.Spine == nil and 'absent' or o.Spine.activeSelf and 'on' or 'off'
+  -- The old title: one Login_Effect copy on the canvas, with its backdrop; a copy of a failed try is gone.
+  local live = {}
+  for _, c in ipairs(instances) do if not c.destroyed then live[#live + 1] = c end end
+  if #live > 1 then return 'two old title copies', spine end
+  if #live == 1 then
+    local c, t = live[1], live[1].transform
+    if image1 or image2 or image3 or petals or effects ~= 0 or spine == 'on' then return 'old title over another', spine end
+    if s.oldTitle ~= c or t.parent ~= s.pRoot or not c.root.sprite then return 'old title not placed', spine end
+    -- 1560 x 720 canvas: 81.25 units per prefab unit (the 19.2 wide backdrop fills the width); heads 36 under the
+    -- top: 360 - 36 - 3.74 * 81.25 = 20.125, inside the backdrop's range of +-225
+    local p, k = t.localPosition, t.localScale
+    if p.x ~= 0 or math.abs(p.y - 20.125) > 1e-9 or p.z ~= 0 or k.x ~= 81.25 or k.y ~= 81.25 or k.z ~= 1 then
+      return 'old title at a wrong place or size', spine end
+    if t.localRotation ~= 'identity' or c.layer ~= 5 then return 'old title turned or on another layer', spine end
+    for i, r in ipairs(c.parts) do
+      if r.sortingLayerID ~= 3 or r.sortingOrder ~= 40 - 200 + (i - 1) * 10 then return 'old title in front of the canvas', spine end
+    end
+    -- ImgLogo 848 x 292 at 0.75: centre 28 + 318 from the left edge (-780), 20 + 109.5 under the top (360)
+    if not at or at.x ~= -434 or at.y ~= 230.5 then return 'old title with the logo in a wrong place', spine end
+    return 'old', spine
+  end
   if image1 and image2 and not image3 and not petals and effects == 3 and logo then return 'hall', spine end
   if image1 or image2 or not image3 or effects ~= 0 or logo then return 'mixed hall and scene', spine end
   local want = SCENES[s.raw.texture.name]
@@ -279,7 +369,9 @@ end
 local function set(client, queue, time)
   world, rolls, clock, textures, printed = client, queue, time or 0, {}, {}
   world.textures, world.suits = world.textures or {}, world.suits or { false, true, false }
-  events = { prepared = events.prepared or 0, randomReads = 0, textureLoads = 0, modelLoads = 0, adapted = 0, asked = 0 }
+  events = { prepared = events.prepared or 0, randomReads = 0, textureLoads = 0, modelLoads = 0, adapted = 0, asked = 0,
+    prefabLoads = 0, backdrops = 0, spritesMade = 0 }
+  instances = {}
   U3D.Random = world.random ~= 'absent' and Random or nil
   Game.LuaUtils = world.loader ~= 'absent' and LuaUtils or nil
   -- The language chooses the title only after an error; the steps count how often it is asked.
@@ -370,8 +462,8 @@ def runtime(chunk):
 
 def chosen(rolls, client, weights=None):
     """A second implementation of the choice: the title the module must show, and the rolls it reads."""
-    weights = dict({'hall': 1, 'sky': 1, 'snow': 1, 'shards': 1, 'prefab': 1}, **(weights or {}))
-    titles, read = [t for t in ('hall', 'sky', 'snow', 'shards') if weights[t] > 0], 0
+    weights = dict(dict.fromkeys(TITLES + ('prefab',), 1), **(weights or {}))
+    titles, read = [t for t in TITLES if weights[t] > 0], 0
     if 'prefab' in client and titles: titles.append('prefab')
     while titles:
         at = rolls[read] * sum(weights[t] for t in titles)
@@ -416,15 +508,18 @@ def run(script=None, report=None):
     for label, client, can in CLIENTS:
         counts[label], tried = dict.fromkeys(sorted(can), 0), set()
         for _ in range(SCREENS):
-            rolls = [source.random() for _ in range(4)]
+            rolls = [source.random() for _ in range(6)]
             want, reads = chosen(rolls, can)
             title, spine, read, asked, log = play(lua.eval('{ %s }' % client), lua.table_from(rolls))
             # "Spine" is on with a scene and off with the hall, whatever the prefab loaded.
-            want_spine = 'absent' if "spine = 'none'" in client else 'off' if want == 'hall' else 'on'
+            want_spine = 'absent' if "spine = 'none'" in client else 'off' if want in ('hall', 'old') else 'on'
             # The scene of the prefab shows the picture it loaded with.
             picture = {'prefab': 'plaza' if 'bg_login02' in client else 'sky'}.get(want, want)
             assert (title, spine, read, asked) == (picture, want_spine, reads, 0), (label, rolls, title, spine, read, asked, log)
-            lines = log.split('|')
+            # The old title logs its canvas, scale and place before its name.
+            info = [l for l in log.split('|') if l.startswith('[title] old: canvas ')]
+            assert len(info) == (want == 'old'), (label, log)
+            lines = [l for l in log.split('|') if l not in info]
             assert lines[-1] == '[title] ' + ('scene of the prefab' if want == 'prefab' else want), (label, log)
             # Every earlier line names a title that this client cannot draw, with the reason.
             for line in lines[:-1]:
@@ -438,23 +533,23 @@ def run(script=None, report=None):
     # The ends of the random range, with all art: the first and the last title of the table.
     full = '{ %s }' % ALL
     assert play(lua.eval(full), lua.table_from([0.0]))[0] == 'hall'
-    assert play(lua.eval(full), lua.table_from([1.0]))[0] == 'shards'
+    assert play(lua.eval(full), lua.table_from([1.0]))[0] == 'old'
     # No usable UnityEngine.Random: the clock chooses, and the screen still opens.
     for mode in ('absent', 'error', 'text'):
         got = [play(lua.eval("{ %s, random = '%s' }" % (ALL, mode)), lua.table_from([]), t)[0]
-               for t in (1763100010, 1763100030, 1763100060, 1763100099)]
-        assert got == ['hall', 'sky', 'snow', 'shards'], (mode, got)
+               for t in (1763100010, 1763100030, 1763100050, 1763100070, 1763100099)]
+        assert got == list(TITLES), (mode, got)
         if report: report('ok random source %-6s -> clock: %s' % (mode, ' '.join(got)))
     # An error inside the module gives the stock answer: the language chooses, as before the patch.
     for english, want in ((True, 'hall'), (False, 'sky')):
         title, spine, _, asked, log = play(lua.eval("{ %s, image = 'raises', english = %s }" % (ALL, str(english).lower())), lua.table_from([0.5]))
         assert (title, spine, asked) == (want, 'on', 1) and '[title] failed, stock title: ' in log, (title, spine, asked, log)
     # Weights: 0 removes a title, and no title at all leaves the scene of the prefab.
-    for weights, can in (({'hall': 0}, FULL - {'hall'}), ({'snow': 0, 'shards': 0}, {'hall', 'sky'}),
-                         ({'sky': 3}, FULL), ({'hall': 0, 'sky': 0, 'snow': 0, 'shards': 0}, set())):
+    for weights, can in (({'hall': 0}, FULL - {'hall'}), ({'snow': 0, 'shards': 0}, {'hall', 'sky', 'old'}),
+                         ({'sky': 3}, FULL), (dict.fromkeys(TITLES, 0), set())):
         other, seen = runtime(weighted(chunk, weights)), set()
         for _ in range(SCREENS):
-            rolls = [source.random() for _ in range(4)]
+            rolls = [source.random() for _ in range(6)]
             want, reads = chosen(rolls, can, weights) if can else ('sky', 0)
             title, _, read, _, log = other.globals().play(other.eval(full), other.table_from(rolls))
             assert (title, read) == (want, reads), (weights, rolls, title, read, log)
@@ -467,9 +562,10 @@ def run(script=None, report=None):
     if synthetic:
         # The whole script: the release OnInit still runs around the stock one, and the title is chosen in it.
         lua = runtime(text)
-        opened = [lua.globals().open(lua.eval(full), lua.table_from([r])) for r in (0.1, 0.3, 0.6, 0.9)]
-        assert opened == [('hall', 'off', True), ('sky', 'on', True), ('snow', 'on', True), ('shards', 'on', True)], opened
-        assert lua.eval('events.prepared') == 4 and lua.eval('GameManager.gcgEmbeddedPlayerAccount') == 'gcg-offline-player-v1'
+        opened = [lua.globals().open(lua.eval(full), lua.table_from([r])) for r in (0.1, 0.3, 0.5, 0.7, 0.9)]
+        assert opened == [('hall', 'off', True), ('sky', 'on', True), ('snow', 'on', True), ('shards', 'on', True),
+                          ('old', 'off', True)], opened
+        assert lua.eval('events.prepared') == 5 and lua.eval('GameManager.gcgEmbeddedPlayerAccount') == 'gcg-offline-player-v1'
         lua.execute('P, IMAGE, roll, alive, parts, scene, pick, log = 1, 2, 3, 4, 5, 6, 7, 8')
         assert lua.eval('tbClass:Globals()') == (1, 2, 3, 4, 5, 6, 7, 8)
         if report: report('ok release OnInit + stock OnInit + Load2DBG: %s' % (opened,))
