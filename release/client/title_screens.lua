@@ -31,6 +31,14 @@ P.cfg = {
       bones = { ailin_zx = 1483.21, ailin_50 = 1103.13, ailin_55 = 1119.71 }, unit = { 'kaluo_zx', 580.84 } },
     { name = 'shards', weight = 1, texture = 'BG/bg_login05.png', ratio = 2, suit = 3,
       animation = 'Mgirl09_stand', scale = 83, position = { 0, 0 }, logo = { 300, 212 } },
+    -- The old title: the four girls of 2D Animation/bglogin02_2da (Unity sprite rigs, Login_Effect places them)
+    -- on BG/bg_login02.png, as the commented block of the stock Load2DBG would load it. rig: prefab path for
+    -- Prefab(). backdrop: the sprite for the empty SpriteRenderer of the prefab's root. cover: size of that
+    -- renderer in prefab units (m_Size 19.2 x 14.4); the backdrop covers the canvas. top: the girls' highest
+    -- point over the whole loop, prefab units above the root (measured in tools/l2d-viewer); a cut at the top
+    -- keeps it headroom canvas units under the edge. corner: the logo's distance from the upper left corner.
+    { name = 'old', weight = 1, rig = 'Assets/_Game/AssetBundle/2D Animation/bglogin02_2da/Login_Effect',
+      backdrop = 'BG/bg_login02.png', cover = { 19.2, 14.4 }, top = 3.74, headroom = 36, corner = { 28, 20 } },
   },
 }
 local IMAGE, PARTICLES, SPINE = 'PnlBGEffect/Image3', 'PnlBGEffect/eftParent4', 'Spine'
@@ -204,6 +212,89 @@ local function scene(self, s, title)
   return true
 end
 
+-- Size of the login canvas: 720 high (CanvasScaler 1280 x 720, match height), as wide as the screen's shape.
+local function canvasSize(self)
+  local ok, w, h = pcall(function()
+    local r = self.pRoot:GetComponent('RectTransform').rect
+    return r.width, r.height
+  end)
+  if ok and type(w) == 'number' and type(h) == 'number' and w > 0 and h > 0 then return w, h end
+  ok, w = pcall(function() return U3D.Screen.width / U3D.Screen.height end)
+  if ok and type(w) == 'number' and w > 0 then return 720 * w, 720 end
+  return 1560, 720
+end
+
+-- Every SpriteRenderer of the rig goes on the canvas's sorting layer, below the canvas: the logo and the
+-- buttons stay in front. The rig keeps its own order among its parts.
+local function sortUnder(self, object)
+  local layer, order = 0, 0
+  pcall(function()
+    local canvas = self.pRoot:GetComponent('Canvas')
+    layer, order = canvas.sortingLayerID, canvas.sortingOrder
+  end)
+  local list = object:GetComponentsInChildren(typeof(U3D.SpriteRenderer), true)
+  for i = 0, list.Length - 1 do
+    local r = list[i]
+    r.sortingLayerID = layer
+    r.sortingOrder = order - 200 + r.sortingOrder
+  end
+  return list.Length
+end
+
+-- Shows the old title. False, with nothing left behind, when the prefab or its backdrop does not load.
+local function rigScene(self, s, title)
+  local ok, prefab = pcall(Prefab, title.rig)
+  if not ok or not alive(prefab) then return false, 'no prefab ' .. title.rig end
+  local object
+  local done, why = pcall(function()
+    object = U3D.GameObject.Instantiate(prefab)
+    local root = object:GetComponent('SpriteRenderer')
+    pcall(Game.LuaUtils.SetRendererSprite, object, title.backdrop)
+    if not alive(root.sprite) then
+      -- The bg bundles hold a Texture2D and no Sprite: make one, centred, as wide as the renderer (cover[1]).
+      local texture = Game.LuaUtils.LoadTexture2D(title.backdrop)
+      if alive(texture) then
+        root.sprite = U3D.Sprite.Create(texture, U3D.Rect(0, 0, texture.width, texture.height),
+          U3D.Vector2(0.5, 0.5), texture.width / title.cover[1])
+      end
+    end
+    if not alive(root.sprite) then error('no backdrop ' .. title.backdrop) end
+    local w, h = canvasSize(self)
+    local u = math.max(w / title.cover[1], h / title.cover[2])        -- canvas units per prefab unit
+    local half = title.cover[2] / 2 * u
+    local y = math.min(half - h / 2, math.max(h / 2 - half, h / 2 - title.headroom - title.top * u))
+    local t = object.transform
+    t:SetParent(self.pRoot.transform)
+    t.localPosition = U3D.Vector3(0, y, 0)
+    t.localScale = U3D.Vector3(u, u, 1)
+    t.localRotation = U3D.Quaternion.identity
+    pcall(function() Game.Utils.setLayer(object, self.pRoot.gameObject.layer) end)
+    local parts = sortUnder(self, object)
+    log(string.format('%s: canvas %.0f x %.0f, scale %.2f, y %.1f, %d sprites', title.name, w, h, u, y, parts))
+  end)
+  if not done then
+    if object then pcall(function() U3D.Object.DestroyImmediate(object) end) end
+    return false, tostring(why)
+  end
+  self.oldTitle = object
+  -- The stock scene parts step aside: picture, animation, petals.
+  if s.image then pcall(function() s.image.gameObject:SetActive(false) end) end
+  local image = self:FindObject(IMAGE)
+  if image then image:SetActive(false) end
+  if s.spine then s.spine:SetActive(false) end
+  if s.particles then s.particles:SetActive(false) end
+  if self.ImgLogoRect then
+    local w, h = canvasSize(self)
+    local lw, lh = 848 * 0.75, 292 * 0.75                              -- ImgLogo of the prefab
+    pcall(function()
+      local size, scale = self.ImgLogoRect.sizeDelta, self.ImgLogoRect.localScale
+      lw, lh = size.x * scale.x, size.y * scale.y
+    end)
+    self.ImgLogoRect.anchoredPosition = U3D.Vector2(-w / 2 + title.corner[1] + lw / 2, h / 2 - title.corner[2] - lh / 2)
+  end
+  return true
+end
+
 -- Takes one title out of the list, by weight.
 local function pick(list)
   local total = 0
@@ -235,6 +326,10 @@ function P.Show(self)
       ownScene(s)
       log(title.name)
       return false
+    elseif title.rig then
+      local done, why = rigScene(self, s, title)
+      if done then log(title.name) return false end
+      log(title.name .. ' left out: ' .. why)
     else
       local done, why = scene(self, s, title)
       if done then log(title.name) return false end
