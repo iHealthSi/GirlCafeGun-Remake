@@ -30,7 +30,7 @@ sys.path.insert(0, HERE)
 import gcg1_bundle as gb  # noqa: E402
 import luajit_strings as lj  # noqa: E402
 
-TEXT_VERSION = 1
+TEXT_VERSION = 2   # 2: scenes gcg1/orphan/... (stories that no talk script plays)
 HAN = re.compile("[㐀-䶿一-鿿]")
 TYPE_TOKEN = re.compile(r"(?:INT|STR|NUL|NULL|FLOAT|BOOL|LONG|DOUBLE|BYTE|SHORT|UINT|ULONG)(?:ARR\d*)?|[A-Z]+ARR\d*|[A-Z]{2,12}")
 
@@ -45,6 +45,8 @@ NO_PATCH = {"language/textfilter.txt", "player/playername.txt"}
 NO_TRANSLATE = {"language/textfilter.txt"}
 DEV_FILES = re.compile(r"(readme|说明|配置说明|_test\.txt$|/test/)", re.I)
 CHUNK = 300
+ORPHAN_GAP = 3       # blank rows a story run of a dialogue table may skip
+ORPHAN_MIN = 8       # fewer lines that no talk script plays stay in the table lists
 
 
 def default_dir():
@@ -373,6 +375,54 @@ class Extract:
                 add({"t": "goto", "to": "Step %s" % nxt})
         return sections, hits, miss
 
+    def orphan_stories(self):
+        """Dialogue tables keep whole stories that no talk script plays any more: talk.txt Msg.1001-1122 is the
+        Christmas phantom thief story of event 200 (activities/eventchapter.txt LimitedTimeTalkLevel stages), whose
+        talk_level rows 200_1_* were later rewritten to play Msg.2001+. -> scenes of the runs of such lines, in table
+        order, one section per title row (a row with a Chinese cell and no Index). No speaker: the rows have none.
+        -> [(scene id, title key or None, first message id)]"""
+        out = []
+        for lstem in TALK_LANG.values():
+            rel = "language/%s.txt" % lstem
+            rows = [(u["at"][1], k) for k, u in self.units.items()
+                    if u["file"] == rel and u.get("at") and not u.get("dev") and k not in self.used]
+            runs, cur, last = [], None, None
+            for li, k in sorted(rows):
+                mid = k[len("gcg1.%s." % lstem):]
+                title = re.fullmatch(r"L\d+", mid) is not None
+                if not title and not mid.startswith("Msg."):
+                    cur = None
+                    continue
+                if cur is None or li - last > ORPHAN_GAP:
+                    cur = [{"title": None, "keys": []}]
+                    runs.append(cur)
+                elif title and (cur[-1]["keys"] or cur[-1]["title"]):
+                    cur.append({"title": None, "keys": []})
+                if title:
+                    cur[-1]["title"] = k
+                else:
+                    cur[-1]["keys"].append(k)
+                last = li
+            for secs in runs:
+                secs = [s for s in secs if s["keys"]]
+                if sum(len(s["keys"]) for s in secs) < ORPHAN_MIN:
+                    continue
+                run = {"secs": secs}
+                first = secs[0]["keys"][0]
+                fid = first[len("gcg1.%s." % lstem):]
+                sid = "gcg1/orphan/%s/%s" % (lstem, fid)
+                sections = []
+                for i, s in enumerate(run["secs"]):
+                    steps = ([{"t": "title", "k": s["title"]}] if s["title"] else []) + \
+                            [{"t": "line", "sp": "", "k": k} for k in s["keys"]]
+                    sections.append({"name": "Part %d" % (i + 1), "steps": steps})
+                    self.used.update(s["keys"] + ([s["title"]] if s["title"] else []))
+                self.scenes[sid] = {"kind": "talk", "sections": sections, "keys": scene_keys(sections),
+                                    "titleKey": run["secs"][0]["title"]}
+                out.append((sid, run["secs"][0]["title"], fid))
+        log("stories with no talk script: %d scenes" % len(out))
+        return out
+
     # ---- lua.u
     def lua(self):
         env, _ = gb.load(self.apk, gb.LUA)
@@ -467,7 +517,7 @@ class Extract:
             out.append({"id": sid, "label": lab})
         return out
 
-    def build_nav(self, talks, lua, cs, ui):
+    def build_nav(self, talks, lua, cs, ui, orphans=()):
         units = self.units
         nav = self.nav
 
@@ -511,6 +561,8 @@ class Extract:
                                                                     for tid, sid in talks.get("custom", {}).items()])
         group("Special stories", "Online events", [sc(sid, tid, self.scenes[sid].get("titleKey"))
                                                    for tid, sid in talks.get("onlineevent", {}).items()])
+        group("Special stories", "Stories that no talk script plays",
+              [sc(sid, "Story %s (%s)" % (fid, sid.split("/")[2]), tk) for sid, tk, fid in orphans])
         # language tables: lines no scene shows
         lang_groups = [
             ("In-stage lines", "level_"), ("Cafe", "coffeesceneconfig"), ("Cafe", "live2dtalk"), ("Cafe", "l2dgift"),
@@ -572,10 +624,11 @@ class Extract:
         t0 = time.time()
         self.tables()
         talks = self.talk_scripts()
+        orphans = self.orphan_stories()
         lua = self.lua()
         cs = self.csharp()
         ui_keys = self.ui() if ui else {}
-        self.build_nav(talks, lua, cs, ui_keys)
+        self.build_nav(talks, lua, cs, ui_keys, orphans)
         zh_chars = sum(len(HAN.findall(u["zh"])) for u in self.units.values())
         uniq = {u["zh"] for u in self.units.values() if not u.get("noTranslate")}
         log("units %d (%d Chinese chars), unique texts %d (%d chars), scenes %d, nav groups %d, %.0fs" % (

@@ -98,7 +98,9 @@ class Options(unittest.TestCase):
         self.assertIsNone(steps[1][2])                       # no Chinese table: the match cannot run
         self.assertIn("--source", steps[1][3])
         open(se.gcg1_paths()["text"], "w").close()
-        se.gcg1_mark("text", stamp)
+        se.gcg1_mark("text", stamp)                          # a text of version 1 (no stories with no script)
+        self.assertFalse(se.gcg1_steps()[0][0][1])
+        se.gcg1_mark(*se.gcg1_step_mark("text", steps[0][2], stamp))
         self.assertTrue(se.gcg1_steps()[0][0][1])
         os.utime(self.apk, (1, 1))                           # another APK file: the text is old
         self.assertFalse(se.gcg1_steps()[0][0][1])
@@ -119,9 +121,9 @@ class Options(unittest.TestCase):
         se.CFG.update(lang=None, data=None, official=[], source=None)
         steps, stamp = se.gcg1_steps()
         self.assertTrue(se.gcg1_pending())
-        for name in ("text", "en"):
+        for name, step in (("text", "text"), ("en", "our English")):
             open(se.gcg1_paths()[name], "w").close()
-            se.gcg1_mark(name, stamp)
+            se.gcg1_mark(*se.gcg1_step_mark(step, None, stamp))
         self.assertTrue(se.gcg1_pending())                   # the art step is still to do
         art = steps[3]
         key, value = se.gcg1_step_mark(art[0], art[2], stamp)
@@ -138,7 +140,7 @@ class Options(unittest.TestCase):
     def test_failed_text_stops_everything(self):
         se.configure_gcg1(args(gcg1_apk=self.apk, gcg1_tools=self.tools))
         se.CFG.update(lang=None, data=None, official=[], source=None)
-        se.gcg1_mark("failed-text", se.gcg1_steps()[1])
+        se.gcg1_mark("failed-text", se.gcg1_step_mark("text", None, se.gcg1_steps()[1])[1])
         self.assertFalse(se.gcg1_pending())
         os.utime(self.apk, (1, 1))                           # another APK: try again
         self.assertTrue(se.gcg1_pending())

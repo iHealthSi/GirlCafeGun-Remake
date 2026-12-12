@@ -2007,12 +2007,20 @@ def dotnet_sdk_ok():
 
 
 GCG1_KEYS = {"text": "text", "official English": "official", "our English": "en"}
+GCG1_TEXT_VERSION = 2   # TEXT_VERSION of tools/gcg1/gcg1.py: a text step of an older version runs again
+
+
+def gcg1_text_mark(stamp):
+    """The text step's mark: the APK stamp, plus the text version from version 2 on (version 1 wrote the stamp alone)."""
+    return "%s|text%d" % (stamp, GCG1_TEXT_VERSION)
 # Exit codes of a tool that Ctrl+C or a closed console window ended (Windows STATUS_CONTROL_C_EXIT, SIGINT, SIGTERM)
 INTERRUPTED = {0xC000013A, -1073741510, -2, 130, -15, 143}
 
 
 def gcg1_step_mark(name, cmd, stamp):
     """-> (key in unpacked.json, value that marks the step done for this APK)."""
+    if name == "text":
+        return "text", gcg1_text_mark(stamp)
     if name in GCG1_KEYS:
         return GCG1_KEYS[name], stamp
     return "art", "%s|%s" % (stamp, cmd[-1] if cmd else "")
@@ -2043,7 +2051,7 @@ def gcg1_steps():
     gcg1_py, pack_py = os.path.join(tools or "", "gcg1.py"), os.path.join(tools or "", "translation_pack.py")
     lang = CFG["lang"] or (data_path("lang.u") if CFG["data"] else None)
     en_tables = [f for f in list(CFG["official"]) + [lang] if f and os.path.exists(f)]
-    steps = [("text", st.get("text") == stamp and os.path.exists(p["text"]),
+    steps = [("text", st.get("text") == gcg1_text_mark(stamp) and os.path.exists(p["text"]),
               [gcg1_py, "extract", "--apk", apk, "--out", p["text"]], "")]
     if CFG["source"] and en_tables:
         steps.append(("official English", st.get("official") == stamp and os.path.exists(p["official"]),

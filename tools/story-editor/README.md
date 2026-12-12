@@ -97,7 +97,8 @@ The first start reads the bundles (a few seconds) and keeps the result in `work/
 - **GCG-1** (with `--gcg1-apk` or `--gcg1`; without them the tab and every GCG-1 option are hidden): every text
   of the 2017 client, in the game's own order: the main story (scene before
   and after each stage, and the lines during a stage), the chapter and stage texts, the girl stories, the cafe, the
-  special stories, the in-stage lines, then the UI, item, skill and character tables, the other tables, the Lua and
+  special stories (with "Stories that no talk script plays": the Christmas phantom thief story of event 200, whose
+  lines are still in the tables but whose script the game replaced), the in-stage lines, then the UI, item, skill and character tables, the other tables, the Lua and
   C# strings, the UI screens, and last the developer notes that the game does not show. A line shows its English:
   a saved edit, else the later game's English for the same Chinese line (tag Original English), else the machine
   translation (tag Machine), else the Chinese (tag Untranslated); the Chinese is always shown with it. Edits of
