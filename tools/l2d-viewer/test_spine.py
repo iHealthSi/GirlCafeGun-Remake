@@ -186,6 +186,13 @@ class RealData(unittest.TestCase):
         r0 = rig["renderers"][0]
         self.assertEqual((rig["nodes"][r0["node"]]["name"], r0["order"]), ("Login_Effect", 0))
         self.assertTrue(os.path.isfile(os.path.join(self.out, "backdrop.png")))
+        sc = spine_catalog.rig_title_scene(DATA, "title/oldlogin", self.out)
+        self.assertEqual(sc["frame"], [1560.0, 720.0])
+        logo = sc["front"][0]
+        self.assertEqual(logo["anchor"], [-0.5, 0.5])                  # upper left corner, on every screen shape
+        self.assertTrue(logo["x"] > 0 and logo["y"] < 0)
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "logo.png")))
+        self.assertIsNone(spine_catalog.rig_title_scene(DATA, "girl14/2da3008", self.out))
 
     def test_sky_particles(self):
         import unity_particles

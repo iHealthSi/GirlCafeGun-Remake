@@ -98,6 +98,8 @@ def run(args, ensure_extracted):
         period = float(anims[motion])
         applied, model3, warmup = [], None, 0.0
         scene = {"background": not args.no_background, "logo": not args.no_logo, "effects": not args.no_effects}
+        if getattr(args, "aspect", 0):
+            scene["aspect"] = args.aspect
         say("PATCHES none (Spine)")
     else:
         r = _live2d_prelude(args, key, mdir)

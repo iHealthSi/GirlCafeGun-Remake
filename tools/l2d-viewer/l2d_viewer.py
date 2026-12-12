@@ -359,6 +359,7 @@ def ensure_spine(args, key, fmt, force=False):
                     bd = spine_catalog.RIG_BACKDROPS.get(key)
                     pic = bd and spine_catalog.picture_bundle(bundle_roots(args), bd[0])
                     unity_rig.extract(bundle, tmp, (pic,) + tuple(bd[1:]) if pic else None)
+                    spine_catalog.rig_title_scene(bundle_roots(args), key, tmp)
                 except BaseException:
                     shutil.rmtree(tmp, ignore_errors=True)
                     raise
@@ -411,8 +412,14 @@ def spine_payload(args, key, d):
     the Spine model of its girls (base, skeleton, atlas) and its pictures."""
     rep = load_json(os.path.join(d, "extract.json"))
     if rep.get("type") == "rig":              # a Unity sprite rig: web/rig-model.js loads rig.json
-        return {"key": key, "format": "rig", "base": "/models/" + key + "/", "extract": rep,
-                "spine": {"animations": rep["animations"]}, "behaviour": spine_behaviour(sorted(rep["animations"]))}
+        out = {"key": key, "format": "rig", "base": "/models/" + key + "/", "extract": rep,
+               "spine": {"animations": rep["animations"]}, "behaviour": spine_behaviour(sorted(rep["animations"]))}
+        if os.path.isfile(os.path.join(d, "scene.json")):        # a rig shown as a title (spine_catalog.RIG_TITLES)
+            scene = load_json(os.path.join(d, "scene.json"))
+            for im in scene["back"] + scene["front"]:
+                im["url"] = "/models/" + key + "/" + im["file"]
+            out["scene"] = scene
+        return out
     if rep.get("type") == "title":
         scene = rep["scene"]
         for im in scene["back"] + scene["front"]:
@@ -505,6 +512,11 @@ def export_args(body):
     for k, flag in (("background", "--no-background"), ("logo", "--no-logo"), ("effects", "--no-effects")):
         if body.get(k) is False:
             out.append(flag)
+    a = body.get("aspect")
+    if a is not None:
+        if isinstance(a, bool) or not isinstance(a, (int, float)) or not 1.0 <= a <= 3.0:
+            raise ValueError("aspect: screen width / height, 1 to 3")
+        out += ["--aspect", "%.6f" % a]
     return out
 
 
@@ -1046,6 +1058,9 @@ def main():
     s.add_argument("--no-auto-hide", action="store_true", help="keep drawables the scenery rule would hide")
     s.add_argument("--keep-frames", action="store_true")
     s.add_argument("--no-background", action="store_true", help="Spine card or title: the girl alone, no scene")
+    s.add_argument("--aspect", type=float, default=0,
+                   help="title: screen width / height (default 2340/1080, the Galaxy S24+); the login canvas keeps "
+                        "its height (720) and grows or shrinks in width")
     s.add_argument("--no-logo", action="store_true", help="title: leave the logo out")
     s.add_argument("--no-effects", action="store_true", help="title: leave the petals and light out")
     s.add_argument("--warmup-periods", type=int, default=8,

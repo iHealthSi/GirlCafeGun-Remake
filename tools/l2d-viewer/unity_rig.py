@@ -24,7 +24,7 @@ import struct
 import sys
 import zlib
 
-VERSION = 3
+VERSION = 4   # 4: l2d_viewer also writes scene.json for rig titles (spine_catalog.rig_title_scene)
 ATTR_SIZE = {1: 3, 2: 4, 3: 3, 4: 3}       # Transform binding attribute -> curve count
 ATTR_NAME = {1: "pos", 2: "rot", 3: "scale", 4: "euler"}
 

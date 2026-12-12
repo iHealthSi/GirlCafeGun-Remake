@@ -38,6 +38,7 @@ window.__r = {
     model.showBackground = opt.background !== false;
     model.showLogo = opt.logo !== false;
     model.showEffects = opt.effects !== false;
+    if (opt.aspect && model.setAspect) model.setAspect(opt.aspect);     // a title's screen shape (screen.js)
     window.__model = model;
     spine = true;
     return { params: 0, drawables: model.slotIds.length, repairs: [], startValues: {}, motions: Object.keys(model.motions),

@@ -3,6 +3,10 @@
 // exporter writes. It offers the same calls as SpineModel (kind "spine": the page treats both alike); its layers
 // are the SpriteRenderers. Units: Unity world units times UNIT (100, the sprites' pixels per unit), y up.
 import { Renderer, loadTexture } from "./spine.js";
+import { fitScene, DEFAULT_ASPECT } from "./screen.js";
+
+const QUAD_UV = new Float32Array([0, 1, 0, 0, 1, 0, 1, 1]), QUAD_IDX = new Uint16Array([0, 1, 2, 2, 3, 0]);
+const WHITE = [1, 1, 1, 1];
 
 const UNIT = 100;
 const renderers = new WeakMap();
@@ -53,13 +57,19 @@ export class RigModel {
     m.r = renderers.get(gl);
     m.kind = "spine";
     m.format = "rig";
-    m.scene = null;
+    m.scene = info.scene || null;                // a rig shown as a title: frame, logo, cover fit (scene.json)
     m.particles = null;
     m.images = [];
+    m.textures = [];
+    for (const im of (m.scene && m.scene.front) || []) {
+      const t = await loadTexture(gl, im.url);
+      m.textures.push(t.tex);
+      m.images.push({ ...im, logo: im.layer === "logo", layer: "front", tex: t.tex });
+    }
+    m.fitS = 1; m.fitY = 0;
     const rig = await fetch(info.base + "rig.json").then((r) => r.json());
     m.rig = rig;
     m.pages = new Map();
-    m.textures = [];
     for (const p of rig.pages) {
       const t = await loadTexture(gl, info.base + encodeURIComponent(p));
       m.pages.set(p, t.tex);
@@ -91,11 +101,32 @@ export class RigModel {
     m.idx = rig.sprites.map((s) => new Uint16Array(s.i));
     m.t = 0;
     m.cur = { t: 0 };
+    m.backdrop = rig.renderers.findIndex((r) => rig.sprites[r.sprite].name === "backdrop");
     m.pose();
+    if (m.scene && m.scene.rigFit) {
+      // the girls' top over the whole loop, unscaled: the cover fit keeps their heads under the top edge
+      const skip = new Set([...m.defaultHidden, ...(m.backdrop >= 0 ? [m.backdrop] : [])]);
+      m.girlsTop = m.motionBounds(skip).y1;
+      m.setAspect(DEFAULT_ASPECT);
+    }
     return m;
   }
 
+  // screen width / height (screen.js). The backdrop covers the frame; when it is cut at the top and bottom, the cut
+  // keeps the girls' heads `headroom` under the top edge, as far as the backdrop allows
+  setAspect(a) {
+    if (!this.scene || !this.scene.rigFit) return;
+    const [fw, fh] = fitScene(this.scene, a, this.images);
+    const { cover, headroom } = this.scene.rigFit;
+    const s = Math.max(fw / cover[0], fh / cover[1]);
+    const lo = fh / 2 - (cover[1] / 2) * s, hi = (cover[1] / 2) * s - fh / 2;
+    this.fitS = s;
+    this.fitY = Math.min(hi, Math.max(lo, fh / 2 - headroom - this.girlsTop * s));
+    this.pose();
+  }
+
   play() { this.cur = { t: 0 }; }
+  continueLoop() { return this.rig.clips.every((c) => c.loop); }    // its clips wrap by themselves (pose)
   update(dt) { this.cur.t += dt; this.pose(); }
   stepClip(name, t) { this.cur = { t }; this.pose(); }
   snapshot() { return { t: this.cur.t }; }
@@ -131,6 +162,7 @@ export class RigModel {
   skin(r) {
     const sp = this.rig.sprites[r.sprite], v = sp.v, n = v.length / 2, out = new Float32Array(v.length);
     const fx = r.flip[0] ? -1 : 1, fy = r.flip[1] ? -1 : 1;
+    const U = UNIT * this.fitS;               // a rig title: scaled and moved onto the login canvas (setAspect)
     if (r.bones && sp.w.length && sp.bind.length) {
       const mats = sp.bind.map((b, j) => {
         const node = r.bones[j];
@@ -147,14 +179,14 @@ export class RigModel {
           tw += w;
         }
         if (tw > 0 && Math.abs(tw - 1) > 1e-4) { ox /= tw; oy /= tw; }
-        out[i * 2] = ox * UNIT; out[i * 2 + 1] = oy * UNIT;
+        out[i * 2] = ox * U; out[i * 2 + 1] = oy * U + this.fitY;
       }
     } else {
       const M = this.world[r.node];
       for (let i = 0; i < n; i++) {
         const x = v[i * 2] * fx, y = v[i * 2 + 1] * fy;
-        out[i * 2] = (M[0] * x + M[1] * y + M[3]) * UNIT;
-        out[i * 2 + 1] = (M[4] * x + M[5] * y + M[7]) * UNIT;
+        out[i * 2] = (M[0] * x + M[1] * y + M[3]) * U;
+        out[i * 2 + 1] = (M[4] * x + M[5] * y + M[7]) * U + this.fitY;
       }
     }
     return out;
@@ -190,6 +222,11 @@ export class RigModel {
   }
 
   bounds(skip) {
+    if (this.scene && this.showBackground !== false) { const [w, h] = this.scene.frame; return { x0: -w / 2, x1: w / 2, y0: -h / 2, y1: h / 2 }; }
+    return this.motionBounds(skip);
+  }
+
+  motionBounds(skip) {
     const keep = this.cur.t;
     let box = null;
     for (let i = 0; i < 12; i++) {
@@ -207,12 +244,27 @@ export class RigModel {
   draw(view, w, h) {
     const r = this.r, gl = this.gl, rig = this.rig;
     r.begin(view, w, h);
+    const showBack = this.showBackground !== false;
+    if (this.scene && showBack) {            // a rig title shows what the screen shows: crop to the frame
+      const [fw, fh] = this.scene.frame;
+      const X = (x) => ((x - view.x0) / (view.x1 - view.x0)) * w, Y = (y) => ((y - view.y0) / (view.y1 - view.y0)) * h;
+      const x0 = Math.max(0, Math.floor(X(-fw / 2))), y0 = Math.max(0, Math.floor(Y(-fh / 2)));
+      const x1 = Math.min(w, Math.ceil(X(fw / 2))), y1 = Math.min(h, Math.ceil(Y(fh / 2)));
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
+    }
     for (const i of this.drawOrder()) {
       const v = this.verts[i];
-      if (!v || this.hidden.has(i)) continue;
+      if (!v || this.hidden.has(i) || (i === this.backdrop && !showBack)) continue;
       const R = rig.renderers[i], sp = rig.sprites[R.sprite];
       r.draw(this.pages.get(sp.page), v, this.uvs[R.sprite], this.idx[R.sprite], R.color, null, 0);
     }
+    for (const im of this.images) {
+      if (im.logo ? this.showLogo === false : !showBack) continue;
+      const q = new Float32Array([im.x - im.w / 2, im.y - im.h / 2, im.x - im.w / 2, im.y + im.h / 2, im.x + im.w / 2, im.y + im.h / 2, im.x + im.w / 2, im.y - im.h / 2]);
+      r.draw(im.tex, q, QUAD_UV, QUAD_IDX, WHITE, null, 0);
+    }
+    gl.disable(gl.SCISSOR_TEST);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(null);
   }
