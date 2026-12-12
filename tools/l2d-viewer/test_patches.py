@@ -318,7 +318,7 @@ class RealPatches(unittest.TestCase):
     def test_the_shipped_patches_load(self):
         plist, errors = patching.discover()
         self.assertEqual(errors, [])
-        self.assertEqual([(p.id, p.order) for p in plist], [("base-body-clips", 10), ("skin-tone", 20)])
+        self.assertEqual([(p.id, p.order) for p in plist], [("base-body-clips", 10), ("skin-tone", 20), ("base-body-blush", 30)])
         for p in plist:
             self.assertTrue(p.applies("girl11/l2d00"))
             self.assertFalse(p.applies("girl11/l2d08"))
