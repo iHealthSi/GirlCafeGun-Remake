@@ -9,16 +9,17 @@ this file, written by `npx tsx scripts/progress-mode-prices.ts` in server/).
   with the stock price sprite). Ended limited packs show again. Yen counter on the top bar.
 - Whale (mode 3): a real-money pack costs its Whale price in Earth Coins (0 = Free); PurchaseIB
   rows are free, a Type 0 row once a game month (task 42/(1000 + id) = yyyyMM).
-- Mode 0 (not picked): a dialog on the main screen that the back key does not close. It lists the
-  three modes, "Next" moves the mark, "Confirm" sends LuaCall 9610 { nMode }. The stock MessageBox
-  has at most two buttons and no stock panel lists text choices, so the choice is a mark that Next
-  moves; the dialog opens again until the server confirms.
+- Mode 0 (not picked): a panel of its own on the main screen (progress_mode_picker.lua): a dimmed
+  layer that takes every tap, three mode cards, one Confirm button that works once a card is chosen;
+  it sends LuaCall 9610 { nMode } and stays until the server saves the mode. The back key does nothing
+  while it is open. The stock MessageBox (two buttons, small box) did not fit and did not take taps
+  over the main screen on the phone (2026-12-10).
 
 It replaces patch_free_purchase.py (gcg2#221) and brings back the yen rows of patch_yen.py
 (branch gcg2-yen-archive), card gcg2#223.
 
 lua.u (lua_script): IBLogic.lua, UI_Charge.lua, UI_ShopNew.lua, UI_GiftBoxTips.lua, UI_Player.lua,
-UI_Main.lua, GameManager.lua.
+UI_Main.lua, GameManager.lua, PlayerLogic.lua.
 setting.u (build): MoneyDef row 95 and ItemList row 15-200-1-1 (added when missing).
 lang.u (build_language): the yen, error and picker texts; drops the keys of patch_yen.py and
 patch_free_purchase.py first, so it runs on a lang.u that either built.
@@ -49,12 +50,13 @@ TEXTS = {
     'ui.gcg2_mode_title': 'Choose your experience',
     'ui.gcg2_mode_body': 'Choose carefully. You cannot change this later.',
     'ui.gcg2_mode_1': 'Free to play',
-    'ui.gcg2_mode_1_desc': 'A free-to-play experience. Paid packs are not available. Save your resources and plan your draws.',
+    'ui.gcg2_mode_1_desc': 'No paid packs and no way to spend money. The authentic free-to-play experience.',
     'ui.gcg2_mode_2': 'Monthly budget',
-    'ui.gcg2_mode_2_desc': 'Paid packs cost yen (' + YEN + '). You get ' + YEN + '1000 every month.',
+    'ui.gcg2_mode_2_desc': 'Adds a virtual currency, yen (' + YEN + '). You get ' + YEN + '1000 every month.',
     'ui.gcg2_mode_3': 'Whale',
-    'ui.gcg2_mode_3_desc': 'Packs that cost real money are bought with Earth Coins. Packs that give Earth Coins are free, once a month.',
-    'ui.gcg2_mode_next': 'Next',
+    'ui.gcg2_mode_3_desc': 'Earth Coin packs are free to buy every month. Everything that used to cost real money now costs Earth Coins.',
+    'ui.gcg2_mode_hint': 'Tap a card to choose it, then Confirm.',
+    'ui.gcg2_mode_saving': 'Saving...',
     'ui.gcg2_mode_confirm': 'Confirm',
     'ui.gcg2_mode_set': 'Your experience: %s',
 }
@@ -66,7 +68,7 @@ OLD_KEYS = ('item.AitemYen', 'item.AitemYen.desc', 'ui.Type_Yen', 'ui.Error.2090
 PLAN_NAMES = {'UI_RecruitKR.lua', 'UI_RecruitCommon.lua'}
 PLAN_YEN = {131: 128}
 LUA_NAMES = {'IBLogic.lua', 'UI_Charge.lua', 'UI_ShopNew.lua', 'UI_GiftBoxTips.lua', 'UI_Player.lua',
-             'UI_Main.lua', 'GameManager.lua'} | PLAN_NAMES
+             'UI_Main.lua', 'GameManager.lua', 'PlayerLogic.lua'} | PLAN_NAMES
 
 
 def _lua_table(mapping):
@@ -196,52 +198,12 @@ function IBLogic:ShowFreePrice(tbHide, tbFree)
 		end
 	end
 end
-
--- The mode picker: a dialog that lists the modes with a mark; Next moves the mark, Confirm sends it.
-function IBLogic:GCG2ShowPicker()
-	if self.gcg2Picking or not me or self:GCG2Mode() ~= 0 then return end
-	if GuideManager and GuideManager.IsCurrentForce and GuideManager:IsCurrentForce() then return end
-	LuaCall.tbCMD[%(cmd)d] = function(sCmd, tbParam) IBLogic:GCG2OnModeReply(tbParam) end
-	self.gcg2Picking = true
-	self.gcg2Pick = self.gcg2Pick or 1
-	self:GCG2OpenPicker()
-end
-
-function IBLogic:GCG2PickerText()
-	local L = Game.Localization.Get
-	local tbLines = { L('ui.gcg2_mode_body') }
-	for i = 1, 3 do
-		local sMark = (i == self.gcg2Pick) and '[X] ' or '[  ] '
-		tbLines[#tbLines + 1] = sMark .. L('ui.gcg2_mode_' .. i) .. ': ' .. L('ui.gcg2_mode_' .. i .. '_desc')
-	end
-	return table.concat(tbLines, '\\n\\n')
-end
-
-function IBLogic:GCG2OpenPicker()
-	local L = Game.Localization.Get
-	Game.MessageBox.Dialog(L('ui.gcg2_mode_title'), self:GCG2PickerText(),
-		L('ui.gcg2_mode_next'), function()
-			IBLogic.gcg2Pick = IBLogic.gcg2Pick %% 3 + 1
-			Game.Timer.Add(0.1, function() IBLogic:GCG2OpenPicker() end)
-		end,
-		L('ui.gcg2_mode_confirm'), function()
-			LuaCall:CallServer(%(cmd)d, { nMode = IBLogic.gcg2Pick })
-		end)
-end
-
-function IBLogic:GCG2OnModeReply(tbParam)
-	if tbParam and tbParam.nRet == 0 and (tbParam.nMode or 0) > 0 then
-		self.gcg2Picking = false
-		local L = Game.Localization.Get
-		Game.MessageBox.Simple(string.format(L('ui.gcg2_mode_set'), L('ui.gcg2_mode_' .. tbParam.nMode)))
-		UI.Call("UI_Player", "GCG2YenSlot")
-		return
-	end
-	Game.Timer.Add(0.1, function() IBLogic:GCG2OpenPicker() end)
-end
 ''' % {'task': MODE_TASK_ID, 'base': IB_ITEM_MONTH_TASK_BASE, 'cmd': MODE_COMMAND,
        'plans': _lua_table(PLAN_YEN),
        'whale': _lua_table(PRICES['whale']), 'unsold': _lua_table({k: 'true' for k in PRICES['unsold']})}
+# The picker panel (its own file, appended to IBLogic.lua).
+PICKER_LUA = (Path(__file__).resolve().parent / 'progress_mode_picker.lua').read_text(encoding='utf8')
+IBLOGIC_FUNCTIONS += '\n' + PICKER_LUA.replace('{{CMD}}', str(MODE_COMMAND)).replace('\r\n', '\n')
 
 # ---------------------------------------------------------------- shop screens
 
@@ -404,6 +366,14 @@ BACK_OLD = 'function GameManager.OnPhoneBack()\n'
 BACK_NEW = BACK_OLD + '\t-- gcg2 offline: the progress mode picker stays until the player confirms\n' \
                       '\tif IBLogic and IBLogic.gcg2Picking then return end\n'
 
+# The picker opens on the title screen once the save is loaded, before the game leaves it (a blank save: before the
+# tutorial); the game goes on after the server saved the mode.
+UPDATE_END_OLD = 'function PlayerLogic.OnUpdateEnd(bReconnect)\n\tlocal self = PlayerLogic;\n'
+UPDATE_END_NEW = UPDATE_END_OLD + \
+    '\t-- gcg2 offline: a save with no progress mode picks one on the title screen first\n' \
+    '\tif not bReconnect and IBLogic and IBLogic.GCG2HoldForPicker\n' \
+    '\t\tand IBLogic:GCG2HoldForPicker(function() PlayerLogic.OnUpdateEnd(bReconnect) end) then return end\n'
+
 
 def _one(text, old, new):
     assert text.count(old) == 1, (old[:80], text.count(old))
@@ -447,6 +417,8 @@ def lua_script(name, data):
         s = _one(s, MAIN_CLOSE_OLD, MAIN_CLOSE_NEW)
     elif name == 'GameManager.lua':
         s = _one(s, BACK_OLD, BACK_NEW)
+    elif name == 'PlayerLogic.lua':
+        s = _one(s, UPDATE_END_OLD, UPDATE_END_NEW)
     elif name in PLAN_NAMES:
         s = _one(s, PLAN_BUY_OLD, PLAN_BUY_NEW)
         s = _one(s, PLAN_SIGN_OLD, PLAN_SIGN_NEW)
