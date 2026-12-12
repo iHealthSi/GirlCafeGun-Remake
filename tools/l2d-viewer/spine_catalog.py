@@ -53,6 +53,9 @@ HALL = [("bg/bg_login1_png.u", "bg1.png", "stretch", None), ("bg/bg_login2_png.u
 RIGS = {"girl03/2da3022": "2danimation/girl03_2da3022.u", "girl10/2da80011": "2danimation/girl10_2da80011.u",
         "girl14/2da3008": "2danimation/girl14_2da3008.u", "title/oldlogin": "2danimation/bglogin02_2da.u"}
 RIG_TITLE = "Old title (bglogin02, not loaded by the game)"
+# the picture the game would put on a rig's empty root SpriteRenderer: UI_Login.lua (commented block) sets
+# BG/bg_login02.png on Login_Effect, whose renderer is 19.2 x 14.4 units (m_Size; 1920 x 1440 at 100 px per unit)
+RIG_BACKDROPS = {"title/oldlogin": ("bg/bg_login02_png.u", "Login_Effect", (19.2, 14.4))}
 
 
 def is_rig_key(key):

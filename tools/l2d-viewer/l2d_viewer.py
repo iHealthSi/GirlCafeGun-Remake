@@ -356,7 +356,9 @@ def ensure_spine(args, key, fmt, force=False):
                 tmp = out + ".tmp"
                 shutil.rmtree(tmp, ignore_errors=True)
                 try:
-                    unity_rig.extract(bundle, tmp)
+                    bd = spine_catalog.RIG_BACKDROPS.get(key)
+                    pic = bd and spine_catalog.picture_bundle(bundle_roots(args), bd[0])
+                    unity_rig.extract(bundle, tmp, (pic,) + tuple(bd[1:]) if pic else None)
                 except BaseException:
                     shutil.rmtree(tmp, ignore_errors=True)
                     raise
