@@ -168,7 +168,7 @@ class LocalRequests(unittest.TestCase):
         h = {"Host": "127.0.0.1:%d" % self.port}
         code, body = self.req("GET", "/api/patches", h)
         self.assertEqual(code, 200)
-        self.assertEqual([p["id"] for p in body["patches"]], ["base-body-clips", "skin-tone"])
+        self.assertEqual([p["id"] for p in body["patches"]], ["base-body-clips", "skin-tone", "base-body-blush"])
         self.assertEqual(body["errors"], [])
         for bad in ({"key": "../x", "id": "skin-tone", "on": True}, {"key": "girl11/l2d00", "id": "nope", "on": True},
                     {"key": "girl11/l2d00", "id": "skin-tone", "on": "yes"}):

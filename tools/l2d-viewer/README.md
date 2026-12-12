@@ -98,6 +98,8 @@ allow them in this repository, so put them in `work/vendor/` yourself, once:
     parameter or part that those clips leave alone keeps the base clip's value at time 0.
   - Patch `skin-tone`: Lida (girl 11) has light skin in her base texture and tan skin in all her outfits; the
     patch uses recoloured copies of her textures.
+  - Patch `base-body-blush`: Yui (girl 16) has hard, dotted rings as cheek blush in her base texture and soft
+    blush in all her outfits; the patch uses a copy of her texture with the outfits' blush.
 - **Patches**: code that fixes a model after unpacking, never game files. The Patches section of the right panel
   switches each one on or off for the open model; off shows the game's own files exactly. How patches work, how to
   write and check one: [PATCHES.md](PATCHES.md).
