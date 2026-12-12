@@ -2,6 +2,7 @@
 // play, update, draw, bounds, motions, hidden layers, release. Layers are the skeleton's slots.
 import { parseAtlas, SkeletonData, Skeleton, Animation, Renderer, loadTexture, computeWorldVertices } from "/web/spine.js";
 import { ParticleScene } from "/web/particles.js";
+import { fitScene, DEFAULT_ASPECT } from "/web/screen.js";
 
 const renderers = new WeakMap();
 const QUAD_UV = new Float32Array([0, 1, 0, 0, 1, 0, 1, 1]), QUAD_IDX = new Uint16Array([0, 1, 2, 2, 3, 0]);
@@ -68,15 +69,27 @@ export class SpineModel {
       m.world = new Float32Array(4096);
     } else m.slotIds = [];
     m.cur = null; m.prev = null;
+    m.isTitle = info.format === "title";        // titles follow the screen shape; an animated card keeps its frame
+    if (m.isTitle) m.setAspect(DEFAULT_ASPECT);
     m.pose();
     return m;
   }
+
+  // screen width / height of a title (screen.js): the frame and its pictures refit; the girls stay centred
+  setAspect(a) { if (this.isTitle && this.scene) fitScene(this.scene, a, this.images); }
 
   play(name, opt = {}) {
     if (!this.motions[name]) return;
     const fade = opt.fadeIn ?? 0.3;
     this.prev = this.cur && fade > 0 ? { ...this.cur, mixT: 0, mixDur: fade } : null;
     this.cur = { anim: this.motions[name], t: 0, loop: !!opt.loop };
+  }
+
+  // keep the current clip running past its end (app.js startIdle, the same idle clip again): true when it does
+  continueLoop(name) {
+    if (!this.cur || this.cur.anim !== this.motions[name]) return false;
+    this.cur.loop = true;
+    return true;
   }
 
   update(dt) {

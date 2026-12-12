@@ -172,6 +172,28 @@ class RealData(unittest.TestCase):
         with self.assertRaises(unity_rig.NotRig):
             unity_rig.extract(os.path.join(DATA, "2danimation", "girl1002_2da01.u"), os.path.join(self.out, "no"))
 
+    def test_old_title_rig(self):
+        import unity_rig
+        bd = spine_catalog.RIG_BACKDROPS["title/oldlogin"]
+        rep = unity_rig.extract(os.path.join(DATA, *spine_catalog.RIGS["title/oldlogin"].split("/")), self.out,
+                                (os.path.join(DATA, *bd[0].split("/")),) + bd[1:])
+        self.assertTrue(rep["backdrop"])
+        self.assertEqual(rep["hiddenPrefabRoots"], 8)          # the loose girl prefabs, twice each
+        with open(os.path.join(self.out, "rig.json"), encoding="utf-8") as f:
+            rig = json.load(f)
+        roots = [n["name"] for n in rig["nodes"] if n["parent"] < 0 and n["active"]]
+        self.assertEqual(roots, ["Login_Effect"])
+        r0 = rig["renderers"][0]
+        self.assertEqual((rig["nodes"][r0["node"]]["name"], r0["order"]), ("Login_Effect", 0))
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "backdrop.png")))
+        sc = spine_catalog.rig_title_scene(DATA, "title/oldlogin", self.out)
+        self.assertEqual(sc["frame"], [1560.0, 720.0])
+        logo = sc["front"][0]
+        self.assertEqual(logo["anchor"], [-0.5, 0.5])                  # upper left corner, on every screen shape
+        self.assertTrue(logo["x"] > 0 and logo["y"] < 0)
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "logo.png")))
+        self.assertIsNone(spine_catalog.rig_title_scene(DATA, "girl14/2da3008", self.out))
+
     def test_sky_particles(self):
         import unity_particles
         rep = unity_particles.extract(DATA, "ui/ui_login_prefab.u", "eftParent4", self.out)
@@ -206,6 +228,15 @@ class RealData(unittest.TestCase):
         self.assertAlmostEqual(s, 1.0, delta=0.05)
         self.assertEqual(spine_catalog.card_layout("girl99/2da3999", 1000), (0.0, 0.0, spine_catalog.HALF_BOARD, "rule [INFER]"))
         self.assertEqual(spine_catalog.card_layout("girl99/2da3999", 1800)[2], 1.0)
+
+
+class Rig(unittest.TestCase):
+    def test_hide_prefab_sources(self):
+        import unity_rig
+        n = lambda name, parent: {"name": name, "parent": parent, "active": True}   # noqa: E731
+        nodes = [n("girl2", -1), n("girl2", -1), n("Effect", -1), n("GameObject", 2), n("girl2", 3), n("girl9", -1)]
+        self.assertEqual(unity_rig.hide_prefab_sources(nodes), [0, 1])
+        self.assertEqual([x["active"] for x in nodes], [False, False, True, True, True, True])
 
 
 if __name__ == "__main__":

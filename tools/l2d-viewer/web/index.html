@@ -52,7 +52,7 @@ header input:hover { border-color: var(--line2); }
 .badge.skin { border-color: #3d5370; color: var(--accent2); }
 .badge.sp { border-color: #3f5a48; color: var(--ok); }
 /* Spine models and title screens: no Live2D-only options; title options only on a title screen */
-body.spine .l2donly, body:not(.titlescene) .titleonly, body:not(.haslogo) .logoonly, body:not(.hasfx) .fxonly { display: none; }
+body.spine .l2donly, body:not(.titlescene) .titleonly, body:not(.haslogo) .logoonly, body:not(.hasfx) .fxonly, body:not(.hasaspect) .aspectonly { display: none; }
 
 #stage { position: relative; overflow: hidden; }
 #stage.checker { background-color: #2a2c33; background-image: linear-gradient(45deg, #33363e 25%, transparent 25%), linear-gradient(-45deg, #33363e 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #33363e 75%), linear-gradient(-45deg, transparent 75%, #33363e 75%); background-size: 24px 24px; background-position: 0 0, 0 12px, 12px -12px, -12px 0; }
@@ -70,8 +70,8 @@ body.spine .l2donly, body:not(.titlescene) .titleonly, body:not(.haslogo) .logoo
 .sec h3 { display: flex; align-items: baseline; gap: 6px; margin: 0 0 8px; font-size: 12px; font-weight: 500; color: var(--dim); }
 .sec h3 .n { font-weight: 400; font-variant-numeric: tabular-nums; }
 .sec h3 .act { margin-left: auto; }
-.seg { display: flex; gap: 2px; padding: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
-.seg button { flex: 1; height: 28px; background: none; border: 0; border-radius: 6px; color: var(--dim); cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease); }
+.seg { display: flex; gap: 4px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+.seg button { flex: 1; min-height: 32px; padding: 6px 12px; background: none; border: 0; border-radius: 6px; color: var(--dim); cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease); }
 .seg button:hover { color: var(--text); }
 .seg button.on { background: var(--panel3); color: var(--text); }
 .hint { margin: 8px 0 0; color: var(--dim); font-size: 12px; }
@@ -242,6 +242,8 @@ dialog#settings .stat { margin-bottom: 12px; font-variant-numeric: tabular-nums;
       <label class="tg titleonly">Background picture <input type="checkbox" id="optTitleBg" checked></label>
       <label class="tg titleonly logoonly">Title logo <input type="checkbox" id="optTitleLogo" checked></label>
       <label class="tg titleonly fxonly">Petals and light <input type="checkbox" id="optTitleFx" checked></label>
+      <div class="row aspectonly" title="The login screen keeps its height and grows or shrinks in width with the phone"><span>Screen shape</span>
+        <select id="optAspect"></select></div>
       <label class="tg l2donly">Show touch areas <input type="checkbox" id="optAreas"></label>
       <label class="tg" id="drivingRow">Driving variant (R clips) <input type="checkbox" id="optDriving"></label>
       <div class="row l2donly"><span>Content level</span>

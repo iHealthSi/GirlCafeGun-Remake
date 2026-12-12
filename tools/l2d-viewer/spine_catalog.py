@@ -25,7 +25,12 @@ import catalog
 
 SPINE_FILE = re.compile(r"^(girl\d+)_(2da[0-9a-z_]+)\.u$", re.I)
 FRAME = (1560.0, 720.0)
-TITLE_VERSION = 3   # bump when a title's layout changes: cached titles are made again
+TITLE_VERSION = 4   # bump when a title's layout changes: cached titles are made again
+# UI_Login.prefab CanvasScaler: reference 1280 x 720, match height (m_MatchWidthOrHeight 1). On every phone the
+# login canvas is 720 high and 720 x (screen width / height) wide; centre-anchored parts (logo, girls) keep their
+# offsets, pictures "stretch" (fill the canvas) or "cover" (fill it, keep their shape) refit in web/screen.js.
+# Default: the Galaxy S24+ (2340 x 1080) -> FRAME.
+CANVAS_H = 720.0
 LOGO = {"sprite": "login_bg_title_Mul", "bundle": "ui_tx/ui_login.u", "size": (848.0, 292.0), "scale": 0.68}
 SPINE_RECT = (-15.5, -106.76)
 TITLES = {
@@ -53,6 +58,47 @@ HALL = [("bg/bg_login1_png.u", "bg1.png", "stretch", None), ("bg/bg_login2_png.u
 RIGS = {"girl03/2da3022": "2danimation/girl03_2da3022.u", "girl10/2da80011": "2danimation/girl10_2da80011.u",
         "girl14/2da3008": "2danimation/girl14_2da3008.u", "title/oldlogin": "2danimation/bglogin02_2da.u"}
 RIG_TITLE = "Old title (bglogin02, not loaded by the game)"
+# the picture the game would put on a rig's empty root SpriteRenderer: UI_Login.lua (commented block) sets
+# BG/bg_login02.png on Login_Effect, whose renderer is 19.2 x 14.4 units (m_Size; 1920 x 1440 at 100 px per unit)
+RIG_BACKDROPS = {"title/oldlogin": ("bg/bg_login02_png.u", "Login_Effect", (19.2, 14.4))}
+# The old title as a title screen (our layout: the game never placed it on the login canvas). The backdrop covers
+# the canvas (4:3 picture: on wider screens it fills the width and is cut at the top and bottom); the cut keeps the
+# girls' heads RIG_HEADROOM canvas units under the top edge. The game logo sits in the upper left corner.
+RIG_TITLES = {"title/oldlogin": {"cover": (1920.0, 1440.0), "headroom": 36.0, "logo_margin": (28.0, 20.0)}}
+
+
+def logo_image(x, y, anchor=None):
+    """The game logo (UI_Login ImgLogo picture) at canvas x, y (centre); anchor [ax, ay] (-0.5..0.5 of the frame)
+    makes x, y offsets from that point of the frame, kept on every screen shape."""
+    w, h = LOGO["size"][0] * LOGO["scale"], LOGO["size"][1] * LOGO["scale"]
+    im = {"file": "logo.png", "x": x, "y": y, "w": w, "h": h, "layer": "logo"}
+    if anchor:
+        im["anchor"] = list(anchor)
+    return im
+
+
+def rig_title_scene(bundles, key, out_dir):
+    """scene.json of a rig shown as a title (RIG_TITLES): frame, the logo in the upper left corner, the cover fit.
+    Returns the scene, or None when the key is no rig title."""
+    t = RIG_TITLES.get(key)
+    if not t:
+        return None
+    import unity_spine
+    front = []
+    lp = picture_bundle(bundles, LOGO["bundle"])
+    if lp:
+        try:
+            unity_spine.picture(lp, os.path.join(out_dir, "logo.png"), LOGO["sprite"])
+            w, h = LOGO["size"][0] * LOGO["scale"], LOGO["size"][1] * LOGO["scale"]
+            mx, my = t["logo_margin"]
+            front.append(logo_image(mx + w / 2, -(my + h / 2), (-0.5, 0.5)))
+        except FileNotFoundError:
+            pass
+    scene = {"frame": list(FRAME), "back": [], "front": front,
+             "rigFit": {"cover": list(t["cover"]), "headroom": t["headroom"]}}
+    with open(os.path.join(out_dir, "scene.json"), "w", encoding="utf-8") as f:
+        json.dump(scene, f, indent=1)
+    return scene
 
 
 def is_rig_key(key):
@@ -232,7 +278,7 @@ def extract_title(bundles, name, out_dir):
                 continue
             w, h = unity_spine.picture(p, os.path.join(out_dir, fn))
             if how == "stretch":
-                images.append({"file": fn, "x": 0, "y": 0, "w": fw, "h": fh})
+                images.append({"file": fn, "x": 0, "y": 0, "w": fw, "h": fh, "fit": "stretch"})
             else:   # anchored at the bottom centre; rect = anchoredPosition x, y and size
                 x, y, rw, rh = rect
                 images.append({"file": fn, "x": x, "y": -fh / 2 + y, "w": rw, "h": rh})
@@ -241,7 +287,7 @@ def extract_title(bundles, name, out_dir):
         if p:
             w, h = unity_spine.picture(p, os.path.join(out_dir, "bg.png"))
             k = max(fw / w, fh / h)                      # cover the screen, keep the picture's shape
-            images.append({"file": "bg.png", "x": 0, "y": 0, "w": w * k, "h": h * k})
+            images.append({"file": "bg.png", "x": 0, "y": 0, "w": w * k, "h": h * k, "fit": "cover", "src": [w, h]})
     front = []
     lp = picture_bundle(bundles, LOGO["bundle"])
     if lp:

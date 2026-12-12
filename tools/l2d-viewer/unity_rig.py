@@ -24,7 +24,7 @@ import struct
 import sys
 import zlib
 
-VERSION = 2
+VERSION = 4   # 4: l2d_viewer also writes scene.json for rig titles (spine_catalog.rig_title_scene)
 ATTR_SIZE = {1: 3, 2: 4, 3: 3, 4: 3}       # Transform binding attribute -> curve count
 ATTR_NAME = {1: "pos", 2: "rot", 3: "scale", 4: "euler"}
 
@@ -148,7 +148,43 @@ def _mesh(rd):
     return p, uv, idx, w, bi
 
 
-def extract(bundle, out_dir):
+def hide_prefab_sources(nodes):
+    """A root whose name another root holds deeper down is a prefab that the other root places (bglogin02_2da:
+    Login_Effect places the four girls lower down, under 2DAnima/GameObject (n)); the bundle carries the loose prefabs
+    too. Those loose roots are set inactive, so each girl shows once, where the placing root puts her.
+    Returns the hidden root ids."""
+    root_of = {}
+
+    def top(i):
+        if i not in root_of:
+            root_of[i] = i if nodes[i]["parent"] < 0 else top(nodes[i]["parent"])
+        return root_of[i]
+    placed = {n["name"] for i, n in enumerate(nodes) if n["parent"] >= 0 and top(i) != i}
+    hidden = [i for i, n in enumerate(nodes) if n["parent"] < 0 and n["name"] in placed]
+    for i in hidden:
+        nodes[i]["active"] = False
+    return hidden
+
+
+def add_backdrop(rep, page, node_name, size):
+    """A picture on the empty SpriteRenderer of the root node_name, the way the game would set it (UI_Login.lua, the
+    commented Login_Effect block: SetRendererSprite(obj, 'BG/bg_login02.png')); size = the renderer's m_Size in
+    units, centred, order 0 (behind every girl part: their orders start at 1). Returns True when the root exists."""
+    node = next((i for i, n in enumerate(rep["nodes"]) if n["name"] == node_name and n["parent"] < 0), None)
+    if node is None:
+        return False
+    hw, hh = size[0] / 2.0, size[1] / 2.0
+    rep["sprites"].append({"name": "backdrop", "page": page, "ppu": 100.0, "v": [-hw, -hh, hw, -hh, hw, hh, -hw, hh],
+                           "uv": [0, 0, 1, 0, 1, 1, 0, 1], "i": [0, 1, 2, 0, 2, 3], "w": [], "b": [], "bind": []})
+    rep["renderers"].insert(0, {"node": node, "sprite": len(rep["sprites"]) - 1, "enabled": True,
+                                "color": [1.0, 1.0, 1.0, 1.0], "layer": 0, "order": 0, "flip": [False, False],
+                                "bones": None})
+    rep["pages"] = sorted(set(rep["pages"]) | {page})
+    return True
+
+
+def extract(bundle, out_dir, backdrop=None):
+    """backdrop: optional (picture bundle, root node name, (width, height) in units), see add_backdrop."""
     import UnityPy
     env = UnityPy.load(bundle)
     objs = {o.path_id: o for o in env.objects}
@@ -279,10 +315,17 @@ def extract(bundle, out_dir):
         targets = [paths.get(bd["path"], -1) for bd in clips[clip_index[cp]]["bindings"]]
         animators.append({"node": root, "clip": clip_index[cp], "targets": targets})
 
+    hidden = hide_prefab_sources(nodes)
     rep = {"type": "rig", "version": VERSION, "nodes": nodes, "sprites": sprites, "renderers": renderers,
            "clips": clips, "animators": animators, "pages": sorted(pages.values()),
            "warnings": ["%d clip bindings without a target" % sum(t < 0 for a in animators for t in a["targets"])]
            if any(t < 0 for a in animators for t in a["targets"]) else []}
+    has_backdrop = False
+    if backdrop:
+        import unity_spine
+        pic, name, size = backdrop
+        unity_spine.picture(pic, os.path.join(out_dir, "backdrop.png"))
+        has_backdrop = add_backdrop(rep, "backdrop.png", name, size)
     with open(os.path.join(out_dir, "rig.json"), "w", encoding="utf-8") as f:
         json.dump(rep, f, separators=(",", ":"))
     durations = sorted({c["duration"] for c in clips})
@@ -290,6 +333,7 @@ def extract(bundle, out_dir):
                "renderers": len(renderers), "skinned": sum(1 for r in renderers if r["bones"]),
                "animators": len(animators), "clips": len(clips),
                "animations": {"loop": max(durations) if durations else 0}, "pages": rep["pages"],
+               "hiddenPrefabRoots": len(hidden), "backdrop": has_backdrop,
                "warnings": rep["warnings"]}
     with open(os.path.join(out_dir, "extract.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=1)

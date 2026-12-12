@@ -2,16 +2,34 @@
 import { L2DModel } from "/web/runtime.js";
 import { SpineModel } from "/web/spine-model.js";
 import { RigModel } from "/web/rig-model.js";
+import { SHAPES, DEFAULT_ASPECT } from "/web/screen.js";
 
 const $ = (s) => document.querySelector(s);
 const state = { catalog: null, key: null, model: null, info: null, view: null, fit: null, mode: "game",
   idleIdx: 0, cur: null, curStart: 0, curDur: 0, curLoop: false, next: null, busy: false, pointer: null,
   scenery: [], lastVoice: "", t: 0, userHidden: new Set(), highlight: null, layerOpen: new Set() };
+
+// The server stopped (its window was closed, or it crashed) while this page stays open from the browser cache:
+// say so instead of an empty list, and reload the page when the server answers again.
+let serverDown = false;
+function showServerDown() {
+  if (serverDown) return;
+  serverDown = true;
+  $("#empty").textContent = "The viewer server is not running. Start the viewer again; this page reloads when it is back.";
+  $("#empty").style.display = "grid";
+  const probe = () => fetch("/api/cache", { cache: "no-store" }).then(() => location.reload(), () => setTimeout(probe, 2000));
+  setTimeout(probe, 2000);
+}
+window.addEventListener("unhandledrejection", (e) => {
+  // a refused connection: "Failed to fetch" (Chromium), "NetworkError when attempting to fetch resource" (Firefox)
+  if (e.reason instanceof TypeError && /fetch/i.test(e.reason.message)) { e.preventDefault(); showServerDown(); }
+});
 const canvas = $("#cv"), overlay = $("#overlay"), stage = $("#stage");
 window.__viewer = state; // for tests and the browser console
 // stencil: Spine clipping attachments (spine.js) mask with stencil bit 0
 const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true, stencil: true });
 const isSpine = (m) => m && m.kind === "spine";
+const hasAspect = (m) => !!(m && m.scene && (m.isTitle || m.scene.rigFit));
 const FADE = 0.3; // Live2DModel.Play default cross-fade (research: NextMotionCfg time = 0.3f)
 
 // ------------------------------------------------------------------------------------------------ catalog
@@ -131,6 +149,8 @@ async function openModel(key, keepLayers = false) {
   document.body.classList.toggle("titlescene", !!model.scene);
   document.body.classList.toggle("haslogo", !!(model.images && model.images.some((im) => im.logo)));
   document.body.classList.toggle("hasfx", !!model.particles);
+  document.body.classList.toggle("hasaspect", hasAspect(model));
+  if (hasAspect(model)) model.setAspect(Number($("#optAspect").value));
   // a patch switch reloads the same model with other textures or clips: the drawable ids stay, so the layer choices do
   state.userHidden = keep ? keep.hidden : new Set(model.defaultHidden || []);
   state.highlight = null;
@@ -236,8 +256,16 @@ function startIdle() {
   const steps = idleSteps();
   if (!steps.length) return;
   state.idleIdx %= steps.length;
-  playClip(pick(steps[state.idleIdx]), false);
+  const clip = pick(steps[state.idleIdx]);
   state.idleIdx = (state.idleIdx + 1) % steps.length;
+  // a Spine model or sprite rig whose next idle clip is the one playing: it runs on through its end (the clips loop
+  // seamlessly), no restart or fade: a restart FADE before the end cut the hair wave of every loop
+  const m = state.model;
+  if (isSpine(m) && clip === state.cur && m.continueLoop && m.continueLoop(clip)) {
+    state.curStart += state.curDur;
+    return;
+  }
+  playClip(clip, false);
 }
 
 function playSteps(steps, then) {
@@ -566,6 +594,9 @@ function applyOptions() {
 }
 for (const id of ["#optPhysics", "#optScenery", "#optBg", "#optTitleBg", "#optTitleLogo", "#optTitleFx"]) $(id).onchange = applyOptions;
 $("#optTitleBg").addEventListener("change", fitView);      // the frame of a title or card, or the model alone
+// screen shape of a title (screen.js): the login canvas keeps its height, its width follows the phone
+for (const [label, a] of SHAPES) $("#optAspect").add(new Option(label, String(a), a === DEFAULT_ASPECT, a === DEFAULT_ASPECT));
+$("#optAspect").onchange = () => { const m = state.model; if (hasAspect(m)) { m.setAspect(Number($("#optAspect").value)); fitView(); } };
 $("#optDriving").onchange = () => { state.idleIdx = 0; if (state.mode === "game") { state.next = null; startIdle(); } };
 $("#optScenery").addEventListener("change", fitView);
 document.querySelectorAll("#mode button").forEach((b) => b.onclick = () => {
@@ -632,6 +663,7 @@ $("#btnExport").onclick = async () => {
   if (state.userHidden.size) body.hide = [...state.userHidden].map((i) => ids[i]);   // Layers panel
   if (isSpine(state.model)) {
     body.background = $("#optTitleBg").checked; body.logo = $("#optTitleLogo").checked; body.effects = $("#optTitleFx").checked;
+    if (hasAspect(state.model)) body.aspect = Number($("#optAspect").value);
   }
   const job = await (await fetch("/api/export", { method: "POST", body: JSON.stringify(body) })).json();
   if (job.error) { box.className = "bad"; setBar(100, "Export not started", job.error); finish(); return; }
