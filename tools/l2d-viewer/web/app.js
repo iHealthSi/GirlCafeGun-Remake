@@ -7,6 +7,22 @@ const $ = (s) => document.querySelector(s);
 const state = { catalog: null, key: null, model: null, info: null, view: null, fit: null, mode: "game",
   idleIdx: 0, cur: null, curStart: 0, curDur: 0, curLoop: false, next: null, busy: false, pointer: null,
   scenery: [], lastVoice: "", t: 0, userHidden: new Set(), highlight: null, layerOpen: new Set() };
+
+// The server stopped (its window was closed, or it crashed) while this page stays open from the browser cache:
+// say so instead of an empty list, and reload the page when the server answers again.
+let serverDown = false;
+function showServerDown() {
+  if (serverDown) return;
+  serverDown = true;
+  $("#empty").textContent = "The viewer server is not running. Start the viewer again; this page reloads when it is back.";
+  $("#empty").style.display = "grid";
+  const probe = () => fetch("/api/cache", { cache: "no-store" }).then(() => location.reload(), () => setTimeout(probe, 2000));
+  setTimeout(probe, 2000);
+}
+window.addEventListener("unhandledrejection", (e) => {
+  // a refused connection: "Failed to fetch" (Chromium), "NetworkError when attempting to fetch resource" (Firefox)
+  if (e.reason instanceof TypeError && /fetch/i.test(e.reason.message)) { e.preventDefault(); showServerDown(); }
+});
 const canvas = $("#cv"), overlay = $("#overlay"), stage = $("#stage");
 window.__viewer = state; // for tests and the browser console
 // stencil: Spine clipping attachments (spine.js) mask with stencil bit 0
